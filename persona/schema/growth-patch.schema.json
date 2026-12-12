@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-companion.local/persona/schema/growth-patch.schema.json",
+  "title": "DSH Companion Growth Patch v1.0.0",
+  "description": "成长层增量（§07.4）。成长层只能通过这种补丁更新，且每个改动都必须带 causeRefs 指向已提交的生活账本事件。稳定层字段在这里没有位置：schema 层面直接不允许。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "characterId", "baseRevision", "patches", "appliedAt", "appliedBy", "notes"],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "补丁结构版本。"
+    },
+    "kind": {
+      "type": "string",
+      "const": "growth-patch",
+      "description": "文件类型判别位。"
+    },
+    "characterId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{2,39}$",
+      "description": "目标角色 ID。"
+    },
+    "baseRevision": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "补丁所基于的角色卡修订号。与当前修订不符时必须拒绝应用（防并发覆盖）。"
+    },
+    "appliedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "应用时间。"
+    },
+    "appliedBy": {
+      "type": "string",
+      "const": "growth-ledger",
+      "description": "成长补丁的唯一合法写入方。人工改稳定层走 admin-panel。"
+    },
+    "patches": {
+      "type": "array",
+      "minItems": 1,
+      "description": "成长层改动列表。target 必须落在 layer-classes.json 标为 growth 的路径上。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["patchId", "target", "op", "value", "causeRefs", "confidence", "note"],
+        "properties": {
+          "patchId": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+            "description": "补丁条目 ID。"
+          },
+          "target": {
+            "type": "string",
+            "pattern": "^(character|worldbook)\\.(interests|preferences|knowledgeBoundary|contradictions|growthArc|longTermGoals|frequentPlaceRefs|lifeMaterial|epoch|places|npcNetwork|careerTrack|livingSpace|timeline|resourceEnv)(\\[[a-zA-Z0-9_.-]+\\]|\\.[a-zA-Z0-9_.]+)+$",
+            "description": "成长层目标路径，例如 character.interests[int-doc-repair].depth。这是粗筛（只放行成长层根节点）；精确校验由 lint 按 layer-classes.json 的 growthPaths 逐条比对，白名单外的子路径仍会被拒绝。稳定层根节点（identity/values/capabilities/expression/relationshipBoundaries/rhythm/rules…）无法通过本正则。"
+          },
+          "op": {
+            "type": "string",
+            "enum": ["set", "increment", "append-observation", "change-trend"],
+            "description": "操作类型。增量类操作用于连续量，避免每次覆盖成新值。"
+          },
+          "value": {
+            "description": "目标值。用 anyOf：整数同时属于 number 与 integer 是允许的（oneOf 会误判）。类型是否与目标路径匹配由生活引擎二次校验。",
+            "anyOf": [
+              { "type": "string", "maxLength": 200 },
+              { "type": "number" },
+              { "type": "integer" },
+              { "type": "boolean" }
+            ]
+          },
+          "causeRefs": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "成因引用：必须是已提交的生活账本事件 ID。空引用视为无来源，整条补丁作废。",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{2,63}$"
+            }
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "置信度。低置信只影响装配权重，不改事实。"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 200,
+            "description": "这次成长发生了什么。"
+          }
+        }
+      }
+    },
+    "rolledBackAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "回滚时间。回滚后补丁保留在案，不物理删除，便于追究因果。"
+    },
+    "rollbackReason": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 200,
+      "description": "回滚原因。"
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "description": "补丁说明：为什么这样推导、哪些条目置信度低。",
+      "items": {
+        "type": "string",
+        "minLength": 6,
+        "maxLength": 200
+      }
+    }
+  }
+}

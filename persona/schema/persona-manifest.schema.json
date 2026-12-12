@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-companion.local/persona/schema/persona-manifest.schema.json",
+  "title": "DSH Companion Persona Manifest v1.0.0",
+  "description": "一个 persona 包（活动人设 + 世界书 + 关系 + 日程 + 日志样例）的装配清单。首版一个安装实例只允许一个活动 persona（§07.8 §00.9）：manifest 里 activePersona 是单值，schema 层面无法表达“多个人设轮流上线”。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "personaPackId",
+    "revision",
+    "activePersona",
+    "singleActiveEnforced",
+    "files",
+    "requiredScenarioCoverage",
+    "notes"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "清单结构版本。"
+    },
+    "kind": {
+      "type": "string",
+      "const": "persona-manifest",
+      "description": "文件类型判别位。"
+    },
+    "personaPackId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{2,39}$",
+      "description": "人设包 ID。"
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "updatedAt", "updatedBy", "note"],
+      "description": "清单修订号，与角色卡修订号独立计数。",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "修订序号。"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 时间戳。"
+        },
+        "updatedBy": {
+          "type": "string",
+          "enum": ["author", "admin-panel", "migration"],
+          "description": "修改来源。"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "修订说明。"
+        }
+      }
+    },
+    "activePersona": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["characterId", "worldId", "displayName"],
+      "description": "唯一活动人设。多角色运行、会话选角、自动切换人格属首版明确排除项（§07.8）。",
+      "properties": {
+        "characterId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,39}$",
+          "description": "活动角色 ID，必须与角色卡一致。"
+        },
+        "worldId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,39}$",
+          "description": "活动世界 ID，必须与世界书一致。"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30,
+          "description": "展示名。"
+        }
+      }
+    },
+    "singleActiveEnforced": {
+      "type": "boolean",
+      "const": true,
+      "description": "硬约束：所有平台与会话共享唯一活动身份与唯一生活世界（§00.9 §05.2）。false 时校验失败。"
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["character", "worldbook", "relationships", "weekSchedule", "lifeLog"],
+      "description": "清单内文件相对路径。校验器据此加载并串联校验引用完整性。",
+      "properties": {
+        "character": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+\\.json$",
+          "description": "角色卡文件。"
+        },
+        "worldbook": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+\\.json$",
+          "description": "世界书文件。"
+        },
+        "relationships": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+\\.json$",
+          "description": "关系文件（世界内 NPC 关系图与真实联系人分界说明）。"
+        },
+        "weekSchedule": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+\\.json$",
+          "description": "一周日程样例。"
+        },
+        "lifeLog": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+\\.json$",
+          "description": "生活日志样例。"
+        }
+      }
+    },
+    "requiredScenarioCoverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["weeklyProjectLine", "scheduleConflict", "failureAndAdjust", "offlineAdvance", "crossPlatformNarrative"],
+      "description": "§08.24 首版复杂生活样例的覆盖登记。每项都必须指向样例里真实存在的 ID 列表，不接受“已覆盖”这种空话。",
+      "properties": {
+        "weeklyProjectLine": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "description": "持续一周的项目线 ID。"
+        },
+        "scheduleConflict": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "description": "日程冲突样例 ID。"
+        },
+        "failureAndAdjust": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "description": "失败与调整样例 ID。"
+        },
+        "offlineAdvance": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "description": "离线推进样例 ID。"
+        },
+        "crossPlatformNarrative": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 60,
+          "description": "跨平台叙述一致样例 ID。"
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "description": "装配说明。",
+      "items": {
+        "type": "string",
+        "minLength": 6,
+        "maxLength": 200
+      }
+    }
+  }
+}

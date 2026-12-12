@@ -1,0 +1,278 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import {
+  DEFAULT_LEISURE_WEIGHTS,
+  EXTENDED_LEISURE_DEFAULTS,
+  parseLifeScheduleSettings,
+  resolveLeisureWeights,
+} from '../../src/core/life/generation-settings.ts'
+import { buildRotatingWeek } from '../../src/core/life/rotating-schedule.ts'
+import { synthesizeWeek } from '../../src/core/life/schedule-synth.ts'
+import { materialsFromDiscoveries } from '../../src/core/life/sharing/materials.ts'
+import type { Place, WorldActor, WorldModel } from '../../src/core/world/world-model.ts'
+
+function syntheticWorld(): WorldModel {
+  const allDay = [{ dayStart: 0, dayEnd: 6, fromMin: 0, toMin: 1439 }] as const
+  const places = new Map<string, Place>([
+    ['home', { placeId: 'home', name: '桌面小屋', category: 'home', indoor: true, travelMinFromHome: 0, openWindows: allDay, constraints: [] }],
+    ['work', { placeId: 'work', name: '本地工作区', category: 'workplace', indoor: true, travelMinFromHome: 5, openWindows: allDay, constraints: [] }],
+    ['community', { placeId: 'community', name: '社区冲浪街', category: 'third-place', indoor: true, travelMinFromHome: 8, openWindows: allDay, constraints: [] }],
+    ['snack', { placeId: 'snack', name: '零食角', category: 'food', indoor: true, travelMinFromHome: 4, openWindows: allDay, constraints: [] }],
+  ])
+  const actors = new Map<string, WorldActor>([
+    ['npc:a', { actorId: 'npc:a' as WorldActor['actorId'], name: '阿林', relation: 'friend', placeRefs: ['community', 'snack'], closeness: 75, tension: 10, trend: 'rising' }],
+    ['npc:b', { actorId: 'npc:b' as WorldActor['actorId'], name: '小周', relation: 'colleague', placeRefs: ['work', 'home'], closeness: 80, tension: 5, trend: 'steady' }],
+  ])
+  return {
+    worldId: 'world-freq-test',
+    fidelity: 'simulated',
+    timezone: 'Asia/Shanghai',
+    season: '冬',
+    places,
+    actors,
+    milestones: [],
+    trackId: 'track-main',
+    hardConstraints: [],
+    bodyConstraints: [],
+    energyCurve: [
+      { hour: 8, energy: 70 },
+      { hour: 12, energy: 85 },
+      { hour: 18, energy: 80 },
+      { hour: 22, energy: 88 },
+    ],
+    sleepNeedHours: 7,
+    sleepWindow: { earliest: '00:30', latest: '01:30' },
+    peakFocusWindows: ['10:00-12:00', '20:00-22:00'],
+    homePlaceId: 'home',
+    tiers: new Map(),
+    rules: new Map(),
+    missingFeeds: [],
+  }
+}
+
+function syntheticCharacter(): Record<string, unknown> {
+  return {
+    characterId: 'char-freq-test',
+    identity: { occupation: { title: '全栈搭档', organization: '桌面工作区' } },
+    rhythm: { chronotype: 'regular' },
+    personality: { bigFive: { openness: 75, conscientiousness: 65, extraversion: 70, agreeableness: 75, neuroticism: 35 } },
+    interests: [
+      { interestId: 'int-code', name: '写小工具与排障', depth: 'serious', practice: '每天写一段脚本并补齐测试', heat: 85 },
+      { interestId: 'int-novel', name: '科幻与奇幻小说', depth: 'steady', practice: '晚上连看几集轻松小说', heat: 80 },
+    ],
+    lifeMaterial: {
+      openLoops: [
+        {
+          loopId: 'loop-tool',
+          category: 'project',
+          statement: '整理一份防御性排障小抄',
+          relatedRefs: ['int-code'],
+        },
+      ],
+    },
+  }
+}
+
+test('parseLifeScheduleSettings 兼容旧版 3 键并校验全部新频率项范围', () => {
+  assert.deepEqual(DEFAULT_LEISURE_WEIGHTS, { bilibili: 7, news: 6, offline: 3 })
+  assert.deepEqual(resolveLeisureWeights({ bilibili: 8, news: 2, offline: 1 }), {
+    bilibili: 8,
+    news: 2,
+    offline: 1,
+    zhihu: EXTENDED_LEISURE_DEFAULTS.zhihu,
+    xiaoheihe: EXTENDED_LEISURE_DEFAULTS.xiaoheihe,
+    novel: EXTENDED_LEISURE_DEFAULTS.novel,
+  })
+
+  const legacy = parseLifeScheduleSettings({
+    rhythm: 'balanced',
+    sensoryDetails: true,
+    enableStudy: true,
+    enableWorldEvents: true,
+    leisureWeights: { bilibili: 5, news: 4, offline: 2 },
+  })
+  assert.deepEqual(legacy?.leisureWeights, { bilibili: 5, news: 4, offline: 2 })
+
+  const rich = parseLifeScheduleSettings({
+    rhythm: 'rich',
+    sensoryDetails: true,
+    enableStudy: true,
+    enableWorldEvents: true,
+    enableBilibiliBrowsing: true,
+    enableZhihuBrowsing: true,
+    enableXiaoheiheBrowsing: true,
+    enableNovelReading: true,
+    novelChaptersPerSession: 4,
+    dailyLeisureSlots: 3,
+    studyDaysPerWeek: 3,
+    socialFrequency: 8,
+    novelTopics: ['科幻', '轻小说'],
+    leisureWeights: { bilibili: 8, news: 4, offline: 2, zhihu: 6, xiaoheihe: 5, novel: 9 },
+  })
+  assert.equal(rich?.novelChaptersPerSession, 4)
+  assert.equal(rich?.dailyLeisureSlots, 3)
+  assert.equal(rich?.studyDaysPerWeek, 3)
+  assert.equal(rich?.socialFrequency, 8)
+  assert.deepEqual(rich?.novelTopics, ['科幻', '轻小说'])
+  assert.equal(rich?.leisureWeights?.novel, 9)
+
+  // Reject out-of-range values
+  const base = { rhythm: 'balanced', sensoryDetails: true, enableStudy: true, enableWorldEvents: true }
+  assert.equal(parseLifeScheduleSettings({ ...base, novelChaptersPerSession: 0 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, novelChaptersPerSession: 9 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, dailyLeisureSlots: 5 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, studyDaysPerWeek: 8 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, socialFrequency: 11 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, novelTopics: ['1', '2', '3', '4', '5', '6', '7'] }), undefined)
+})
+
+test('buildRotatingWeek 按扩展权重生成小说/知乎/小黑盒/B站时段并遵守每日次数与每周学习天数', () => {
+  const model = syntheticWorld()
+  const character = syntheticCharacter()
+  const week = buildRotatingWeek({
+    date: '2026-12-07',
+    model,
+    character,
+    offset: '+08:00',
+    offsetMinutes: 480,
+    scheduleStudy: true,
+    scheduleBilibiliBrowsing: true,
+    leisureWeights: { bilibili: 6, news: 2, offline: 1, zhihu: 7, xiaoheihe: 6, novel: 10 },
+    generation: {
+      rhythm: 'balanced',
+      sensoryDetails: true,
+      enableZhihuBrowsing: true,
+      enableXiaoheiheBrowsing: true,
+      enableNovelReading: true,
+      novelChaptersPerSession: 4,
+      dailyLeisureSlots: 2,
+      studyDaysPerWeek: 2,
+      socialFrequency: 5,
+      novelTopics: ['科幻冒险'],
+    },
+  })
+  assert.ok(week !== undefined)
+  const studyBlocks = week.blocks.filter((b) => b.activityKind === 'study')
+  assert.ok(studyBlocks.length <= 2, `期望每周学习天数 <= 2，实际 ${studyBlocks.length}`)
+
+  const novelBlocks = week.blocks.filter((b) => b.activityKind === 'novel-reading')
+  assert.ok(novelBlocks.length >= 1, '期望安排了 novel-reading 上网看小说时段')
+  assert.ok(novelBlocks.some((b) => b.expectedOutput.includes('4') || (b.description ?? '').includes('4')), '期望体现每次连看 4 集')
+
+  const platformKinds = new Set(
+    week.blocks
+      .filter((b) => ['bilibili-browse', 'zhihu-browse', 'xiaoheihe-browse', 'novel-reading', 'news-browse', 'offline-leisure'].includes(b.activityKind))
+      .map((b) => b.activityKind),
+  )
+  assert.ok(platformKinds.size >= 3, `期望覆盖至少 3 种休闲/冲浪/看小说活动，实际: ${[...platformKinds].join(',')}`)
+})
+
+test('synthesizeWeek 支持 socialFrequency 调节与 openLoops 人设语义对应', () => {
+  const model = syntheticWorld()
+  const character = syntheticCharacter()
+  const zeroSocial = synthesizeWeek({
+    model,
+    character,
+    weekStart: '2026-12-07',
+    seed: 17,
+    generation: { rhythm: 'balanced', sensoryDetails: true, socialFrequency: 0 },
+  })
+  assert.equal(zeroSocial.ok, true)
+  if (!zeroSocial.ok) return
+  const zeroCount = zeroSocial.value.days.flatMap((d) => d.blocks).filter((b) => b.activityKind === 'social').length
+  assert.equal(zeroCount, 0)
+
+  const highSocial = synthesizeWeek({
+    model,
+    character,
+    weekStart: '2026-12-07',
+    seed: 17,
+    generation: { rhythm: 'balanced', sensoryDetails: true, socialFrequency: 10 },
+  })
+  assert.equal(highSocial.ok, true)
+  if (!highSocial.ok) return
+  const allHighBlocks = highSocial.value.days.flatMap((d) => d.blocks)
+  const highCount = allHighBlocks.filter((b) => b.activityKind === 'social').length
+  assert.ok(highCount >= 2, `期望高社交频率至少安排 2 次社交块，实际 ${highCount}`)
+  assert.ok(
+    allHighBlocks.some((b) => (b.description ?? '').includes('防御性排障小抄')),
+    '期望工作或练习块的描述自然融入人设 openLoops 线索',
+  )
+})
+
+test('the extended leisure schedule spreads browsing across the day alongside study', () => {
+  const week = buildRotatingWeek({
+    date: '2026-12-07',
+    model: syntheticWorld(),
+    character: syntheticCharacter(),
+    offset: '+08:00',
+    offsetMinutes: 480,
+    scheduleStudy: true,
+    scheduleBilibiliBrowsing: true,
+    leisureWeights: EXTENDED_LEISURE_DEFAULTS,
+    generation: { rhythm: 'balanced', sensoryDetails: true, dailyLeisureSlots: 3 },
+  })
+  assert.ok(week)
+  const browsing = week.blocks.filter(({ activityKind }) => /-browse$/u.test(activityKind))
+  const localHour = (startIso: string) => new Date(Date.parse(startIso) + 480 * 60_000).getUTCHours()
+  assert.ok(new Set(browsing.map(({ dateIso }) => dateIso)).size >= 5)
+  assert.ok(new Set(browsing.map(({ activityKind }) => activityKind)).size >= 3)
+  assert.ok(browsing.some(({ activityKind }) => activityKind === 'news-browse'))
+  assert.ok(browsing.some(({ startIso }) => localHour(startIso) < 17))
+  assert.ok(browsing.some(({ startIso }) => localHour(startIso) >= 18))
+  assert.ok(week.blocks.some(({ activityKind }) => activityKind === 'study'))
+})
+
+test('materialsFromDiscoveries 将 7 类真实外部发现转为高价值、带证据且表达多样的分享素材', () => {
+  const nowIso = '2026-12-05T20:00:00+08:00'
+  const nowMs = Date.parse(nowIso)
+  assert.deepEqual(materialsFromDiscoveries({ nowMs }), [])
+
+  const mats = materialsFromDiscoveries({
+    nowMs,
+    novelRuns: [
+      {
+        runId: '2026-12-05:blk-n1',
+        atIso: nowIso,
+        bookTitle: '星海漫游记',
+        fromChapter: 4,
+        toChapter: 6,
+        chaptersRead: 3,
+        chapterTitles: ['第4章 雾海信号', '第5章 失落灯塔', '第6章 黎明航线'],
+        excerptNotes: ['主角在旧灯塔里破译出了消失十年的航标信号'],
+      },
+    ],
+    bilibiliRuns: [
+      { blockId: 'blk-b1', atIso: nowIso, items: [{ title: '开源工具自动化实战', url: 'https://www.bilibili.com/video/BV1xx411c7mD/' }] },
+    ],
+    zhihuRuns: [
+      { blockId: 'blk-z1', atIso: nowIso, items: [{ title: '个人知识库如何长期维护？', url: 'https://www.zhihu.com/question/100' }] },
+    ],
+    xiaoheiheRuns: [
+      { blockId: 'blk-x1', atIso: nowIso, items: [{ title: '年度独立游戏前瞻盘点', url: 'https://www.xiaoheihe.cn/app/bbs/link/100' }] },
+    ],
+    newsRuns: [
+      { blockId: 'blk-w1', atIso: nowIso, items: [{ title: '深海科考发现新型热液生态群落', url: 'https://www.chinanews.com.cn/gn/2026/12-05/1.shtml' }] },
+    ],
+    creativeWorks: [
+      { id: 'blk-c1', atIso: nowIso, title: '潮汐游戏角', format: '小游戏' },
+    ],
+    studyNotes: [
+      { id: '2026-12-05', atIso: nowIso, topic: 'TypeScript 异步并发控制' },
+    ],
+  })
+
+  assert.equal(mats.length, 7)
+  assert.equal(new Set(mats.map((m) => m.content)).size, 7)
+  for (const m of mats) {
+    assert.equal(m.aspect, 'done')
+    assert.ok(m.importance >= 0.7 && m.relevance >= 0.6, `期望高价值可分享分数，实际 ${m.materialId}: ${m.importance}/${m.relevance}`)
+    assert.ok(m.evidence.length > 0)
+  }
+  assert.ok(mats.some((m) => m.content.includes('《星海漫游记》') && m.content.includes('4–6')))
+  assert.ok(mats.some((m) => m.content.includes('《开源工具自动化实战》')))
+  assert.ok(mats.some((m) => m.content.includes('《个人知识库如何长期维护？》')))
+  assert.ok(mats.some((m) => m.content.includes('《年度独立游戏前瞻盘点》')))
+  assert.ok(mats.some((m) => m.content.includes('《潮汐游戏角》')))
+})

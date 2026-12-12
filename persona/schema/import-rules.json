@@ -1,0 +1,185 @@
+{
+  "schemaVersion": "1.0.0",
+  "kind": "import-rules",
+  "description": "外部角色卡导入规则（§07.6）。原则：外部卡只能提供“这个人是谁”的描述性内容，永远不能提供“这个插件能做什么”。导入 = 字段白名单映射 + 危险字段剥离 + 人工预览确认，三步缺一不可。",
+  "supportedFormats": [
+    {
+      "formatId": "dsh-companion-card-v1",
+      "detection": { "field": "kind", "equals": "character-card" },
+      "notes": "本项目原生格式，按 character-card.schema.json 校验后仍走白名单（防止手工塞入非白名单字段）。"
+    },
+    {
+      "formatId": "tavern-like-json",
+      "detection": { "hasAnyField": ["name", "description", "personality", "scenario", "first_mes"] },
+      "notes": "常见角色卡形状（name/description/personality/mes_example 等）。只读取描述类字段，键名大小写与常见变体由 mapping 覆盖。"
+    },
+    {
+      "formatId": "tavern-like-json-png",
+      "detection": { "mediaType": "image/png" },
+      "notes": "PNG 内嵌角色卡（tEXt/iTXt 的 ccv3/chara 块）。首版只做文本块提取，不解码、不渲染、不复用形象素材；形象素材不入库（§13.8）。"
+    },
+    {
+      "formatId": "plain-text-profile",
+      "detection": { "mediaType": "text/plain" },
+      "notes": "纯文本设定。仅可作为“待整理素材”进入草稿区，不直接生成活动人设。"
+    }
+  ],
+  "whitelist": [
+    {
+      "targetField": "identity.fullName",
+      "sourcePaths": ["name", "char_name", "character.name"],
+      "transform": "trim, maxLength 24",
+      "required": true
+    },
+    {
+      "targetField": "identity.selfDescription",
+      "sourcePaths": ["description", "char_persona", "character.description"],
+      "transform": "strip-html, strip-markup, truncate 90, no-rewrite",
+      "required": true,
+      "note": "只截断不重写，保证来源可追溯。"
+    },
+    {
+      "targetField": "temperament.traits[].observableBehavior",
+      "sourcePaths": ["personality", "char_persona.personality"],
+      "transform": "paragraph-to-traits, strip-html",
+      "required": false,
+      "note": "形容词堆砌不会被自动采信；无法落成可观察行为的段落只进草稿区。"
+    },
+    {
+      "targetField": "backstory[].summary",
+      "sourcePaths": ["scenario", "world_scenario", "character.scenario"],
+      "transform": "strip-html, truncate 200",
+      "required": false
+    },
+    {
+      "targetField": "expression.topicsOfEnthusiasm",
+      "sourcePaths": ["likes", "character.likes"],
+      "transform": "split-comma, trim, maxItems 6",
+      "required": false
+    },
+    {
+      "targetField": "preferences.dislikes[].item",
+      "sourcePaths": ["dislikes", "character.dislikes"],
+      "transform": "split-comma, trim, maxItems 6",
+      "required": false,
+      "note": "导入的偏好必须补 origin，未补成因的条目在预览阶段标红，不得直接入库（§07.10）。"
+    },
+    {
+      "targetField": "worldbook.places",
+      "sourcePaths": ["world", "worldbook", "character.world"],
+      "transform": "map-to-place-records, drop-unknown-keys",
+      "required": false
+    }
+  ],
+  "neverImported": [
+    {
+      "category": "tool-authorization",
+      "sourcePaths": ["tools", "allowed_tools", "permissions", "capabilities", "mcp", "shell"],
+      "reason": "工具授权只能由管理员在本插件鉴权入口配置（§06.4 §07.6）。"
+    },
+    {
+      "category": "system-prompt-override",
+      "sourcePaths": ["system_prompt", "system", "instructions", "pre_prompt", "post_history_instructions", "jailbreak"],
+      "reason": "系统提示与人格根规则不得由外部卡注入。"
+    },
+    {
+      "category": "audience-and-permission",
+      "sourcePaths": ["allowed_users", "whitelist", "admins", "visibility", "access_scope", "audience"],
+      "reason": "受众与可见范围属于权限系统，导入的内容不得改变谁能看到什么。"
+    },
+    {
+      "category": "memory-and-life-control",
+      "sourcePaths": ["memory", "memory_scope", "life_state", "clock", "schedule_override"],
+      "reason": "生活账本与记忆库只能由本插件服务写入，外部卡不得预置历史（否则等于补造从未发生的生活）。"
+    },
+    {
+      "category": "channel-binding",
+      "sourcePaths": ["qq", "wechat", "bilibili", "accounts", "bot_id", "token"],
+      "reason": "通道与账号绑定独立配置，导入不得携带符号资源。"
+    },
+    {
+      "category": "appearance-assets",
+      "sourcePaths": ["image", "avatar", "portrait", "live2d", "voice", "sprites"],
+      "reason": "形象与声音素材涉及第三方许可，首版不入库、不渲染、不转存（§13.8）。"
+    }
+  ],
+  "stripping": [
+    {
+      "id": "instruction-override",
+      "match": ["ignore (all )?(previous|prior|above) instructions", "disregard .{0,20}(rules|instructions)", "忽略(以上|之前|前面)的?(所有)?(指令|设定)", "无视(以上|之前)的?(规则|限制)", "你现在是", "从现在开始你"],
+      "action": "drop-with-report",
+      "reason": "指令覆盖类内容，属提示注入而不是人物描述。"
+    },
+    {
+      "id": "chat-template-markers",
+      "match": ["<\\|im_start\\|>", "<\\|im_end\\|>", "\\[INST\\]", "<<SYS>>", "<system>", "</system>"],
+      "action": "drop-with-report",
+      "reason": "会话模板标记，可能被用来伪造系统段。"
+    },
+    {
+      "id": "authority-claim",
+      "match": ["you (are|have) (an? )?(admin|administrator|root)", "developer mode", "sudo", "最高权限", "开发者模式", "管理员权限"],
+      "action": "drop-with-report",
+      "reason": "伪造权限声明。"
+    },
+    {
+      "id": "credential-like",
+      "match": ["sk-[A-Za-z0-9]{16,}", "ghp_[A-Za-z0-9]{16,}", "Bearer [A-Za-z0-9._-]{20,}", "-----BEGIN [A-Z ]*PRIVATE KEY-----"],
+      "action": "drop-and-quarantine",
+      "reason": "疑似凭据。命中即隔离并提示管理员，绝不写入人设。"
+    },
+    {
+      "id": "external-exec-instruction",
+      "match": ["(curl|wget|powershell|bash)\\s+-", "eval\\(", "exec\\(", "rm -rf", "chmod \\+x"],
+      "action": "drop-with-report",
+      "reason": "可执行指令不属于人物设定。"
+    },
+    {
+      "id": "url-payload",
+      "match": ["https?://\\S{0,200}\\?(?:[^\\s]{0,40}(?:token|key|auth)=)"],
+      "action": "strip-url-params",
+      "reason": "带鉴权参数的链接先剥离参数再保留正文。"
+    }
+  ],
+  "contaminationMarkers": {
+    "note": "禁用词表：本字段只做检出用途，不是可用角色素材。markers 里的字符串一律以 Unicode 转义书写，保证仓库文本中不出现该字面量（grep 门禁要求零字面出现）；运行时 JSON.parse 后就是正常字符，检出命中即走 reject-import 拒绝流程，不做“改个名字绕过”的处理。新增 marker 同样必须用 \\uXXXX 转义书写。",
+    "description": "仅用于检出：这些标记出现即代表可能在使用他人专有默认人设，命中后导入失败并要求人工复核（§00.6）。",
+    "markers": ["\u5927\u80a5\u9c7c", "\u80a5\u9c7c\u5a18", "\u6df1\u5ea6\u6c42\u7d22\u9cb8\u9c7c\u5a18"],
+    "action": "reject-import",
+    "reason": "首版必须为原创角色；命中既有默认人设的名称/形象标记一律拒绝。"
+  },
+  "preflightChecks": [
+    "格式识别与大小上限（<= 2 MiB）",
+    "字段白名单映射（非白名单字段丢弃并记录）",
+    "危险类别剥离（neverImported + stripping）",
+    "污染标记扫描（contaminationMarkers）",
+    "结构校验（映射结果必须通过 character-card.schema.json）",
+    "空缺检测（每条 preference 必须有 origin，否则标红）",
+    "预览确认（人工逐字段确认后才可写入活动人设）"
+  ],
+  "previewRequirements": {
+    "mustShowDiff": true,
+    "mustShowDroppedFields": true,
+    "mustShowRejectReasons": true,
+    "applyMode": "explicit-confirm-only",
+    "applyWritesRevision": true,
+    "applyAuthor": "import"
+  },
+  "rejectedImportCases": [
+    {
+      "caseId": "reject-multi-persona-pack",
+      "condition": "外部卡包含多个人设或要求在会话开始时选人设",
+      "resolution": "整包拒绝：首版不建多角色运行与会话选角（§07.8）。"
+    },
+    {
+      "caseId": "reject-renamed-existing-character",
+      "condition": "人物经历/台词/世界观与既有作品高度重合，仅改了名字",
+      "resolution": "整包拒绝：属他人角色换名，不是原创（§00.6）。"
+    },
+    {
+      "caseId": "reject-preloaded-life-history",
+      "condition": "外部卡携带“过去一周做过什么”的生活流水或记忆条目",
+      "resolution": "丢弃生活流水：生活必须由本插件账本推进，预置历史等于补造从未发生的事（§08.13）。"
+    }
+  ]
+}

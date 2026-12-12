@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-companion.local/persona/schema/life-log.schema.json",
+  "title": "DSH Companion Life Log Sample v1.0.0",
+  "description": "生活日志样例：一周里实际发生了什么。这是「已提交事实」的样例形态，task-9 的生活账本按同样的字段落地。硬约束：sourceKind=tool-receipt 时必须带 toolReceiptId（缺了就是补造回执，lint 直接失败）；sourceKind=simulated 的内容不得被叙述成现实世界的真实经历。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "worldId", "characterId", "weekStart", "entries", "notes"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0", "description": "结构版本。" },
+    "kind": { "type": "string", "const": "life-log-sample", "description": "文件类型判别位。" },
+    "worldId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "世界 ID。" },
+    "characterId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "角色 ID。" },
+    "weekStart": { "type": "string", "format": "date", "description": "本周起始日期（周一）。" },
+    "entries": {
+      "type": "array",
+      "minItems": 8,
+      "description": "日志条目，按时间升序。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logId",
+          "at",
+          "kind",
+          "placeRef",
+          "summary",
+          "detail",
+          "blockRef",
+          "activityState",
+          "progressRatio",
+          "stateDelta",
+          "effect",
+          "shareCandidate",
+          "sourceKind"
+        ],
+        "properties": {
+          "logId": {
+            "type": "string",
+            "pattern": "^log-[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]{1,8}$",
+            "description": "日志 ID，含日期，便于按天检索与跨文件引用。"
+          },
+          "at": { "type": "string", "format": "date-time", "description": "发生时间（带时区）。" },
+          "kind": {
+            "type": "string",
+            "enum": ["activity", "rest", "setback", "social", "observation", "offline-advance"],
+            "description": "条目类型。offline-advance 表示这段时间内没有对话、由规则推进。"
+          },
+          "placeRef": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "地点引用。" },
+          "summary": { "type": "string", "minLength": 6, "maxLength": 80, "description": "一句话结论。" },
+          "detail": { "type": "string", "minLength": 10, "maxLength": 240, "description": "可追问的细节：手上在做什么、看到什么、谁说了什么。" },
+          "blockRef": {
+            "type": "string",
+            "pattern": "^(blk-[a-z0-9][a-z0-9-]{2,35}|none)$",
+            "description": "对应的日程块 ID；计划外的活动写 none，不许硬套日程。"
+          },
+          "activityState": {
+            "type": "string",
+            "enum": ["planned", "in-progress", "paused", "failed", "completed", "cancelled"],
+            "description": "活动状态，取值冻结为契约 ActivityState（life-events.ts §08.9）。「部分完成」用 progressRatio 表达，不新造枚举值。"
+          },
+          "progressRatio": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "相对计划产出的完成比例 0–1。failed 通常为 0；completed 也可以是 0.3（做了但没做完）。"
+          },
+          "stateDelta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["energy", "mood", "sleepDebtMin"],
+            "description": "状态变化：必须能追到这次活动，不许凭空掉心情。",
+            "properties": {
+              "energy": { "type": "integer", "minimum": -60, "maximum": 80, "description": "精力变化点数；睡眠恢复可为正的大值。" },
+              "mood": { "type": "integer", "minimum": -2, "maximum": 2, "description": "情绪变化档位 -2..2。" },
+              "sleepDebtMin": { "type": "integer", "minimum": -120, "maximum": 240, "description": "睡眠债变化（分钟）。" }
+            }
+          },
+          "effect": { "type": "string", "minLength": 6, "maxLength": 200, "description": "后续影响：影响明天什么、留下什么未完成。" },
+          "shareCandidate": { "type": "boolean", "description": "是否可作为分享素材候选。失败与小事同样可以是候选。" },
+          "sourceKind": {
+            "type": "string",
+            "enum": ["simulated", "tool-receipt", "user-provided", "environment", "derived", "imagined"],
+            "description": "来源类别，取值冻结为契约 LifeFactSourceKind。simulated 不得对外说成现实经历；imagined 必须与已发生分开；tool-receipt 必须有回执 ID。"
+          },
+          "toolReceiptId": { "type": "string", "minLength": 4, "maxLength": 80, "description": "工具回执 ID。仅当 sourceKind=tool-receipt 时必填，lint 会强制检查。" },
+          "correction": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["correctedAt", "reason", "supersedesLogId"],
+            "description": "纠正记录。事实可被纠正，但不许静默删改历史。",
+            "properties": {
+              "correctedAt": { "type": "string", "format": "date-time", "description": "纠正时间。" },
+              "reason": { "type": "string", "minLength": 6, "maxLength": 200, "description": "纠正原因。" },
+              "supersedesLogId": { "type": "string", "pattern": "^log-[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]{1,8}$", "description": "被纠正的条目 ID。" }
+            }
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "description": "样例说明。",
+      "items": { "type": "string", "minLength": 6, "maxLength": 200 }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/contracts/**/*.ts", "src/security/**/*.ts", "tests/injection/**/*.ts"]
+}

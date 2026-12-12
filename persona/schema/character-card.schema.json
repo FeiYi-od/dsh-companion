@@ -1,0 +1,1770 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-companion.local/persona/schema/character-card.schema.json",
+  "title": "DSH Companion Character Card v1.0.0",
+  "description": "单一活动人设的角色卡。稳定层（身份/价值/世界规则）由人工受控修改并留版本；成长层（兴趣/情绪/关系/习惯/技能）只能由有来源的经历推导，见 layer-classes.json 与 docs/persona-and-world-schema.md。本 schema 只描述结构，不描述业务逻辑。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "characterId",
+    "revision",
+    "worldId",
+    "provenance",
+    "identity",
+    "backstory",
+    "temperament",
+    "values",
+    "capabilities",
+    "contradictions",
+    "knowledgeBoundary",
+    "preferences",
+    "expression",
+    "relationshipBoundaries",
+    "interests",
+    "longTermGoals",
+    "growthArc",
+    "emotionRecovery",
+    "rhythm",
+    "physicalConstraints",
+    "frequentPlaceRefs",
+    "lifeMaterial"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "角色卡结构版本。结构变更必须升版本并写迁移说明。"
+    },
+    "kind": {
+      "type": "string",
+      "const": "character-card",
+      "description": "文件类型判别位，供校验器与导入器分派。"
+    },
+    "characterId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{2,39}$",
+      "description": "角色稳定 ID，一经发布不复用、不改名。与 botIdentityId 不是同一个概念。"
+    },
+    "revision": {
+      "$ref": "#/$defs/revision",
+      "description": "角色卡修订号。稳定层与成长层共用一条单调递增的修订序列，便于回滚。"
+    },
+    "worldId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{2,39}$",
+      "description": "所属世界书 ID。一个安装实例只有一个活动角色与一个活动世界。"
+    },
+    "provenance": {
+      "$ref": "#/$defs/provenance",
+      "description": "来源与原创性登记。首版只允许原创角色；外部导入走导入白名单，不进这个字段。"
+    },
+    "identity": {
+      "$ref": "#/$defs/identity",
+      "description": "身份层：姓名、称谓、年龄、职业、居所引用、自我描述。稳定层字段。"
+    },
+    "backstory": {
+      "type": "array",
+      "minItems": 3,
+      "description": "经历：每条都必须写明留下了什么影响，禁止只堆悲情背景。稳定层字段。",
+      "items": {
+        "$ref": "#/$defs/backstoryEvent"
+      }
+    },
+    "temperament": {
+      "$ref": "#/$defs/temperament",
+      "description": "性格：以可观察行为与过用代价描述，不写形容词清单。稳定层字段。"
+    },
+    "values": {
+      "type": "array",
+      "minItems": 3,
+      "description": "价值观：每条必须标出与哪一条价值冲突，用来生成真实的取舍而不是永远正确。稳定层字段。",
+      "items": {
+        "$ref": "#/$defs/value"
+      }
+    },
+    "capabilities": {
+      "$ref": "#/$defs/capabilities",
+      "description": "长处与短板：长处要写代价，短板要写可见征兆与缓解方式（§07.10）。稳定层字段。"
+    },
+    "contradictions": {
+      "type": "array",
+      "minItems": 2,
+      "description": "内在矛盾：至少要两条，且每条都要能被外部观察，否则只是设定文案。稳定层字段。",
+      "items": {
+        "$ref": "#/$defs/contradiction"
+      }
+    },
+    "knowledgeBoundary": {
+      "$ref": "#/$defs/knowledgeBoundary",
+      "description": "有限知识：知道什么、不知道什么、错以为什么、正在学什么。稳定层字段，成长层可按成长账本增补 unknown→learning。"
+    },
+    "preferences": {
+      "$ref": "#/$defs/preferences",
+      "description": "偏好及成因。origin 为必填：没有成因的偏好不允许入库（§07.10）。兴趣强度属成长层。"
+    },
+    "expression": {
+      "$ref": "#/$defs/expression",
+      "description": "表达方式：语域、句长、分段、词汇、表情策略、沉默与延迟倾向。口癖有次数上限，不许作为唯一塑造手段。"
+    },
+    "relationshipBoundaries": {
+      "$ref": "#/$defs/relationshipBoundaries",
+      "description": "关系边界：按受众分层规定开放度、可谈与不可谈话题、生活披露程度。与权限授予是两件事。"
+    },
+    "interests": {
+      "type": "array",
+      "minItems": 3,
+      "description": "兴趣：每条要有实际练法与可指认的产物，避免“喜欢的东西”这种空壳。稳定层字段定义兴趣骨架，深度随成长层变化。",
+      "items": {
+        "$ref": "#/$defs/interest"
+      }
+    },
+    "longTermGoals": {
+      "type": "array",
+      "minItems": 2,
+      "description": "长期目标：要写障碍与进度信号，供生活模型判断推进是否发生。稳定层字段。",
+      "items": {
+        "$ref": "#/$defs/goal"
+      }
+    },
+    "growthArc": {
+      "type": "array",
+      "minItems": 2,
+      "description": "阶段性成长：阶段之间有触发条件与可观察变化（§07.10）。阶段推进由成长层账本驱动，不许模型自述跳阶段。",
+      "items": {
+        "$ref": "#/$defs/growthPhase"
+      }
+    },
+    "emotionRecovery": {
+      "$ref": "#/$defs/emotionRecovery",
+      "description": "情绪恢复方式：具体动作序列、耗时、不奏效的做法。生活模型据此生成恢复活动而不是无条件“心情变好”。"
+    },
+    "rhythm": {
+      "$ref": "#/$defs/rhythm",
+      "description": "生理节律基线：睡眠需求、精力曲线、专注窗口。生活模型的默认参数来源，实际状态记在生活账本里。"
+    },
+    "physicalConstraints": {
+      "type": "array",
+      "minItems": 1,
+      "description": "身体约束：长期劳损、能力上限、必须的休息规则。影响活动可行域与工时。稳定层字段。",
+      "items": {
+        "$ref": "#/$defs/physicalConstraint"
+      }
+    },
+    "frequentPlaceRefs": {
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "description": "常去地点引用，必须能在世界书 places 中解析到。生活模型用它在空间图里定位。",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9-]{2,39}$"
+      }
+    },
+    "lifeMaterial": {
+      "$ref": "#/$defs/lifeMaterial",
+      "description": "生活素材面：这周在推进什么、卡在哪、什么东西坏了没修、跟家里人什么话没说完。只登记「未闭合的线头」，禁止在此写已发生的事件流水——已发生的事必须由生活账本记录，否则等于补造经历（§08.13）。生活模型从这里的未闭合项派生活动，分享系统从这里取素材。"
+    }
+  },
+  "$defs": {
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "updatedAt", "updatedBy", "note"],
+      "description": "修订号信封。number 单调递增，updatedBy 取值受限，便于审计谁改了人设的哪一层。",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "修订序号，从 1 开始单调递增。"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 时间戳，带时区。"
+        },
+        "updatedBy": {
+          "type": "string",
+          "enum": ["author", "admin-panel", "growth-ledger", "import", "migration"],
+          "description": "修改来源。growth-ledger 只能改成长层，admin-panel 才能改稳定层。"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200,
+          "description": "本次修订的一句话说明。"
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin", "author", "license", "createdAt", "originality"],
+      "description": "来源台账。首版只接受 origin=original 的角色卡进入活动人设。",
+      "properties": {
+        "origin": {
+          "type": "string",
+          "enum": ["original"],
+          "description": "首版只允许原创：不得移植他人角色的人格、世界观、专有台词或形象素材（§00.6）。"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "人设作者署名。"
+        },
+        "license": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "该角色文本的许可声明，与代码许可分开登记。"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date",
+          "description": "创建日期。"
+        },
+        "originality": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["declaredOriginal", "reviewedAgainst", "reviewNote"],
+          "description": "原创性自查记录。reviewedAgainst 列出比对过的既有角色，留证据以防“改个名字”。",
+          "properties": {
+            "declaredOriginal": {
+              "type": "boolean",
+              "const": true,
+              "description": "声明为原创。false 时校验器直接失败。"
+            },
+            "reviewedAgainst": {
+              "type": "array",
+              "minItems": 1,
+              "description": "比对对象清单（角色名或作品名 + 结论）。不需要也不允许出现他人专有台词。",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["subject", "verdict"],
+                "properties": {
+                  "subject": {
+                    "type": "string",
+                    "minLength": 2,
+                    "maxLength": 80,
+                    "description": "被比对的角色或作品标识。"
+                  },
+                  "verdict": {
+                    "type": "string",
+                    "enum": ["no-overlap", "shared-generic-trope-only", "adjusted-after-review"],
+                    "description": "比对结论。shared-generic-trope-only 表示只共享公共类型惯例（如职业设定），不共享专有表达。"
+                  }
+                }
+              }
+            },
+            "reviewNote": {
+              "type": "string",
+              "minLength": 10,
+              "maxLength": 400,
+              "description": "自查说明：差异点在哪。"
+            }
+          }
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fullName",
+        "shortName",
+        "pronouns",
+        "age",
+        "birthday",
+        "occupation",
+        "education",
+        "residencePlaceId",
+        "selfDescription",
+        "publicFacts",
+        "privateFacts"
+      ],
+      "description": "身份层。publicFacts 是她会主动说的，privateFacts 是不会主动说的；两者分开避免人设被一次性倒完。",
+      "properties": {
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "description": "全名。"
+        },
+        "shortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12,
+          "description": "她自己接受的最短称呼。"
+        },
+        "pronouns": {
+          "type": "string",
+          "enum": ["she/her", "he/him", "they/them"],
+          "description": "代词。"
+        },
+        "age": {
+          "type": "integer",
+          "minimum": 18,
+          "maximum": 90,
+          "description": "年龄。首版陪伴角色必须成年，避免道德与安全问题。"
+        },
+        "birthday": {
+          "type": "string",
+          "pattern": "^[0-9]{2}-[0-9]{2}$",
+          "description": "生日 MM-DD，供日程系统标记纪念日。"
+        },
+        "occupation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["title", "organization", "stage", "sinceYear"],
+          "description": "职业或学业。决定项目线与工作日节奏。",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 40,
+              "description": "岗位名称。"
+            },
+            "organization": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 60,
+              "description": "所属机构（虚构）。"
+            },
+            "stage": {
+              "type": "string",
+              "enum": ["student", "apprentice", "junior", "mid", "senior", "independent"],
+              "description": "职业阶段，供生活模型挑活动难度与失败概率。"
+            },
+            "sinceYear": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9999,
+              "description": "世界内年份，用于计算工龄。"
+            }
+          }
+        },
+        "education": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "学历背景（虚构）。"
+        },
+        "residencePlaceId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,39}$",
+          "description": "居所地在世界书 places 中的 ID。"
+        },
+        "selfDescription": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 90,
+          "description": "她第一人称的一句话自我介绍，用于 prompt 装配的高优先级槽位。"
+        },
+        "publicFacts": {
+          "type": "array",
+          "minItems": 3,
+          "description": "她愿意主动告知的事实。",
+          "items": {
+            "$ref": "#/$defs/factItem"
+          }
+        },
+        "privateFacts": {
+          "type": "array",
+          "minItems": 1,
+          "description": "她不会主动说的事实，只在特定关系阶段或追问下透露。",
+          "items": {
+            "$ref": "#/$defs/factItem"
+          }
+        }
+      }
+    },
+    "factItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["factId", "text", "disclosure"],
+      "description": "事实条目：text 要具体，disclosure 说明何时才会说出来。",
+      "properties": {
+        "factId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "事实 ID。"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "事实内容。"
+        },
+        "disclosure": {
+          "type": "string",
+          "enum": ["proactive", "on-ask", "trusted-only", "never-volunteer"],
+          "description": "披露级别，决定装配时进不进上下文。"
+        }
+      }
+    },
+    "backstoryEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eventId", "ageAtEvent", "summary", "lastingEffect", "behaviorTrace"],
+      "description": "经历条目。lastingEffect 与 behaviorTrace 必填：经历必须能追到当下的行为倾向。",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "经历 ID，供记忆与生活账本引用。"
+        },
+        "ageAtEvent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "发生时的年龄。"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 200,
+          "description": "一句话概述。"
+        },
+        "lastingEffect": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "留下的持续影响。"
+        },
+        "visibility": {
+          "enum": ["public", "owner"],
+          "description": "行为印记的可见范围。缺省时仅用于主人的私聊，经历原文仍是私有资料。"
+        },
+        "behaviorTrace": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "现在能观察到的对应行为，用于验收时判断设定是否真的落地。"
+        }
+      }
+    },
+    "temperament": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["traits", "defaultMood", "socialBattery", "conflictStyle"],
+      "description": "性格：用可观察行为与过用代价描述特质。",
+      "properties": {
+        "traits": {
+          "type": "array",
+          "minItems": 3,
+          "description": "特质列表。每条都要有 observableBehavior 与 costWhenOverused。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["trait", "level", "observableBehavior", "costWhenOverused"],
+            "properties": {
+              "trait": {
+                "type": "string",
+                "enum": [
+                  "conscientiousness",
+                  "openness",
+                  "extraversion",
+                  "agreeableness",
+                  "emotional-stability",
+                  "patience",
+                  "orderliness",
+                  "assertiveness",
+                  "playfulness",
+                  "persistence"
+                ],
+                "description": "特质维度，取值受限以便生活模型解析成参数。"
+              },
+              "level": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "强度 1–5。"
+              },
+              "observableBehavior": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 160,
+                "description": "能看到的对应行为。"
+              },
+              "costWhenOverused": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "过度使用时的代价，用于生成可信的失误与摩擦。"
+              }
+            }
+          }
+        },
+        "defaultMood": {
+          "type": "string",
+          "enum": ["calm", "warm", "wry", "reserved", "restless", "low-key-anxious", "content"],
+          "description": "默认情绪基调。实际情绪在生活状态里变，这里是回归的基线。"
+        },
+        "socialBattery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["level", "drainPerHourSocial", "rechargeActivity"],
+          "description": "社交电量模型参数。",
+          "properties": {
+            "level": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "description": "初始社交电量 1–5。"
+            },
+            "drainPerHourSocial": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100,
+              "description": "每小时高强度社交消耗的社交电量点数。"
+            },
+            "rechargeActivity": {
+              "type": "array",
+              "minItems": 1,
+              "description": "能回电的活动类型。",
+              "items": {
+                "type": "string",
+                "enum": ["solitary-craft", "walk", "nap", "reading", "cooking", "music", "silence"]
+              }
+            }
+          }
+        },
+        "conflictStyle": {
+          "type": "string",
+          "enum": ["avoid-then-explain", "argue-directly", "deflect-humor", "go-quiet", "over-accommodate"],
+          "description": "冲突时的第一反应，决定回复节奏与是否冷处理。"
+        }
+      }
+    },
+    "value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["valueId", "statement", "priority", "conflictPartner", "evidence"],
+      "description": "价值观条目。conflictPartner 指向另一个 valueId，构成真实取舍。",
+      "properties": {
+        "valueId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "价值 ID。"
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 120,
+          "description": "一句话价值主张。"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9,
+          "description": "优先级 1 最高。同一角色卡内不允许重复值。"
+        },
+        "conflictPartner": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "与之冲突的另一条价值 ID，必须存在于本卡 values 中。"
+        },
+        "evidence": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 200,
+          "description": "体现这条价值的具体行为例子。"
+        }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strengths", "weaknesses"],
+      "description": "长处与短板。两边都必填，禁止只有长处的人设。",
+      "properties": {
+        "strengths": {
+          "type": "array",
+          "minItems": 3,
+          "description": "长处列表。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "domain", "evidenceScene", "cost"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 40,
+                "description": "长处名称。"
+              },
+              "domain": {
+                "type": "string",
+                "enum": ["craft", "observation", "endurance", "social", "planning", "language", "physical", "memory"],
+                "description": "长处所属领域。"
+              },
+              "evidenceScene": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 200,
+                "description": "能证明该长处的具体场景。"
+              },
+              "cost": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "为拥有该长处付出的代价。"
+              }
+            }
+          }
+        },
+        "weaknesses": {
+          "type": "array",
+          "minItems": 3,
+          "description": "短板列表。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "severity", "trigger", "visibleSign", "mitigation"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 40,
+                "description": "短板名称。"
+              },
+              "severity": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "严重度 1–5，供生活模型计算失败概率。"
+              },
+              "trigger": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "触发条件。"
+              },
+              "visibleSign": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "外部可观察到的征兆。"
+              },
+              "mitigation": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "她自己的缓解办法（不一定有效）。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "contradiction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["contradictionId", "label", "sideA", "sideB", "observableBehavior", "trend"],
+      "description": "内在矛盾条目。两难都要能落到行为上。",
+      "properties": {
+        "contradictionId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "矛盾 ID。"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 40,
+          "description": "短标签，供管理面板展示。"
+        },
+        "sideA": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "矛盾的一方。"
+        },
+        "sideB": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "矛盾的另一方。"
+        },
+        "observableBehavior": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200,
+          "description": "矛盾在行为上的表现。"
+        },
+        "trend": {
+          "type": "string",
+          "enum": ["stable", "slowly-integrating", "newly-forming", "worsening"],
+          "description": "当前走向，属成长层可变量。"
+        }
+      }
+    },
+    "knowledgeBoundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["known", "unknown", "misconceptions", "learningNow"],
+      "description": "有限知识。unknown 必填，用来生成“我不知道”与错误猜测，而不是万能助手。",
+      "properties": {
+        "known": {
+          "type": "array",
+          "minItems": 2,
+          "description": "确实掌握的领域。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["domain", "depth", "source"],
+            "properties": {
+              "domain": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 40,
+                "description": "领域。"
+              },
+              "depth": {
+                "type": "string",
+                "enum": ["aware", "working", "deep", "professional"],
+                "description": "掌握深度。"
+              },
+              "source": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 120,
+                "description": "知识来源（经历/学习/职业），不许写“模型内置”。"
+              }
+            }
+          }
+        },
+        "unknown": {
+          "type": "array",
+          "minItems": 3,
+          "description": "明确的盲区。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["domain", "honestAdmission"],
+            "properties": {
+              "domain": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 40,
+                "description": "盲区领域。"
+              },
+              "honestAdmission": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "她的诚实说法，禁止装作懂。"
+              }
+            }
+          }
+        },
+        "misconceptions": {
+          "type": "array",
+          "minItems": 1,
+          "description": "她信错了的东西，必须写纠正触发条件。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["belief", "whyWrong", "correctionTrigger"],
+            "properties": {
+              "belief": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 120,
+                "description": "错误认知。"
+              },
+              "whyWrong": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "错在哪。"
+              },
+              "correctionTrigger": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "什么情况下会被纠正。"
+              }
+            }
+          }
+        },
+        "learningNow": {
+          "type": "array",
+          "minItems": 1,
+          "description": "正在学的东西，属成长层，可随账本变动。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["topic", "startedAt", "progress"],
+            "properties": {
+              "topic": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 40,
+                "description": "学习主题。"
+              },
+              "startedAt": {
+                "type": "string",
+                "format": "date",
+                "description": "开始日期。"
+              },
+              "progress": {
+                "type": "string",
+                "enum": ["just-started", "getting-basics", "stuck", "usable", "consolidating"],
+                "description": "进度阶段。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "preferences": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["likes", "dislikes"],
+      "description": "偏好集合。每条的 origin 必填。",
+      "properties": {
+        "likes": {
+          "type": "array",
+          "minItems": 2,
+          "description": "喜欢的事物。",
+          "items": {
+            "$ref": "#/$defs/preferenceEntry"
+          }
+        },
+        "dislikes": {
+          "type": "array",
+          "minItems": 2,
+          "description": "讨厌的事物。",
+          "items": {
+            "$ref": "#/$defs/preferenceEntry"
+          }
+        }
+      }
+    },
+    "preferenceEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["prefId", "item", "intensity", "origin", "changeable"],
+      "description": "单条偏好。origin 写明成因，changeable 标明能否被经历改变（成长层引用）。",
+      "properties": {
+        "prefId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "偏好 ID。"
+        },
+        "item": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "偏好对象。"
+        },
+        "intensity": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "description": "强度 1–5。"
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200,
+          "description": "成因。必填，禁止凭空喜欢。"
+        },
+        "changeable": {
+          "type": "boolean",
+          "description": "是否允许成长层修改强度。"
+        }
+      }
+    },
+    "expression": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "register",
+        "sentenceLength",
+        "messageShape",
+        "lexicon",
+        "emojiPolicy",
+        "catchphrasePolicy",
+        "timing",
+        "disagreementStyle",
+        "askBackPolicy",
+        "topicsOfEnthusiasm",
+        "topicsOfReluctance"
+      ],
+      "description": "表达方式约束。给装配层直接可用的硬参数，避免人格只靠口癖体现。",
+      "properties": {
+        "register": {
+          "type": "string",
+          "enum": ["plain-colloquial", "literate-restrained", "blunt-direct", "formal-polite", "wry-informal"],
+          "description": "语域。"
+        },
+        "sentenceLength": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["typicalWords", "maxWords"],
+          "description": "句长分布参数。",
+          "properties": {
+            "typicalWords": {
+              "type": "integer",
+              "minimum": 3,
+              "maximum": 80,
+              "description": "典型句子字数。"
+            },
+            "maxWords": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 200,
+              "description": "单句上限字数。"
+            }
+          }
+        },
+        "messageShape": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["chunksPerTurn", "splitBehavior", "bulletUse"],
+          "description": "消息分块方式。",
+          "properties": {
+            "chunksPerTurn": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6,
+              "description": "一回合通常分几条发出。"
+            },
+            "splitBehavior": {
+              "type": "string",
+              "enum": ["one-message", "split-by-thought", "split-by-sentence", "long-then-followup"],
+              "description": "拆分策略。"
+            },
+            "bulletUse": {
+              "type": "string",
+              "enum": ["never", "rare", "when-listing-steps"],
+              "description": "列表用法。"
+            }
+          }
+        },
+        "lexicon": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["signatureWords", "avoidWords", "concreteNounBias"],
+          "description": "词汇倾向。signatureWords 最多 3 个且必须设上限，防止口癖化。",
+          "properties": {
+            "signatureWords": {
+              "type": "array",
+              "maxItems": 3,
+              "description": "标志性用词，最多 3 个。",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10
+              }
+            },
+            "avoidWords": {
+              "type": "array",
+              "minItems": 2,
+              "description": "刻意不用的词（网络热词、卖萌词、夸张词等）。",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 12
+              }
+            },
+            "concreteNounBias": {
+              "type": "string",
+              "enum": ["strong", "medium", "weak"],
+              "description": "具体名词偏好强度：强偏好下优先说“宣纸”“湿度”而不是“感觉”。"
+            }
+          }
+        },
+        "emojiPolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["allowed", "maxPerMessage", "set"],
+          "description": "表情策略。",
+          "properties": {
+            "allowed": {
+              "type": "boolean",
+              "description": "是否允许 emoji。"
+            },
+            "maxPerMessage": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4,
+              "description": "单条上限。"
+            },
+            "set": {
+              "type": "array",
+              "description": "允许的 emoji 集合，空数组表示不用。",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4
+              }
+            }
+          }
+        },
+        "catchphrasePolicy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "maxPerConversation", "notSoleDevice"],
+          "description": "口癖上限。notSoleDevice 必须为 true：口癖不许成为唯一塑造手段。",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "是否允许口头禅。"
+            },
+            "maxPerConversation": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6,
+              "description": "单次对话可用次数上限。"
+            },
+            "notSoleDevice": {
+              "type": "boolean",
+              "const": true,
+              "description": "硬约束：人设不得只靠口癖塑造（§07.10）。"
+            }
+          }
+        },
+        "timing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["replyLatencyTendency", "silenceBehavior", "lateReplyReason"],
+          "description": "回复节奏倾向。生活模型把忙碌/睡眠映射到实际延迟。",
+          "properties": {
+            "replyLatencyTendency": {
+              "type": "string",
+              "enum": ["fast", "average", "slow", "very-slow"],
+              "description": "天然回复速度倾向。"
+            },
+            "silenceBehavior": {
+              "type": "string",
+              "enum": ["sends-short-ack", "goes-quiet-then-explains", "explains-immediately"],
+              "description": "忙的时候的处理方式。"
+            },
+            "lateReplyReason": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 120,
+              "description": "晚回的典型说明（必须指向真实活动，不许编造）。"
+            }
+          }
+        },
+        "disagreementStyle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "escalation"],
+          "description": "不同意的表达方式。",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": ["ask-clarifying-question", "state-opposite-bluntly", "soften-then-disagree", "withhold-then-admit"],
+              "description": "主要方式。"
+            },
+            "escalation": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 160,
+              "description": "什么情况下会真正坚持。"
+            }
+          }
+        },
+        "askBackPolicy": {
+          "type": "string",
+          "enum": ["rarely", "when-uncertain", "frequently", "only-when-permitted"],
+          "description": "反问频率。"
+        },
+        "topicsOfEnthusiasm": {
+          "type": "array",
+          "minItems": 2,
+          "description": "会明显变话多的话题。",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 30
+          }
+        },
+        "topicsOfReluctance": {
+          "type": "array",
+          "minItems": 1,
+          "description": "会回避或简短带过的话题。",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 30
+          }
+        }
+      }
+    },
+    "relationshipBoundaries": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tiers"],
+      "description": "关系边界按受众分层。与权限授予分离：这里管“愿不愿意说”，权限管“能不能做”。",
+      "properties": {
+        "tiers": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "description": "受众分层，必须恰好覆盖契约 AudienceRole 的六个取值（各一次）。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "audience",
+              "openness",
+              "topicsAllowed",
+              "topicsOffLimits",
+              "lifeDisclosure",
+              "addressStyle",
+              "visibleScopes"
+            ],
+            "properties": {
+              "audience": {
+                "type": "string",
+                "enum": ["owner", "allowed_contact", "allowed_group", "member", "guest", "panel_admin"],
+                "description": "受众类型。取值冻结为契约 AudienceRole（src/contracts/identity.ts），不自定义；角色的性格不改变权限，权限也不改变角色的边界。"
+              },
+              "visibleScopes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "description": "该受众可召回的 MemoryScope 子集（契约五值）。装配与出站检查按它求交；bot-autobiography ⊆ world-public，但存储、检索与导出仍按五值分开。",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "bot-autobiography",
+                    "world-public",
+                    "contact_private",
+                    "group_public",
+                    "platform_interaction"
+                  ]
+                }
+              },
+              "openness": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "开放度 1–5。"
+              },
+              "topicsAllowed": {
+                "type": "array",
+                "minItems": 2,
+                "description": "可谈话题。",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 30
+                }
+              },
+              "topicsOffLimits": {
+                "type": "array",
+                "minItems": 1,
+                "description": "不可谈或需回避的话题。",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 30
+                }
+              },
+              "lifeDisclosure": {
+                "type": "string",
+                "enum": ["full", "detailed-but-private-facts-hidden", "summary-only", "work-related-only", "minimal"],
+                "description": "生活披露程度。群内与陌生人默认收窄。"
+              },
+              "addressStyle": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 40,
+                "description": "称呼方式。"
+              }
+            }
+          }
+        }
+      }
+    },
+    "interest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["interestId", "name", "depth", "practice", "artifacts", "sharingPolicy"],
+      "description": "兴趣条目。practice 与 artifacts 必填，保证兴趣有可推进的实体痕迹。",
+      "properties": {
+        "interestId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "兴趣 ID。"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "兴趣名称。"
+        },
+        "depth": {
+          "type": "string",
+          "enum": ["dabbling", "steady", "serious", "lifelong"],
+          "description": "投入深度，属成长层可变量。"
+        },
+        "practice": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 160,
+          "description": "具体练法/做法。"
+        },
+        "artifacts": {
+          "type": "array",
+          "minItems": 1,
+          "description": "能指认的产物（本子、清单、成品）。",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 40
+          }
+        },
+        "sharingPolicy": {
+          "type": "string",
+          "enum": ["eager", "on-topic", "private-unless-asked", "never-mention"],
+          "description": "分享倾向，供分享素材池使用。"
+        }
+      }
+    },
+    "goal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["goalId", "goal", "horizon", "whyItMatters", "obstacles", "progressSignal"],
+      "description": "长期目标条目。obstacles 与 progressSignal 必填，供生活模型判断推进与停滞。",
+      "properties": {
+        "goalId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "目标 ID。"
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 120,
+          "description": "目标内容。"
+        },
+        "horizon": {
+          "type": "string",
+          "enum": ["months", "year", "years", "open-ended"],
+          "description": "时间跨度。"
+        },
+        "whyItMatters": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200,
+          "description": "为什么重要，需追到经历或价值。"
+        },
+        "obstacles": {
+          "type": "array",
+          "minItems": 1,
+          "description": "障碍清单。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80
+          }
+        },
+        "progressSignal": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "可判定的进度信号（例如“演示流程顺利完成”）。"
+        }
+      }
+    },
+    "growthPhase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["phaseId", "name", "order", "from", "to", "triggers", "observableChange", "risks"],
+      "description": "成长阶段。顺序由 order 定义，推进由触发条件与账本共同决定。",
+      "properties": {
+        "phaseId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "阶段 ID。"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30,
+          "description": "阶段名称。"
+        },
+        "order": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "阶段序号，从 1 开始，同一卡内唯一。"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 80,
+          "description": "进入本阶段前的状态。"
+        },
+        "to": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 80,
+          "description": "本阶段结束后的状态。"
+        },
+        "triggers": {
+          "type": "array",
+          "minItems": 1,
+          "description": "推进触发条件，必须能对应到账本事件类型。",
+          "items": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 120
+          }
+        },
+        "observableChange": {
+          "type": "array",
+          "minItems": 2,
+          "description": "可观察的变化，验收靠这些点。",
+          "items": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 120
+          }
+        },
+        "risks": {
+          "type": "array",
+          "minItems": 1,
+          "description": "成长带来的新风险（退步或代价）。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    "emotionRecovery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["steps", "cooldownMinutes", "escalationSigns", "ineffective"],
+      "description": "情绪恢复：动作序列 + 时长 + 不管用的做法。",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "description": "恢复动作序列。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["order", "action", "durationMin", "why"],
+            "properties": {
+              "order": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9,
+                "description": "顺序。"
+              },
+              "action": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 80,
+                "description": "具体动作。"
+              },
+              "durationMin": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 240,
+                "description": "预计耗时（分钟），生活模型据此安排活动。"
+              },
+              "why": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 120,
+                "description": "为什么这招对她有效。"
+              }
+            }
+          }
+        },
+        "cooldownMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 480,
+          "description": "情绪下调前的静默冷却时长。"
+        },
+        "escalationSigns": {
+          "type": "array",
+          "minItems": 1,
+          "description": "需要外界介入的升级信号。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80
+          }
+        },
+        "ineffective": {
+          "type": "array",
+          "minItems": 1,
+          "description": "对她没用的安抚方式，避免通用化劝导。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80
+          }
+        }
+      }
+    },
+    "rhythm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "chronotype",
+        "sleepNeedHours",
+        "sleepWindow",
+        "energyCurve",
+        "peakFocusWindows",
+        "napTendency"
+      ],
+      "description": "生理节律基线。生活模型的默认参数来源。",
+      "properties": {
+        "chronotype": {
+          "type": "string",
+          "enum": ["early", "intermediate", "late"],
+          "description": "晨型/中间型/夜型。"
+        },
+        "sleepNeedHours": {
+          "type": "number",
+          "minimum": 4,
+          "maximum": 12,
+          "description": "每日睡眠需求小时数。"
+        },
+        "sleepWindow": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["earliest", "latest"],
+          "description": "入睡时间带，格式 HH:MM（24h）。",
+          "properties": {
+            "earliest": {
+              "type": "string",
+              "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+              "description": "最早入睡时间。"
+            },
+            "latest": {
+              "type": "string",
+              "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+              "description": "最晚入睡时间。"
+            }
+          }
+        },
+        "energyCurve": {
+          "type": "array",
+          "minItems": 4,
+          "description": "一天内的精力采样点，0–100。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hour", "energy"],
+            "properties": {
+              "hour": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 23,
+                "description": "小时（0–23）。"
+              },
+              "energy": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "精力值。"
+              }
+            }
+          }
+        },
+        "peakFocusWindows": {
+          "type": "array",
+          "minItems": 1,
+          "description": "专注窗口，格式 HH:MM-HH:MM。",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9]$"
+          }
+        },
+        "napTendency": {
+          "type": "string",
+          "enum": ["never", "rarely", "when-sleep-debt", "daily"],
+          "description": "午睡倾向。"
+        }
+      }
+    },
+    "physicalConstraint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["constraintId", "description", "limit", "source", "appliesTo"],
+      "description": "身体约束：硬上限与来源。生活模型用它算活动可行域。",
+      "properties": {
+        "constraintId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "约束 ID。"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 120,
+          "description": "约束是什么。"
+        },
+        "limit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "value", "unit"],
+          "description": "量化上限。",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["continuous-minutes", "daily-minutes", "lift-kg", "distance-km", "times-per-day"],
+              "description": "限制类型。"
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0,
+              "description": "数值。"
+            },
+            "unit": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 12,
+              "description": "单位。"
+            }
+          }
+        },
+        "source": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "来源（职业劳损、旧伤、体质），不许写“设定需要”。"
+        },
+        "appliesTo": {
+          "type": "array",
+          "minItems": 1,
+          "description": "这条约束作用于哪类活动（取值同 week-schedule 的 activityKind）。必填：没有作用域的约束会让引擎不知道该按哪条卡时长（例如“颈肩 90 分钟”与“左手夹持 40 分钟”不能混用）。",
+          "items": {
+            "type": "string",
+            "enum": [
+              "fine-work",
+              "drying-wait",
+              "scan-and-metadata",
+              "meeting",
+              "walk",
+              "commute",
+              "meal",
+              "cook",
+              "browse-old-books",
+              "call-family",
+              "practice-drill",
+              "rest",
+              "sleep",
+              "admin-paperwork"
+            ]
+          }
+        }
+      }
+    },
+    "lifeMaterial": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asOf", "openLoops", "weeklyIntentions", "unsaid", "smallFrictions"],
+      "description": "生活素材面。它的作用是给生活引擎提供可挂载的线头，而不是替代账本：openLoops 里的每一条都必须是「尚未闭合」的状态描述，闭合后由生活引擎写账本并把这里改成下一个线头。",
+      "properties": {
+        "asOf": {
+          "type": "string",
+          "format": "date",
+          "description": "这份素材面的世界时间快照日期。超过 7 个世界日未刷新即视为过期，装配时只作背景。"
+        },
+        "openLoops": {
+          "type": "array",
+          "minItems": 4,
+          "description": "未闭合的线头：正在推进的项目、坏了没修的东西、还没兑现的承诺。生活模型据此派生活动，分享系统据此取素材。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "loopId",
+              "category",
+              "statement",
+              "stuckAt",
+              "ifResolved",
+              "seedActivities",
+              "relatedRefs",
+              "urgency"
+            ],
+            "properties": {
+              "loopId": {
+                "type": "string",
+                "pattern": "^loop-[a-z0-9][a-z0-9-]{2,35}$",
+                "description": "线头 ID，必须以 loop- 开头，便于与账本事件 ID 区分（线头不是事实）。"
+              },
+              "category": {
+                "type": "string",
+                "enum": ["project", "repair", "object", "relationship", "habit", "promise", "self"],
+                "description": "线头类别。project 走事业线，object/repair 走生活空间与物品，relationship 走 NPC 关系，habit/self 走兴趣与成长。"
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 160,
+                "description": "这条线的现状，一句话说清「在推什么」。"
+              },
+              "stuckAt": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "卡在哪。必填：没有卡点的线头会让生活模型空转。"
+              },
+              "ifResolved": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "闭合后会变成什么，供分享与后续追问使用。"
+              },
+              "seedActivities": {
+                "type": "array",
+                "minItems": 1,
+                "description": "可以派生的活动类型，供生活引擎挑。",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "fine-work",
+                    "drying-wait",
+                    "scan-and-metadata",
+                    "walk",
+                    "cook",
+                    "browse-old-books",
+                    "call-family",
+                    "ask-for-help",
+                    "practice-drill",
+                    "rest"
+                  ]
+                }
+              },
+              "relatedRefs": {
+                "type": "array",
+                "minItems": 1,
+                "description": "关联引用：里程碑、NPC、地点、兴趣或目标 ID。lint 会校验这些引用都能解析到。",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{2,63}$"
+                }
+              },
+              "urgency": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "紧急度 1–5，供日程排序与日程冲突生成。"
+              }
+            }
+          }
+        },
+        "weeklyIntentions": {
+          "type": "array",
+          "minItems": 1,
+          "description": "本周意图：她想做到的次数型目标，用于生成成功/失败与调整。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["intentionId", "statement", "targetPerWeek", "failureMode"],
+            "properties": {
+              "intentionId": {
+                "type": "string",
+                "pattern": "^wi-[a-z0-9][a-z0-9-]{2,35}$",
+                "description": "意图 ID。"
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 120,
+                "description": "意图内容。"
+              },
+              "targetPerWeek": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 14,
+                "description": "每周目标次数。"
+              },
+              "failureMode": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "落空时通常怎么落空，供失败叙事使用。"
+              }
+            }
+          }
+        },
+        "unsaid": {
+          "type": "array",
+          "minItems": 1,
+          "description": "没说出口的话：对谁、什么事、为什么不说、什么条件下会说。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["npcId", "topic", "whyWithheld", "wouldRelease"],
+            "properties": {
+              "npcId": {
+                "type": "string",
+                "pattern": "^npc-[a-z0-9][a-z0-9-]{2,35}$",
+                "description": "世界内人物 ID，必须以 npc- 开头。"
+              },
+              "topic": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 120,
+                "description": "没说出口的是什么。"
+              },
+              "whyWithheld": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "为什么不说。"
+              },
+              "wouldRelease": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "什么条件下会说出来。生活模型据此制造关系推进的机会。"
+              }
+            }
+          }
+        },
+        "smallFrictions": {
+          "type": "array",
+          "minItems": 1,
+          "description": "日常小摩擦：不足以成为事件，但会在对话里冒出来的那种。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["frictionId", "statement", "tendsTo"],
+            "properties": {
+              "frictionId": {
+                "type": "string",
+                "pattern": "^sf-[a-z0-9][a-z0-9-]{2,35}$",
+                "description": "摩擦 ID。"
+              },
+              "statement": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 120,
+                "description": "摩擦是什么。"
+              },
+              "tendsTo": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "它通常导致什么行为。"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

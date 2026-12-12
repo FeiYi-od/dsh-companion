@@ -1,0 +1,16 @@
+node_modules/
+lib/
+*.tsbuildinfo
+.env
+.env.*
+*.local
+*.log
+*.db
+*.db-*
+*.sqlite*
+*.tgz
+/data/
+/config/
+/deploy/
+/persona/*
+!/persona/schema/

@@ -1,0 +1,866 @@
+/* Platform panels use the shared glass materials and semantic status colors. */
+
+.dshc-root .dshc-bili {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 0 8px;
+}
+
+/* ── 顶部状态条 ─────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-xl));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-1)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-nav));
+  -webkit-backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-nav));
+}
+
+.dshc-root .dshc-bili-hero__main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dshc-root .dshc-bili-hero__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-hero__warn {
+  color: var(--pv2-bili-warn);
+}
+
+/* ── 状态点 ─────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pv2-fg-1);
+}
+
+.dshc-root .dshc-bili-status__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.dshc-root .dshc-bili-status[data-tone='ok'] .dshc-bili-status__dot {
+  background: var(--pv2-bili-ok);
+  box-shadow: 0 0 0 3px var(--pv2-bili-ok-soft);
+}
+
+.dshc-root .dshc-bili-status[data-tone='warn'] .dshc-bili-status__dot {
+  background: var(--pv2-bili-warn);
+  box-shadow: 0 0 0 3px var(--pv2-bili-warn-soft);
+}
+
+.dshc-root .dshc-bili-status[data-tone='idle'] .dshc-bili-status__dot {
+  background: var(--pv2-bili-idle);
+  box-shadow: 0 0 0 3px var(--pv2-bili-idle-soft);
+}
+
+.dshc-root .dshc-bili-status[data-tone='danger'] .dshc-bili-status__dot {
+  background: var(--pv2-bili-danger);
+  box-shadow: 0 0 0 3px var(--pv2-bili-danger-soft);
+}
+
+/* ── 分节 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-section {
+  overflow: hidden;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-xl));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-2)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-card));
+  -webkit-backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-card));
+}
+
+.dshc-root .dshc-bili-section__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--pv2-bili-card-bd);
+  background: var(--pv2-bili-accent-soft);
+}
+
+.dshc-root .dshc-bili-section__title-wrap {
+  min-width: 0;
+}
+
+.dshc-root .dshc-bili-section__title {
+  margin: 0;
+  font-size: var(--lg-heading-size);
+  font-weight: var(--lg-heading-weight);
+  letter-spacing: var(--lg-heading-tracking);
+  line-height: var(--lg-heading-leading);
+  color: var(--dshc-fg-1);
+}
+
+.dshc-root .dshc-bili-section__hint {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-section__body {
+  padding: 14px 16px;
+}
+
+/* ── 指标 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: 10px;
+}
+
+.dshc-root .dshc-bili-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-xl));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-3)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+}
+
+.dshc-root .dshc-bili-metric__value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--pv2-fg-1);
+}
+
+.dshc-root .dshc-bili-metric__label {
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+  color: var(--dshc-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-root .dshc-bili-metric[data-tone='accent'] .dshc-bili-metric__value {
+  color: var(--pv2-bili-accent);
+}
+
+.dshc-root .dshc-bili-metric[data-tone='ok'] .dshc-bili-metric__value {
+  color: var(--pv2-bili-ok);
+}
+
+.dshc-root .dshc-bili-metric[data-tone='warn'] .dshc-bili-metric__value {
+  color: var(--pv2-bili-warn);
+}
+
+.dshc-root .dshc-bili-metric[data-tone='danger'] .dshc-bili-metric__value {
+  color: var(--pv2-bili-danger);
+}
+
+/* ── 量条 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-meters {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.dshc-root .dshc-bili-meter__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 12px;
+  color: var(--pv2-fg-2);
+  margin-bottom: 5px;
+}
+
+.dshc-root .dshc-bili-meter__num {
+  font-variant-numeric: tabular-nums;
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-meter__track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--lg-bar-track);
+  overflow: hidden;
+}
+
+.dshc-root .dshc-bili-meter__track i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--lg-bar-flow);
+  background-size: 220% 100%;
+  box-shadow: var(--lg-bar-glow);
+  transition: width var(--lg-motion-duration, 540ms) var(--lg-spring-soft);
+}
+
+.dshc-root .dshc-bili-meter[data-warn='true'] .dshc-bili-meter__track i {
+  background-image: var(--lg-sheen), var(--pv2-bili-bar-warn);
+  background-size: 220% 100%, 100% 100%;
+}
+
+/* ── 账号 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-account {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dshc-root .dshc-bili-account__row {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.dshc-root .dshc-bili-account__row span {
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-account__row strong {
+  color: var(--pv2-fg-1);
+  font-weight: 600;
+  word-break: break-all;
+}
+
+/* ── 登录（扫码 + 粘贴）──────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-login {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (max-width: 720px) {
+  .dshc-root .dshc-bili-login {
+    grid-template-columns: 1fr;
+  }
+}
+
+.dshc-root .dshc-bili-login__qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.dshc-root .dshc-bili-login__qr-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  aspect-ratio: 1;
+  border: 1px dashed var(--pv2-bili-accent-line);
+  border-radius: var(--dshc-r-lg);
+  background: var(--pv2-bili-accent-soft);
+  color: var(--pv2-fg-3);
+  font-size: 12px;
+}
+
+/*
+ * 二维码容器**必须纯白**。
+ *
+ * 不能玻璃化、不能半透明 —— 背景一旦有底色，手机的对比度检测就扫不出来。
+ * 这也解释了为什么暗色模式下这个值仍然是 #ffffff（见 token 注释）。
+ */
+.dshc-root .dshc-bili-login__qr-img {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px;
+  border: 1px solid var(--pv2-bili-qr-bd);
+  border-radius: var(--dshc-r-lg);
+  background: var(--pv2-bili-qr-bg);
+}
+
+.dshc-root .dshc-bili-login__qr-img svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 200px;
+}
+
+.dshc-root .dshc-bili-login__qr-hint {
+  font-size: 12px;
+  color: var(--pv2-fg-2);
+  text-align: center;
+}
+
+.dshc-root .dshc-bili-login__paste {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dshc-root .dshc-bili-login__paste-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pv2-fg-1);
+}
+
+.dshc-root .dshc-bili-login__paste-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-login__paste-hint code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--pv2-bili-mono-bg);
+  border: 1px solid var(--pv2-bili-mono-bd);
+  color: var(--pv2-bili-mono-fg);
+  font-size: 11px;
+}
+
+.dshc-root .dshc-bili-login__textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--pv2-bili-mono-bd);
+  border-radius: var(--dshc-r-md);
+  background: var(--pv2-bili-mono-bg);
+  color: var(--pv2-bili-mono-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.dshc-root .dshc-bili-login__textarea:focus {
+  border-color: var(--pv2-bili-accent-line);
+  box-shadow: 0 0 0 3px var(--pv2-bili-accent-soft);
+}
+
+/* ── 表单网格 ───────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px 18px;
+}
+
+.dshc-root .dshc-bili-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dshc-root .dshc-bili-field--wide {
+  grid-column: 1 / -1;
+}
+
+.dshc-root .dshc-bili-field__label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pv2-fg-2);
+}
+
+.dshc-root .dshc-bili-field__input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dshc-root .dshc-bili-field__input input {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--pv2-bili-mono-bd);
+  border-radius: var(--dshc-r-md);
+  background: var(--pv2-bili-mono-bg);
+  color: var(--pv2-fg-1);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.dshc-root .dshc-bili-field__input input:focus {
+  border-color: var(--pv2-bili-accent-line);
+  box-shadow: 0 0 0 3px var(--pv2-bili-accent-soft);
+}
+
+.dshc-root .dshc-bili-field__input em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--pv2-fg-3);
+  flex: 0 0 auto;
+}
+
+.dshc-root .dshc-bili-field__range {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-select,
+.dshc-root .dshc-bili-input {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--pv2-bili-mono-bd);
+  border-radius: var(--dshc-r-md);
+  background: var(--pv2-bili-mono-bg);
+  color: var(--pv2-fg-1);
+  font-size: 13px;
+  outline: none;
+}
+
+.dshc-root .dshc-bili-select:focus,
+.dshc-root .dshc-bili-input:focus {
+  border-color: var(--pv2-bili-accent-line);
+  box-shadow: 0 0 0 3px var(--pv2-bili-accent-soft);
+}
+
+/* ── 开关 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-xl));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-3)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+}
+
+.dshc-root .dshc-bili-toggle[data-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.dshc-root .dshc-bili-toggle input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.dshc-root .dshc-bili-toggle__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dshc-root .dshc-bili-toggle__text strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pv2-fg-1);
+}
+
+.dshc-root .dshc-bili-toggle__text em {
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-toggle__track {
+  --lg-switch-extra: 0px;
+  --lg-switch-shift: 0px;
+  --lg-switch-direction: 1;
+  position: relative;
+  flex: none;
+  inline-size: 38px;
+  block-size: 22px;
+  border: 1px solid var(--lg-border-strong);
+  border-radius: var(--dshc-r-pill);
+  background: var(--lg-switch-on) left center / 0% 100% no-repeat var(--lg-opaque-fill, var(--lg-switch-off));
+  transition: background-size var(--lg-motion-duration, 260ms) var(--lg-spring-soft),
+    box-shadow var(--lg-motion-duration, 260ms) var(--lg-spring-soft),
+    border-color var(--lg-motion-duration, 220ms) ease;
+}
+
+.dshc-root .dshc-bili-toggle__track:dir(rtl) {
+  --lg-switch-direction: -1;
+  background-position: right center;
+}
+
+.dshc-root .dshc-bili-toggle__track i {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: calc(16px + var(--lg-switch-extra));
+  block-size: 16px;
+  border-radius: var(--dshc-r-pill);
+  background: var(--pv2-bili-thumb);
+  box-shadow: var(--pv2-bili-thumb-shadow);
+  transform: translateX(calc(var(--lg-switch-shift) * var(--lg-switch-direction)));
+  transition: transform var(--lg-motion-duration, 360ms) var(--lg-spring),
+    inline-size var(--lg-motion-duration, 220ms) var(--lg-spring);
+}
+
+.dshc-root .dshc-bili-toggle input:checked + .dshc-bili-toggle__track {
+  --lg-switch-shift: calc(16px - var(--lg-switch-extra));
+  background-size: 100% 100%;
+  border-color: var(--lg-accent-ink);
+  box-shadow: var(--lg-switch-glow);
+}
+
+.dshc-root .dshc-bili-toggle input:focus-visible + .dshc-bili-toggle__track {
+  outline: var(--dshc-focus-w) solid var(--dshc-focus-color);
+  outline-offset: var(--dshc-focus-offset);
+}
+
+.dshc-root .dshc-bili-toggle:active:has(input:not(:disabled)) .dshc-bili-toggle__track {
+  --lg-switch-extra: var(--lg-switch-stretch, 3.5px);
+}
+
+@media (forced-colors: active) {
+  .dshc-root .dshc-bili-toggle__track {
+    forced-color-adjust: none;
+    background: Canvas;
+    border-color: CanvasText;
+  }
+
+  .dshc-root .dshc-bili-toggle__track i,
+  .dshc-root .dshc-bili-meter__track i {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+
+  .dshc-root .dshc-bili-toggle input:checked + .dshc-bili-toggle__track {
+    border-color: Highlight;
+  }
+}
+
+/* ── 直播 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-live {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dshc-root .dshc-bili-live__row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.dshc-root .dshc-bili-live__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--pv2-fg-3);
+}
+
+.dshc-root .dshc-bili-keywords {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dshc-root .dshc-bili-keywords__inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dshc-root .dshc-bili-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dshc-root .dshc-bili-chip {
+  padding: 3px 9px;
+  border: 1px solid var(--pv2-bili-accent-line);
+  border-radius: 999px;
+  background: var(--pv2-bili-accent-soft);
+  color: var(--pv2-bili-accent-strong);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color var(--lg-transition);
+}
+
+.dshc-root .dshc-bili-chip:hover {
+  background: var(--pv2-bili-accent-glow);
+  color: var(--pv2-fg-1);
+}
+
+/* ── 风控 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-risk {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ── 流水 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-feed {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--pv2-bili-mono-bd);
+  border-radius: var(--dshc-r-md);
+  background: var(--pv2-bili-mono-bg);
+}
+
+.dshc-root .dshc-bili-feed__row {
+  display: grid;
+  grid-template-columns: 64px 40px minmax(60px, 100px) 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--pv2-bili-mono-bd);
+  font-size: 12px;
+}
+
+.dshc-root .dshc-bili-feed__row:last-child {
+  border-bottom: none;
+}
+
+.dshc-root .dshc-bili-feed__row[data-direction='out'] {
+  background: var(--pv2-bili-accent-soft);
+}
+
+.dshc-root .dshc-bili-feed__row[data-result='failed'] {
+  background: var(--pv2-bili-danger-soft);
+}
+
+.dshc-root .dshc-bili-feed__time {
+  color: var(--pv2-fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-root .dshc-bili-feed__tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  text-align: center;
+  background: var(--pv2-bili-idle-soft);
+  color: var(--pv2-fg-2);
+}
+
+.dshc-root .dshc-bili-feed__tag[data-kind='danmaku'] {
+  background: var(--pv2-bili-accent-soft);
+  color: var(--pv2-bili-accent-strong);
+}
+
+.dshc-root .dshc-bili-feed__who {
+  color: var(--pv2-fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dshc-root .dshc-bili-feed__text {
+  color: var(--pv2-fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dshc-root .dshc-bili-feed__fail {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  background: var(--pv2-bili-danger);
+  color: var(--pv2-bili-qr-bg);
+}
+
+/* ── 空态 ───────────────────────────────────────────────────────────── */
+
+.dshc-root .dshc-bili-empty {
+  font-size: 12px;
+  color: var(--pv2-fg-3);
+}
+
+/* ── 面板宿主（挂在平台页卡片列表下方）────────────────────────────── */
+
+.dshc-root .dshc-bili-panel-host {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px dashed var(--pv2-bili-accent-line);
+}
+
+/* 卡片里的两个按钮并排 */
+.dshc-root .dshc-platform-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* 二维码图片（data URL 渲染） */
+.dshc-root .dshc-bili-login__qr-inner {
+  display: block;
+  width: 100%;
+  max-width: 200px;
+  height: auto;
+  /* 二维码不能做任何缩放平滑 —— 会糊到扫不出来 */
+  image-rendering: pixelated;
+}
+
+/* 卡片右侧二维码下面的状态字（等待扫码 / 已扫码 / 登录成功） */
+.dshc-root .dshc-platform-card__qr-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--pv2-bili-accent-strong);
+}
+
+/* ---------------------------------------------------------------------------
+ * 浏览记录（2026-11）
+ *
+ * ## 和「最近消息」的区别
+ *
+ * 「最近消息」是收发流水（一行一条，紧凑），「浏览记录」是要**点得开**的
+ * 内容列表 —— 每条有个标题链接，所以行高更松、可点击区域更大。
+ *
+ * ## 颜色全部走 token
+ *
+ * `tests/visual/color-literals.test.mjs` 会查。这里用的都是既有的
+ * `--pv2-bili-*` 和 `--pv2-fg-*`，没有新增颜色。
+ * ------------------------------------------------------------------------- */
+
+.dshc-root .dshc-bili-history__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.dshc-root .dshc-bili-history__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+  border: 1px solid var(--pv2-bili-mono-bd);
+  border-radius: var(--dshc-r-md);
+  background: var(--pv2-bili-mono-bg);
+}
+
+/* 每行：标题（自适应）· 分P · UP主 · 进度 · 时间 */
+.dshc-root .dshc-bili-history__row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--pv2-bili-mono-bd);
+  font-size: 12px;
+}
+
+.dshc-root .dshc-bili-history__row:last-child {
+  border-bottom: none;
+}
+
+.dshc-root .dshc-bili-history__row:hover {
+  background: var(--pv2-bili-accent-soft);
+}
+
+/*
+ * 标题是按钮（不是 `<a>`）—— 这个项目的 JSX shim 只声明了
+ * `HTMLAttributes<Element>`，没有 `AnchorHTMLAttributes`，写 `<a href>` 会 TS2322。
+ *
+ * 视觉上要像链接、行为上要可点，所以把 button 的默认样式全抹掉。
+ * 单行省略而不是换行：列表要能扫视，多行会把行高搞乱。
+ * 完整标题在 `title` 属性里（hover 能看到）。
+ */
+.dshc-root .dshc-bili-history__title {
+  overflow: hidden;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--pv2-fg-1);
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dshc-root .dshc-bili-history__title:hover {
+  color: var(--pv2-bili-accent);
+  text-decoration: underline;
+}
+
+/* 分P 标签 —— 只在多 P 视频出现 */
+.dshc-root .dshc-bili-history__part {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--pv2-bili-idle-soft);
+  color: var(--pv2-fg-3);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.dshc-root .dshc-bili-history__author {
+  overflow: hidden;
+  max-width: 120px;
+  color: var(--pv2-fg-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * 进度。
+ *
+ * 「已看完」和「看到 42%」用不同颜色 —— 这是这个列表里最有信息量的一列，
+ * 用户扫一眼就知道她到底看完没。
+ */
+.dshc-root .dshc-bili-history__progress {
+  color: var(--pv2-bili-warn);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dshc-root .dshc-bili-history__progress[data-done='true'] {
+  color: var(--pv2-bili-ok);
+}
+
+.dshc-root .dshc-bili-history__time {
+  color: var(--pv2-fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 「展开全部 N 条」按钮 —— 做得像个链接，不像按钮 */
+.dshc-root .dshc-bili-history__more {
+  margin-top: 8px;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--pv2-bili-accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dshc-root .dshc-bili-history__more:hover {
+  text-decoration: underline;
+}

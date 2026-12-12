@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-companion.local/persona/schema/week-schedule.schema.json",
+  "title": "DSH Companion Week Schedule v1.0.0",
+  "description": "一周日程样例。给生活引擎做输入种子：地点、前置条件、能耗、可能失败的方式、显式声明的冲突。日程不是事实，事实在生活账本里；日程只说明「打算怎么过」。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "worldId", "characterId", "weekStart", "weekLabel", "days", "notes"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0", "description": "结构版本。" },
+    "kind": { "type": "string", "const": "week-schedule", "description": "文件类型判别位。" },
+    "worldId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "世界 ID。" },
+    "characterId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "角色 ID。" },
+    "weekStart": { "type": "string", "format": "date", "description": "本周起始日期（周一）。" },
+    "weekLabel": { "type": "string", "minLength": 2, "maxLength": 40, "description": "本周标签，例如「数字化交付前一周」。" },
+    "days": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "description": "七天，按周一到周日顺序。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["date", "weekday", "dayType", "energyBudget", "blocks", "conflicts"],
+        "properties": {
+          "date": { "type": "string", "format": "date", "description": "日期。" },
+          "weekday": {
+            "type": "string",
+            "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+            "description": "星期。"
+          },
+          "dayType": {
+            "type": "string",
+            "enum": ["workday", "restday", "mixed"],
+            "description": "日类型。mixed 表示名义休息但要处理工作事。"
+          },
+          "energyBudget": { "type": "integer", "minimum": 0, "maximum": 100, "description": "当日可用精力预算 0–100。" },
+          "blocks": {
+            "type": "array",
+            "minItems": 3,
+            "description": "日程块。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "blockId",
+                "start",
+                "end",
+                "activityKind",
+                "placeRef",
+                "effort",
+                "socialLoad",
+                "preconditions",
+                "expectedOutput",
+                "failMode"
+              ],
+              "properties": {
+                "blockId": { "type": "string", "pattern": "^blk-[a-z0-9][a-z0-9-]{2,35}$", "description": "日程块 ID。" },
+                "start": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "description": "开始时间 HH:MM。" },
+                "end": { "type": "string", "pattern": "^[0-2][0-9]:[0-5][0-9]$", "description": "结束时间 HH:MM。" },
+                "activityKind": {
+                  "type": "string",
+                  "enum": [
+                    "fine-work",
+                    "drying-wait",
+                    "scan-and-metadata",
+                    "meeting",
+                    "walk",
+                    "commute",
+                    "meal",
+                    "cook",
+                    "browse-old-books",
+                    "call-family",
+                    "practice-drill",
+                    "rest",
+                    "sleep",
+                    "admin-paperwork"
+                  ],
+                  "description": "活动类型，与 lifeMaterial.seedActivities 取值对齐。"
+                },
+                "placeRef": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "地点引用，必须能在世界书解析到。" },
+                "effort": { "type": "integer", "minimum": 0, "maximum": 5, "description": "精力消耗等级 0–5（rest/sleep 为 0）。" },
+                "socialLoad": { "type": "integer", "minimum": 0, "maximum": 3, "description": "社交负荷 0–3。" },
+                "preconditions": {
+                  "type": "array",
+                  "description": "前置条件，生活引擎据此判定能不能开始。",
+                  "items": { "type": "string", "minLength": 2, "maxLength": 60 }
+                },
+                "expectedOutput": { "type": "string", "minLength": 1, "maxLength": 80, "description": "预期产物；没有产物的活动要显式写「无」，不许留空。" },
+                "failMode": { "type": "string", "minLength": 6, "maxLength": 160, "description": "可能怎么失败。" }
+              }
+            }
+          },
+          "conflicts": {
+            "type": "array",
+            "description": "显式声明的日程冲突。禁止隐式重叠：重叠必须在 conflicts 里写清楚，否则 lint 判为排期错误。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["conflictId", "between", "type", "resolution", "cost"],
+              "properties": {
+                "conflictId": { "type": "string", "pattern": "^cf-[a-z0-9][a-z0-9-]{2,35}$", "description": "冲突 ID。" },
+                "between": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "冲突的两个日程块 ID。",
+                  "items": { "type": "string", "pattern": "^blk-[a-z0-9][a-z0-9-]{2,35}$" }
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["time-overlap", "energy-shortfall", "social-vs-rest", "deadline-vs-family", "body-limit"],
+                  "description": "冲突类型。"
+                },
+                "resolution": { "type": "string", "minLength": 6, "maxLength": 160, "description": "她怎么处理（可能是错的）。" },
+                "cost": { "type": "string", "minLength": 4, "maxLength": 160, "description": "处理冲突付出的代价。" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "description": "排期说明。",
+      "items": { "type": "string", "minLength": 6, "maxLength": 200 }
+    }
+  }
+}

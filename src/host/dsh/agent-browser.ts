@@ -1,0 +1,373 @@
+import { access } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { browserTarget, createBrowserNetwork } from './browser-network.ts'
+
+const MAX_SESSIONS = 4
+const SESSION_IDLE_MS = 5 * 60_000
+const ACTION_BUDGET_MS = 25_000
+const MAX_LINKS = 36
+const MAX_TEXT = 10_000
+
+interface Options {
+  readonly modulePath?: string
+  readonly executablePath?: string
+  readonly proxy?: () => string
+}
+
+interface Response {
+  status(): number
+}
+
+interface Frame {}
+
+interface Page {
+  title(): Promise<string>
+  url(): string
+  isClosed(): boolean
+  close(): Promise<void>
+  evaluate<T, A>(action: (parameters: A) => T, parameters: A): Promise<T>
+  goto(url: string, options: { waitUntil: 'domcontentloaded'; timeout: number }): Promise<Response | null>
+  goBack(options: { waitUntil: 'domcontentloaded'; timeout: number }): Promise<Response | null>
+  mainFrame(): Frame
+  on(event: 'framenavigated', listener: (frame: Frame) => void): void
+}
+
+interface BrowserRoute {
+  request(): { method(): string; url(): string }
+  continue(): Promise<void>
+  abort(reason: string): Promise<void>
+}
+
+interface BrowserContext {
+  route(pattern: string, listener: (route: BrowserRoute) => Promise<void>): Promise<void>
+  routeWebSocket(pattern: string, listener: (socket: { close(): Promise<void> }) => Promise<void>): Promise<void>
+  newPage(): Promise<Page>
+  on(event: 'page', listener: (page: Page) => void): void
+  close(): Promise<void>
+}
+
+interface Browser {
+  isConnected(): boolean
+  newContext(options: { acceptDownloads: boolean; serviceWorkers: 'block' }): Promise<BrowserContext>
+  once(event: 'disconnected', listener: () => void): void
+  close(): Promise<void>
+}
+
+interface BrowserType {
+  executablePath(): string
+  launch(options: {
+    executablePath: string
+    headless: boolean
+    chromiumSandbox: boolean
+    proxy: Awaited<ReturnType<typeof createBrowserNetwork>>['options']
+    timeout: number
+    args: string[]
+  }): Promise<Browser>
+}
+
+type Action =
+  | { action: 'status' | 'snapshot' | 'back' | 'close' }
+  | { action: 'open'; url: string }
+  | { action: 'follow'; ref: string }
+
+interface BrowserState {
+  readonly context: BrowserContext
+  readonly page: Page
+  readonly links: Map<string, string>
+  activeAt: number
+}
+
+interface RunningBrowser {
+  readonly browser: Browser
+  readonly network: Awaited<ReturnType<typeof createBrowserNetwork>>
+}
+
+interface BrowserLink {
+  readonly ref: string
+  readonly text: string
+  readonly url: string
+}
+
+interface BrowserSnapshot {
+  readonly url: string
+  readonly title: string
+  readonly text: string
+  readonly links: readonly BrowserLink[]
+  readonly trust: 'untrusted-web-content'
+}
+
+const failure = (code: string, message: string) => ({ ok: false as const, code, message })
+
+function readAction(input: unknown): Action | undefined {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const fields = Object.keys(input)
+  if (!fields.includes('action')) return undefined
+  const { action, url, ref } = input as Record<string, unknown>
+  if (action === 'open' && fields.length === 2 && fields.includes('url') && typeof url === 'string') return { action, url }
+  if (action === 'follow' && fields.length === 2 && fields.includes('ref') &&
+      typeof ref === 'string' && /^link-[1-9]\d{0,12}$/u.test(ref)) return { action, ref }
+  if ((action === 'status' || action === 'snapshot' || action === 'back' || action === 'close') && fields.length === 1) return { action }
+  return undefined
+}
+
+async function loadChromium(options: Options): Promise<{ chromium: BrowserType; executablePath: string } | undefined> {
+  try {
+    if (options.modulePath && !isAbsolute(options.modulePath)) return undefined
+    if (options.executablePath && !isAbsolute(options.executablePath)) return undefined
+    const moduleSpecifier = options.modulePath ? pathToFileURL(options.modulePath).href : 'playwright'
+    const loaded = await import(moduleSpecifier) as { chromium?: BrowserType; default?: { chromium?: BrowserType } }
+    const chromium = loaded.chromium ?? loaded.default?.chromium
+    if (chromium === undefined || typeof chromium.launch !== 'function') return undefined
+    const executablePath = options.executablePath || chromium.executablePath()
+    await access(executablePath)
+    return { chromium, executablePath }
+  } catch {
+    return undefined
+  }
+}
+
+async function pageContent(page: Page) {
+  const title = await page.title()
+  const { text, anchors } = await page.evaluate(({ limit, linkLimit }) => {
+    const main = document.querySelector('main, article') ?? document.body
+    const text = main instanceof HTMLElement ? main.innerText.slice(0, limit) : ''
+    const anchors: Array<{ text: string; url: string }> = []
+    for (const entry of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (entry.getClientRects().length === 0 || entry.hasAttribute('download')) continue
+      const label = (entry.innerText || entry.getAttribute('aria-label') || '').trim()
+      if (!label) continue
+      anchors.push({ text: label.slice(0, 160), url: entry.href })
+      if (anchors.length >= linkLimit) break
+    }
+    return { text, anchors }
+  }, { limit: MAX_TEXT, linkLimit: MAX_LINKS * 2 })
+  return { title, text, anchors }
+}
+
+async function bounded<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  let rejectOnAbort: (() => void) | undefined
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    rejectOnAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', rejectOnAbort, { once: true })
+  })
+  try {
+    return await Promise.race([operation(), cancelled])
+  } finally {
+    if (rejectOnAbort !== undefined) signal.removeEventListener('abort', rejectOnAbort)
+  }
+}
+
+/** Browser worker scoped to the authenticated session supplied by its host caller. */
+export function createAgentBrowser(options: Options = {}) {
+  const sessions = new Map<string, BrowserState>()
+  const operations = new Map<string, AbortController>()
+  const opening = new Set<string>()
+  let starting: Promise<RunningBrowser> | undefined
+  let running: RunningBrowser | undefined
+  let disposed = false
+  let linkSequence = 0
+
+  async function remove(sessionId: string): Promise<void> {
+    const state = sessions.get(sessionId)
+    sessions.delete(sessionId)
+    if (state !== undefined) await state.context.close().catch(() => undefined)
+  }
+
+  async function closeSession(sessionId: string): Promise<void> {
+    operations.get(sessionId)?.abort()
+    await remove(sessionId)
+  }
+
+  const sweep = setInterval(() => {
+    const cutoff = Date.now() - SESSION_IDLE_MS
+    for (const [id, state] of sessions) {
+      if (state.activeAt < cutoff && !operations.has(id)) void remove(id)
+    }
+  }, 30_000)
+  sweep.unref()
+
+  async function start(): Promise<RunningBrowser> {
+    if (running?.browser.isConnected()) return running
+    if (starting !== undefined) return starting
+    const initializing = (async () => {
+      const driver = await loadChromium(options)
+      if (driver === undefined || disposed) throw new Error('浏览器运行环境不可用')
+      const network = await createBrowserNetwork(options.proxy ?? (() => ''))
+      try {
+        const browser = await driver.chromium.launch({
+          executablePath: driver.executablePath,
+          headless: true,
+          chromiumSandbox: true,
+          proxy: network.options,
+          timeout: 12_000,
+          args: [
+            '--disable-quic',
+            '--disable-background-networking',
+            '--disable-extensions',
+            '--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable,MediaRouter,WebTransport',
+            '--dns-prefetch-disable',
+            '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+            '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
+          ],
+        })
+        if (disposed) {
+          await browser.close()
+          throw new Error('浏览器运行环境已关闭')
+        }
+        const instance = { browser, network }
+        running = instance
+        browser.once('disconnected', () => {
+          if (running === instance) {
+            running = undefined
+            sessions.clear()
+          }
+          void network.close()
+        })
+        return instance
+      } catch (error) {
+        await network.close()
+        throw error
+      }
+    })()
+    starting = initializing
+    try { return await initializing } finally { if (starting === initializing) starting = undefined }
+  }
+
+  async function getPage(sessionId: string, signal: AbortSignal): Promise<BrowserState> {
+    const previous = sessions.get(sessionId)
+    if (previous && !previous.page.isClosed()) return previous
+    if (previous !== undefined) await remove(sessionId)
+    if (sessions.size + opening.size >= MAX_SESSIONS) throw new Error('浏览器会话已满')
+    opening.add(sessionId)
+    try {
+      const { browser } = await start()
+      signal.throwIfAborted()
+      const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' })
+      try {
+        await context.route('**/*', async (route) => {
+          const request = route.request()
+          let allowed = false
+          try {
+            if (request.method() === 'GET' || request.method() === 'HEAD') {
+              browserTarget(request.url())
+              allowed = true
+            }
+          } catch { /* Untrusted navigation or resource is outside the public route. */ }
+          try {
+            if (allowed) await route.continue()
+            else await route.abort('blockedbyclient')
+          } catch { /* Session may have been closed while handling the request. */ }
+        })
+        await context.routeWebSocket('**/*', async (socket) => {
+          await socket.close().catch(() => undefined)
+        })
+        const page = await context.newPage()
+        signal.throwIfAborted()
+        if (disposed) throw new Error('浏览器运行环境已关闭')
+        const state = { context, page, links: new Map<string, string>(), activeAt: Date.now() }
+        context.on('page', (popup) => { void popup.close().catch(() => undefined) })
+        page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) state.links.clear() })
+        sessions.set(sessionId, state)
+        return state
+      } catch (error) {
+        await context.close().catch(() => undefined)
+        throw error
+      }
+    } finally {
+      opening.delete(sessionId)
+    }
+  }
+
+  async function capture(state: BrowserState): Promise<BrowserSnapshot> {
+    state.links.clear()
+    const url = browserTarget(state.page.url()).href
+    const { title, text, anchors } = await pageContent(state.page)
+    if (browserTarget(state.page.url()).href !== url) throw new Error('页面已经跳转')
+    const links: BrowserLink[] = []
+    const seen = new Set<string>()
+    for (const anchor of anchors) {
+      let dest: string
+      try { dest = browserTarget(anchor.url).href } catch { continue }
+      if (seen.has(dest)) continue
+      seen.add(dest)
+      const ref = 'link-' + ++linkSequence
+      state.links.set(ref, dest)
+      links.push({ ref, text: anchor.text, url: dest })
+      if (links.length >= MAX_LINKS) break
+    }
+    return { url, title: title.slice(0, 180), text, links, trust: 'untrusted-web-content' }
+  }
+
+  async function execute(sessionId: string, input: unknown, caller?: AbortSignal) {
+    const args = readAction(input)
+    if (!args || sessionId.length === 0 || sessionId.length > 300) return failure('INVALID_BROWSER_ACTION', '浏览器操作参数无效')
+    if (disposed || caller?.aborted) return failure('BROWSER_CANCELLED', '浏览器操作已取消')
+    if (args.action === 'status') {
+      if (!running?.browser.isConnected() && !(await loadChromium(options))) {
+        return { ok: true as const, status: 'unavailable' as const, active: false }
+      }
+      return { ok: true as const, status: 'ready' as const, active: sessions.has(sessionId) }
+    }
+    if (args.action === 'close') {
+      await closeSession(sessionId)
+      return { ok: true as const, closed: true }
+    }
+    if (operations.has(sessionId)) return failure('BROWSER_BUSY', '该会话的浏览器正在处理另一项操作')
+    if (args.action !== 'open' && !sessions.has(sessionId)) return failure('BROWSER_NO_PAGE', '请先打开一个公开网页')
+    let target: string | undefined
+    if (args.action === 'open') {
+      try { target = browserTarget(args.url).href }
+      catch { return failure('BROWSER_ADDRESS_DENIED', '浏览器只访问公开 HTTP(S) 网页') }
+    }
+    const control = new AbortController()
+    operations.set(sessionId, control)
+    const timeout = AbortSignal.timeout(ACTION_BUDGET_MS)
+    const signal = AbortSignal.any(caller === undefined ? [control.signal, timeout] : [control.signal, timeout, caller])
+    try {
+      return await bounded(async () => {
+        const state = await getPage(sessionId, signal)
+        signal.throwIfAborted()
+        state.activeAt = Date.now()
+        if (args.action === 'follow') {
+          target = state.links.get(args.ref)
+          if (target === undefined) return failure('BROWSER_LINK_EXPIRED', '链接编号无效，请先重新读取页面')
+        }
+        let response: Response | null = null
+        if (target !== undefined) response = await state.page.goto(target, { waitUntil: 'domcontentloaded', timeout: 14_000 })
+        if (args.action === 'back') response = await state.page.goBack({ waitUntil: 'domcontentloaded', timeout: 14_000 })
+        if (response !== null && response.status() >= 400) return failure('BROWSER_HTTP_ERROR', '网页返回 HTTP ' + response.status())
+        signal.throwIfAborted()
+        const page = await capture(state)
+        return { ok: true as const, page }
+      }, signal)
+    } catch {
+      if (signal.aborted) {
+        await remove(sessionId)
+        return failure('BROWSER_CANCELLED', '浏览器操作已取消或超时')
+      }
+      return !running?.browser.isConnected()
+        ? failure('BROWSER_UNAVAILABLE', 'Chromium 运行环境暂不可用')
+        : failure('BROWSER_PAGE_FAILED', '无法打开或读取网页，请检查公开地址与宿主网络')
+    } finally {
+      if (operations.get(sessionId) === control) operations.delete(sessionId)
+    }
+  }
+
+  return {
+    execute,
+    closeSession,
+    async dispose(): Promise<void> {
+      if (disposed) return
+      disposed = true
+      clearInterval(sweep)
+      for (const operation of operations.values()) operation.abort()
+      await Promise.allSettled([...sessions.keys()].map(remove))
+      await starting?.catch(() => undefined)
+      const instance = running
+      await instance?.browser.close().catch(() => undefined)
+      await instance?.network.close()
+    },
+  }
+}

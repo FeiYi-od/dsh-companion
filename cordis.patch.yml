@@ -1,0 +1,12 @@
+# DSH bundle registration and file-reading capability.
+- insert:
+    - id: dsh-companion
+      name: dsh-companion
+- id: tool-fs
+  name: '@deepseek-ai/dsh-tool-fs'
+  disabled: false
+  config:
+    read: true
+    readImage: true
+    write: false
+    edit: false

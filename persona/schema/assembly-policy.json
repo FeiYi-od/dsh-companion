@@ -1,0 +1,139 @@
+{
+  "schemaVersion": "1.0.0",
+  "kind": "assembly-policy",
+  "description": "人设与世界书装配策略（§07.5）：取哪些 section、预算多少、冲突如何裁决、什么情况下算过期。装配层只按本文件执行，不在别处硬编码数字。",
+  "budgets": {
+    "totalChars": 5200,
+    "totalSections": 9,
+    "perSectionChars": {
+      "character-identity": 420,
+      "character-voice": 380,
+      "character-values-and-contradictions": 520,
+      "character-knowledge-boundary": 360,
+      "world-rules": 420,
+      "world-places-relevant": 480,
+      "world-people-relevant": 420,
+      "life-state-current": 620,
+      "relationship-and-audience": 320,
+      "recent-life-events": 700,
+      "growth-notes": 280
+    },
+    "overflowPolicy": "truncate-lowest-priority"
+  },
+  "sectionPriority": [
+    "character-identity",
+    "world-rules",
+    "life-state-current",
+    "character-voice",
+    "relationship-and-audience",
+    "character-values-and-contradictions",
+    "recent-life-events",
+    "world-places-relevant",
+    "world-people-relevant",
+    "character-knowledge-boundary",
+    "growth-notes"
+  ],
+  "selectionRules": [
+    {
+      "section": "world-places-relevant",
+      "rule": "by-relevance",
+      "detail": "只取当前活动地点、下一项活动地点、与最近 3 条已提交生活事件相关的地点；其余不装配。",
+      "maxItems": 4
+    },
+    {
+      "section": "world-people-relevant",
+      "rule": "by-relevance",
+      "detail": "只取最近 7 个世界日内有互动、或与当前活动直接相关的 NPC；关系档案不整表装配。",
+      "maxItems": 3
+    },
+    {
+      "section": "recent-life-events",
+      "rule": "by-recency",
+      "detail": "取最近 3 条已提交事件 + 1 条未完成事件；未提交的候选事件不得进入。",
+      "maxItems": 4
+    },
+    {
+      "section": "character-knowledge-boundary",
+      "rule": "unknown-first",
+      "detail": "装配时必须同时带至少 2 条 unknown 与 1 条 misconception，防止装配成万能助手。",
+      "minUnknown": 2
+    },
+    {
+      "section": "character-values-and-contradictions",
+      "rule": "conflict-pair",
+      "detail": "至少装配 1 对互为 conflictPartner 的价值与 1 条矛盾，保证取舍可生成。",
+      "minContradictions": 1
+    }
+  ],
+  "conflictPolicy": {
+    "ordering": [
+      "world.rules",
+      "character.stable",
+      "character.growth",
+      "world.timeline",
+      "life.state",
+      "memory.recalled",
+      "external.evidence",
+      "model.generated"
+    ],
+    "rule": "高优先来源与低优先来源冲突时保留高优先，低优先改标为 claim 并附来源；任何来源都不得覆盖 world.rules 与 character.stable。",
+    "claimMarking": "conflicted-lower-priority",
+    "neverOverridable": ["world.rules", "character.stable", "character.identity"]
+  },
+  "expiry": [
+    {
+      "section": "life-state-current",
+      "ttlMinutes": 20,
+      "refresh": "recompute-from-ledger",
+      "onStale": "recompute before assembly; never present stale as current"
+    },
+    {
+      "section": "recent-life-events",
+      "ttlHours": 36,
+      "refresh": "ledger-query",
+      "onStale": "drop entries older than 36h; do not summarize into invented detail"
+    },
+    {
+      "section": "world-places-relevant",
+      "ttlDays": 3,
+      "refresh": "relevance-recompute",
+      "onStale": "recompute relevance; place facts themselves do not expire"
+    },
+    {
+      "section": "world-people-relevant",
+      "ttlDays": 7,
+      "refresh": "relationship-touch-check",
+      "onStale": "if no interaction in 7 world-days, drop from assembly and mark trend=drifting"
+    },
+    {
+      "section": "relationship-and-audience",
+      "ttlMinutes": null,
+      "refresh": "binding-watch",
+      "onStale": "只随受众绑定变化重算；不因对话热度改变开放度"
+    },
+    {
+      "section": "growth-notes",
+      "ttlDays": 14,
+      "refresh": "growth-ledger-rollup",
+      "onStale": "roll up to one line; never re-explain an old growth event as new"
+    },
+    {
+      "section": "character-*",
+      "ttlMinutes": null,
+      "refresh": "revision-watch",
+      "onStale": "reload on revision change only; persona text does not decay"
+    },
+    {
+      "section": "world-rules",
+      "ttlMinutes": null,
+      "refresh": "revision-watch",
+      "onStale": "reload on worldbook revision change only"
+    }
+  ],
+  "unknownDataPolicy": {
+    "rule": "外部数据（天气、节日、内容来源）超过 maxStalenessMinutes 或 Provider 故障时，装配标记为未知，禁止用模型猜测补成具体数值。",
+    "marker": "unknown-external",
+    "allowedFallbacks": ["mark-unknown", "use-seasonal-baseline"],
+    "forbiddenFallbacks": ["invent-plausible-value", "reuse-yesterdays-value"]
+  }
+}

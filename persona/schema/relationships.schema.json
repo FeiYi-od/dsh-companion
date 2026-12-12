@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-companion.local/persona/schema/relationships.schema.json",
+  "title": "DSH Companion Relationships v1.0.0",
+  "description": "世界内关系图 + 与真实联系人数据的分界声明。真实联系人（B站昵称/QQ号/微信号）属于身份与记忆模块，绝不写进这个文件。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "kind", "worldId", "characterId", "realContactSeparation", "edges", "notes"],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "1.0.0", "description": "结构版本。" },
+    "kind": { "type": "string", "const": "relationships", "description": "文件类型判别位。" },
+    "worldId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "世界 ID。" },
+    "characterId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,39}$", "description": "角色 ID。" },
+    "realContactSeparation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule", "npcNamespacePrefix", "contactNamespacePrefix", "mergePolicy", "note"],
+      "description": "两类人的分界声明。lint 会检查文件里不存在 contact- 前缀的实体，反之记忆模块不允许出现 npc- 前缀。",
+      "properties": {
+        "rule": { "type": "string", "const": "npc-and-contact-are-separate", "description": "固定取值，表示两类数据不混。" },
+        "npcNamespacePrefix": { "type": "string", "const": "npc-", "description": "世界内人物 ID 前缀。" },
+        "contactNamespacePrefix": { "type": "string", "const": "contact-", "description": "真实联系人 ID 前缀。" },
+        "mergePolicy": {
+          "type": "string",
+          "const": "never-auto-merge",
+          "description": "固定取值：世界内人物与真实联系人永不自动合并（§05.7 同理适用于虚构人物）。"
+        },
+        "note": { "type": "string", "minLength": 10, "maxLength": 200, "description": "说明为什么这样分。" }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "minItems": 3,
+      "description": "关系边。每条都要有共同经历或当下摩擦，否则关系是空的。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "npcId",
+          "relation",
+          "closeness",
+          "tension",
+          "trend",
+          "sharedHistory",
+          "currentFriction",
+          "boundary",
+          "contactCadence"
+        ],
+        "properties": {
+          "npcId": { "type": "string", "pattern": "^npc-[a-z0-9][a-z0-9-]{2,35}$", "description": "世界内人物 ID。" },
+          "relation": {
+            "type": "string",
+            "enum": ["parent", "sibling", "grandparent", "mentor", "colleague", "friend", "neighbor", "client", "shopkeeper", "pet"],
+            "description": "关系类型。"
+          },
+          "closeness": { "type": "integer", "minimum": 1, "maximum": 5, "description": "亲近度 1–5，须与世界书 npcNetwork 一致。" },
+          "tension": { "type": "integer", "minimum": 0, "maximum": 5, "description": "紧张度 0–5，须与世界书一致。" },
+          "trend": { "type": "string", "enum": ["improving", "stable", "drifting", "strained"], "description": "走向。" },
+          "sharedHistory": {
+            "type": "array",
+            "minItems": 1,
+            "description": "共同经历，至少一条；引用年表或账本事件 ID。",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["refId", "summary"],
+              "properties": {
+                "refId": { "type": "string", "pattern": "^[a-z][a-z0-9-]{2,63}$", "description": "事件引用 ID（年表或账本）。" },
+                "summary": { "type": "string", "minLength": 6, "maxLength": 160, "description": "这件事对她的意义。" }
+              }
+            }
+          },
+          "currentFriction": { "type": "string", "minLength": 6, "maxLength": 160, "description": "当下卡着的地方。必填，没有摩擦的关系不会产出分享素材。" },
+          "boundary": { "type": "string", "minLength": 6, "maxLength": 160, "description": "这段关系里她不越的线。" },
+          "contactCadence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["targetPerWeek", "actualLastWeek", "missPattern"],
+            "description": "联系人节奏：目标次数、上周实际、失约的固定方式。",
+            "properties": {
+              "targetPerWeek": { "type": "integer", "minimum": 0, "maximum": 14, "description": "目标联系次数。" },
+              "actualLastWeek": { "type": "integer", "minimum": 0, "maximum": 20, "description": "上一周实际次数。" },
+              "missPattern": { "type": "string", "minLength": 6, "maxLength": 160, "description": "失约时的典型表现。" }
+            }
+          }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "description": "关系设计说明。",
+      "items": { "type": "string", "minLength": 6, "maxLength": 200 }
+    }
+  }
+}

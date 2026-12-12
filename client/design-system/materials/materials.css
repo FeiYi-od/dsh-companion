@@ -1,0 +1,679 @@
+/*
+ * DSH 陪伴底座 · 材质层（Liquid Glass 四层结构落地）
+ *
+ * 规范：docs/liquid-glass-design-system.md §2（四层结构）、§4（材质系统）
+ * 规则：本文件只写材质与布局骨架，不写控件样式；所有取值来自 tokens.css，禁止字面量。
+ *      L0 环境层（.dshc-ambient）/ L1 阅读底色（.dshc-read）/ L2 玻璃（.dshc-glass--1|2|3）/ L3 浮层（浮层组件各自建栈）
+ */
+
+/* 预设形状与纹理独立于明暗配色、玻璃强度和可选插画。 */
+.dshc-root[data-dshc-preset='cobaltLace'] {
+  --dshc-appearance-scene:
+    linear-gradient(132deg, var(--dshc-scene-3), transparent 36%),
+    linear-gradient(148deg, var(--dshc-scene-1), transparent 54%),
+    radial-gradient(ellipse at 97% 94%, var(--dshc-scene-2), transparent 58%);
+  --dshc-appearance-card-radius: var(--dshc-r-xl);
+  --dshc-appearance-shell-radius: var(--dshc-r-2xl);
+  --dshc-appearance-control-radius: var(--dshc-r-pill);
+  --dshc-appearance-edge: inset 0 1px 0 var(--dshc-card-stroke), inset 0 0 0 1px var(--dshc-bd-hairline);
+  --dshc-appearance-hairline: linear-gradient(90deg, var(--dshc-ca-500), var(--dshc-ca-300), transparent);
+}
+
+.dshc-root[data-dshc-preset='sunlit'] {
+  --dshc-appearance-scene:
+    linear-gradient(132deg, var(--dshc-scene-1), transparent 46%),
+    radial-gradient(ellipse at 96% 94%, var(--dshc-scene-2), transparent 65%);
+  --dshc-appearance-card-radius: var(--dshc-r-2xl);
+  --dshc-appearance-shell-radius: var(--dshc-r-2xl);
+  --dshc-appearance-control-radius: var(--dshc-r-pill);
+  --dshc-appearance-edge: inset 0 2px 0 var(--dshc-card-stroke);
+}
+
+.dshc-root[data-dshc-preset='nightSky'] {
+  --dshc-appearance-scene:
+    radial-gradient(circle at 20% 28%, var(--dshc-bd-2) 0.5px, transparent 1px),
+    radial-gradient(circle at 74% 64%, var(--dshc-bd-hairline) 1px, transparent 1.6px),
+    radial-gradient(ellipse at 74% 28%, var(--dshc-scene-2), transparent 69%);
+  --dshc-appearance-scene-size: 67px 83px, 113px 91px, auto, auto;
+  --dshc-appearance-scene-repeat: repeat, repeat, no-repeat, no-repeat;
+  --dshc-appearance-card-radius: var(--dshc-r-lg);
+  --dshc-appearance-shell-radius: var(--dshc-r-xl);
+  --dshc-appearance-edge: inset 0 0 0 1px var(--dshc-nav-icon-fill-active);
+}
+
+.dshc-root[data-dshc-preset='garden'] {
+  --dshc-appearance-scene:
+    radial-gradient(ellipse at -4% 100%, var(--dshc-scene-1) 12%, transparent 65%),
+    radial-gradient(ellipse at 102% 5%, var(--dshc-scene-3) 8%, transparent 56%),
+    linear-gradient(112deg, transparent 24%, var(--dshc-scene-2) 54%, transparent 76%);
+  --dshc-appearance-image-position: center bottom;
+  --dshc-appearance-card-radius: var(--dshc-r-2xl) var(--dshc-r-md);
+  --dshc-appearance-shell-radius: var(--dshc-r-2xl) var(--dshc-r-md);
+  --dshc-appearance-control-radius: var(--dshc-r-xl);
+  --dshc-appearance-edge: inset 0 -3px 0 var(--dshc-nav-icon-fill-active);
+}
+
+.dshc-root[data-dshc-preset='plain'] {
+  --dshc-appearance-scene: none;
+  --dshc-appearance-card-radius: var(--dshc-r-sm);
+  --dshc-appearance-shell-radius: var(--dshc-r-sm);
+  --dshc-appearance-control-radius: var(--dshc-r-xs);
+  --dshc-appearance-matte-fill: var(--dshc-bg-raised);
+  --dshc-appearance-backdrop: none;
+  --dshc-noise-opacity: 0;
+}
+
+.dshc-root[data-dshc-preset='dawn'] {
+  --dshc-appearance-scene:
+    linear-gradient(to bottom, var(--dshc-scene-1), transparent 38%, var(--dshc-scene-2) 66%, transparent 88%),
+    radial-gradient(ellipse at 72% 100%, var(--dshc-scene-3), transparent 54%);
+  --dshc-appearance-image-position: center top;
+  --dshc-appearance-card-radius: var(--dshc-r-2xl) var(--dshc-r-2xl) var(--dshc-r-xl) var(--dshc-r-xl);
+  --dshc-appearance-shell-radius: var(--dshc-r-2xl);
+  --dshc-appearance-control-radius: var(--dshc-r-lg);
+  --dshc-appearance-edge: inset 0 5px 14px var(--dshc-scene-1);
+}
+
+.dshc-root[data-dshc-preset='dusk'] {
+  --dshc-appearance-scene:
+    radial-gradient(ellipse 78% 30% at 89% 74%, var(--dshc-scene-3), transparent 84%),
+    linear-gradient(to bottom, var(--dshc-scene-1), var(--dshc-scene-2) 49%, transparent 87%);
+  --dshc-appearance-image-position: center 65%;
+  --dshc-appearance-card-radius: var(--dshc-r-sm) var(--dshc-r-xl);
+  --dshc-appearance-shell-radius: var(--dshc-r-sm) var(--dshc-r-xl);
+  --dshc-appearance-edge: inset 0 -4px 0 var(--dshc-nav-icon-fill-active);
+}
+
+.dshc-root[data-dshc-preset='paper'] {
+  --dshc-appearance-scene:
+    repeating-linear-gradient(0deg, transparent 0 27px, var(--dshc-bd-hairline) 27px 28px),
+    linear-gradient(98deg, var(--dshc-scene-3), transparent 27%);
+  --dshc-appearance-card-radius: var(--dshc-r-xs);
+  --dshc-appearance-shell-radius: var(--dshc-r-xs);
+  --dshc-appearance-control-radius: var(--dshc-r-xs);
+  --dshc-appearance-matte-fill: var(--dshc-read-fill);
+  --dshc-appearance-backdrop: none;
+  --dshc-appearance-divider: dashed;
+  --dshc-appearance-edge: inset 0 0 0 3px var(--dshc-bg-sunken);
+}
+
+.dshc-root[data-dshc-preset='jade'] {
+  --dshc-appearance-scene:
+    radial-gradient(ellipse at 18% 91%, transparent 35%, var(--dshc-scene-3) 36%, transparent 51%),
+    radial-gradient(ellipse at 16% 19%, var(--dshc-scene-1), transparent 64%),
+    linear-gradient(154deg, transparent 48%, var(--dshc-scene-2));
+  --dshc-appearance-card-radius: var(--dshc-r-xl) var(--dshc-r-xl) var(--dshc-r-2xl) var(--dshc-r-2xl);
+  --dshc-appearance-shell-radius: var(--dshc-r-2xl);
+  --dshc-appearance-control-radius: var(--dshc-r-pill);
+  --dshc-appearance-edge: inset 0 0 0 2px var(--dshc-nav-icon-fill-active);
+}
+
+.dshc-root[data-dshc-preset='ink'] {
+  --dshc-appearance-scene:
+    radial-gradient(ellipse 72% 78% at 98% 104%, var(--dshc-scene-3), transparent 72%),
+    radial-gradient(ellipse 28% 88% at 8% 23%, var(--dshc-scene-1), transparent 78%);
+  --dshc-appearance-card-radius: var(--dshc-r-xs) var(--dshc-r-xl) var(--dshc-r-xs) var(--dshc-r-xs);
+  --dshc-appearance-shell-radius: var(--dshc-r-xs) var(--dshc-r-xl) var(--dshc-r-xs) var(--dshc-r-xs);
+  --dshc-appearance-control-radius: var(--dshc-r-sm);
+  --dshc-appearance-matte-fill: var(--dshc-read-fill);
+  --dshc-appearance-backdrop: none;
+  --dshc-appearance-title-font: 'Songti SC', 'Noto Serif CJK SC', SimSun, Georgia, serif;
+  --dshc-appearance-edge: inset 3px 0 0 var(--dshc-bd-hairline);
+}
+
+.dshc-root[data-dshc-preset='amber'] {
+  --dshc-appearance-scene:
+    conic-gradient(from 140deg at 73% -16%, transparent, var(--dshc-scene-1) 22deg 57deg, transparent 79deg),
+    radial-gradient(ellipse 45% 78% at 73% 9%, var(--dshc-scene-2), transparent 78%);
+  --dshc-appearance-image-position: 68% center;
+  --dshc-appearance-card-radius: var(--dshc-r-lg) var(--dshc-r-lg) var(--dshc-r-2xl) var(--dshc-r-2xl);
+  --dshc-appearance-shell-radius: var(--dshc-r-lg) var(--dshc-r-lg) var(--dshc-r-2xl) var(--dshc-r-2xl);
+  --dshc-appearance-control-radius: var(--dshc-r-xl);
+  --dshc-appearance-edge: inset 0 3px 0 var(--dshc-nav-icon-fill-active);
+}
+
+/* ── 根容器：局部栈上下文 + 基础排版 ── */
+.dshc-root {
+  background-color: var(--dshc-bg-content);
+  background-image:
+    var(--dshc-appearance-scene, radial-gradient(700px 500px at 12% 6%, var(--dshc-scene-1), transparent 62%)),
+    var(--dshc-scene-base);
+  background-size: var(--dshc-appearance-scene-size, auto);
+  background-repeat: var(--dshc-appearance-scene-repeat, no-repeat);
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  /* ── 滚动归属（2026-11-07 NAS 实测修复：「还是没法往下拉」）──────────────
+     之前只有 `min-height: 100%` + **没有任何 overflow**，等于把滚动完全交给宿主容器。
+     宿主那层若是 `overflow: hidden`（DSH 的 Web 壳就是这样），面板就永远滚不动 ——
+     屏幕外的内容既看不见也够不到。
+     现在自己管滚动：
+       · `block-size: 100%` —— 撑满宿主给的高度；
+       · `overflow-y: auto` —— 内容超出时自己出滚动条（不依赖宿主）；
+       · `overscroll-behavior-y: contain` —— 滚到底别把宿主的滚动链一起带走。
+     刻意不写 `height: 100vh`：它会顶穿宿主的 padding，移动端地址栏伸缩时还会跳。 */
+  block-size: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  display: flex;
+  flex-direction: column;
+  color: var(--dshc-fg-1);
+  font-family: var(--lg-font-ui, var(--dshc-font-ui));
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-kerning: normal;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-variant-numeric: tabular-nums;
+  font-size: var(--lg-body-size);
+  line-height: var(--lg-body-leading);
+}
+
+.dshc-root[data-dshc-font] {
+  --dshc-font-ui: var(--lg-font-ui);
+  --dshc-appearance-title-font: var(--lg-font-ui);
+}
+
+.dshc-root :where(h1) {
+  font-weight: var(--lg-display-weight);
+  letter-spacing: var(--lg-display-tracking);
+  line-height: var(--lg-display-leading);
+}
+
+.dshc-root :where(h2, h3) {
+  font-size: var(--lg-heading-size);
+  font-weight: var(--lg-heading-weight);
+  letter-spacing: var(--lg-heading-tracking);
+  line-height: var(--lg-heading-leading);
+  color: var(--dshc-fg-1);
+}
+
+.dshc-root :where(button, input, select, textarea) {
+  font-family: inherit;
+  font-variant-numeric: inherit;
+}
+
+/* Glass surfaces, controls and overlays share the same fallback. */
+.dshc-root:is([data-dshc-glass='reduced'], [data-dshc-freeze-blur='true']) {
+  --lg-opaque-fill: var(--dshc-fb-translucent-fill);
+  --dshc-appearance-backdrop: none;
+}
+
+.dshc-root:is([data-dshc-glass='solid'], [data-dshc-contrast='high']) {
+  --lg-opaque-fill: var(--dshc-bg-raised);
+  --dshc-appearance-backdrop: none;
+}
+
+.dshc-root[data-dshc-contrast='high'] {
+  --lg-border: var(--dshc-bd-1);
+  --lg-border-strong: var(--dshc-bd-2);
+  --lg-opaque-border: var(--dshc-bd-2);
+  --lg-specular: inset 0 0 transparent;
+  --lg-selected-fill: var(--dshc-bg-raised);
+  --lg-selected-ink: var(--dshc-fg-1);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .dshc-root.dshc-root {
+    --lg-opaque-fill: var(--dshc-bg-raised);
+    --dshc-appearance-backdrop: none;
+    --lg-border: var(--dshc-bd-1);
+    --lg-border-strong: var(--dshc-bd-2);
+    --lg-opaque-border: var(--dshc-bd-2);
+    --lg-specular: inset 0 0 transparent;
+    --lg-selected-fill: var(--dshc-bg-raised);
+    --lg-selected-ink: var(--dshc-fg-1);
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .dshc-root {
+    --lg-opaque-fill: var(--dshc-bg-raised);
+  }
+}
+
+.dshc-root *,
+.dshc-root *::before,
+.dshc-root *::after {
+  box-sizing: border-box;
+}
+
+/* ── L0 背景环境层：不可交互、不参与模糊预算 ── */
+/* 2026-11-07 修复：原来 `inset: 0` 把这一层铺满**整个滚动文档**，
+ * 而 `.dshc-root` 自己就是滚动容器 —— 于是它跟着内容一起被拉长，
+ * `--dshc-amb-gradient` 的大面积紫蓝渐变在长页面上被摊成「一大块紫色污渍」。
+ * 现在固定成视口大小的氛围层，滚动时不再随内容拉伸。 */
+.dshc-root::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: var(--dshc-z-amb);
+  pointer-events: none;
+  opacity: var(--dshc-noise-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* 系统无障碍偏好可关闭装饰背景与噪点。 */
+.dshc-root:where([data-dshc-preset='cobaltLace'][data-dshc-glass='full']:not([data-dshc-contrast='high'])) > .dshc-ambient {
+  display: block;
+  opacity: 0.58;
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .dshc-root {
+    background-image: none;
+  }
+  .dshc-root::after,
+  .dshc-root .dshc-ambient {
+    display: none;
+  }
+}
+
+.dshc-root[data-dshc-contrast='high'] {
+  background-image: none;
+}
+
+.dshc-root[data-dshc-preset]:not([data-dshc-preset='cobaltLace']) > .dshc-ambient,
+.dshc-root:is([data-dshc-glass='reduced'], [data-dshc-glass='solid'], [data-dshc-freeze-blur='true']) > .dshc-ambient,
+.dshc-root[data-dshc-contrast='high'] .dshc-ambient,
+.dshc-root[data-dshc-contrast='high']::after,
+.dshc-root[data-dshc-glass='solid']::after {
+  display: none;
+}
+
+.dshc-ambient {
+  /* 同 `.dshc-root::after`：固定视口，不随内容拉伸，避免渐变被摊成大块色斑 */
+  position: fixed;
+  inset: 0;
+  z-index: var(--dshc-z-amb);
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.dshc-ambient__blob {
+  position: absolute;
+  border-radius: var(--dshc-r-circle);
+  --lg-caustic-opacity: 0.45;
+  opacity: var(--lg-caustic-opacity);
+}
+
+.dshc-ambient__blob--1 {
+  inset-block-start: -18%;
+  inset-inline-start: 6%;
+  inline-size: 52%;
+  padding-block-start: 52%;
+  background: radial-gradient(circle, var(--dshc-scene-1) 0%, transparent 68%);
+}
+
+.dshc-ambient__blob--2 {
+  inset-block-end: -22%;
+  inset-inline-end: 4%;
+  inline-size: 46%;
+  padding-block-start: 46%;
+  background: radial-gradient(circle, var(--dshc-scene-2) 0%, transparent 68%);
+}
+
+.dshc-ambient__blob--3 {
+  inset-block-end: 12%;
+  inset-inline-start: -10%;
+  inline-size: 34%;
+  padding-block-start: 34%;
+  background: radial-gradient(circle, var(--dshc-amb-blob-3) 0%, transparent 68%);
+  --lg-caustic-opacity: var(--dshc-amb-warmth);
+}
+
+/* ── 面板壳布局（2026-11-07 修复：「还是没法往下拉」的真正根因）──────────────
+ * `panel.tsx` 里写了 `.dshc-shell` / `.dshc-shell__frame` / `.dshc-shell__header`，
+ * 但**这三个类此前一条 CSS 都没有**（全仓 grep 只有 tsx 命中）。于是：
+ *   · `.dshc-shell` 是 `.dshc-root` 的并列类 → 只拿到根容器的 `overflow-y: auto`；
+ *   · `.dshc-shell__frame` 是普通 div → 没有 `display: flex`，侧栏与内容区**竖排**；
+ *   · 侧栏 `.dshc-sidebar` 是 `flex-direction: column` 且没有高度约束 → 12 个导航项
+ *     把自身撑到约 700px，正好占满首屏；
+ *   · 内容区被挤到侧栏下方 → 首屏看到的是「导航 + 一点点内容」，
+ *     而滚动条在根容器上，滚的却是整块（含侧栏）—— 观感就是「拉不动」。
+ * 修法：给外壳补上真正的两栏布局，并让**只有内容列**滚动。 */
+.dshc-shell {
+  overflow: hidden; /* 滚动交给内容列，根容器不再自己滚 */
+  max-block-size: 100%;
+  container: dshc-shell / inline-size;
+}
+
+/* 侧栏 + 内容：横向两栏，撑满宿主给的高度 */
+.dshc-root .dshc-shell__frame {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: clamp(14px, 1.8cqi, 28px);
+  flex: 1 1 auto;
+  min-block-size: 0; /* flex 子项默认 min-height:auto，不置 0 就永远不收缩、也不出滚动 */
+  min-width: 0;
+  inline-size: 100%;
+  max-inline-size: 100rem;
+  margin-inline: auto;
+  padding: clamp(10px, 1.6cqi, 24px);
+}
+
+/* 内容列：自己滚，侧栏保持固定 */
+.dshc-grow.dshc-stack {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  min-block-size: 0;
+  padding-inline-end: var(--dshc-s-2);
+  scrollbar-width: thin;
+  scrollbar-color: var(--dshc-bd-2) transparent;
+}
+
+.dshc-grow.dshc-stack::-webkit-scrollbar {
+  inline-size: var(--dshc-s-4);
+}
+
+.dshc-grow.dshc-stack::-webkit-scrollbar-thumb {
+  background-color: var(--dshc-bd-2);
+  border-radius: var(--dshc-r-pill);
+}
+
+/* 侧栏自身也不许把外壳顶高 */
+.dshc-shell__frame > .dshc-sidebar {
+  flex: 0 0 auto;
+  max-block-size: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+/* 品牌区（侧栏顶部）*/
+.dshc-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--dshc-s-3);
+  min-width: 0;
+}
+
+.dshc-brand strong {
+  display: block;
+  font-size: var(--dshc-fs-14);
+  color: var(--dshc-fg-1);
+}
+
+.dshc-brand small {
+  display: block;
+  font-size: var(--dshc-fs-11);
+  letter-spacing: 0.06em;
+  color: var(--dshc-fg-3);
+}
+
+
+/* ── L1 内容层：阅读底色（H1：正文/表格/证据一律落在这里，背后 blur 计数必须为 0） ── */
+.dshc-content {
+  position: relative;
+  z-index: var(--dshc-z-content);
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dshc-s-6);
+  padding: var(--dshc-s-6);
+  /* ── 高度传递链的**关键一环**（2026-11-07 第二次「拉不动」的根因）──────────
+   *
+   * `.dshc-shell` 上那条 `overflow: hidden` + 内层 `.dshc-shell__frame{min-block-size:0}`
+   * 本身没错，但它们之间断了：DOM 是
+   *   .dshc-root.dshc-shell  (flex column, block-size:100%)
+   *     └ .dshc-content       ← **这一层没有 flex:1、也没有 min-block-size:0**
+   *        └ .dshc-shell__frame (flex:1 1 auto + min-block-size:0)
+   *           ├ .dshc-sidebar
+   *           └ .dshc-grow.dshc-stack (overflow-y:auto)
+   *
+   * `.dshc-content` 是普通 flex 子项，默认 `min-height:auto` → **被内容撑到 3663px**，
+   * 于是它从不收缩，`__frame` 的 `min-block-size:0` 没有任何东西可约束，
+   * 内容列的 `overflow-y:auto` 永远等不到一个"矮于内容"的高度 —— 滚动条不出现。
+   * NAS 实测：`.dshc-content` height=3663 / `.dshc-root` height=800 / 可滚动元素 []。
+   *
+   * 补上这三行，链条才接：root(100%) → content(flex:1,min:0) → frame(flex:1,min:0)
+   * → stack(overflow:auto)。 */
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.dshc-read {
+  position: relative;
+  background-color: var(--dshc-read-fill);
+  border: 1px solid var(--dshc-read-stroke);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-lg));
+  box-shadow: var(--dshc-read-shadow);
+  padding: var(--dshc-s-6);
+  backdrop-filter: none; /* 明示：阅读底色永不模糊 */
+}
+
+.dshc-read--alt {
+  background-color: var(--dshc-read-fill-alt);
+}
+
+.dshc-read--flush {
+  padding: 0;
+  overflow: hidden;
+}
+
+/* 正文排版：行宽上限 + 阅读行高（§2.2 R6 / §3.7） */
+.dshc-read__body {
+  max-inline-size: var(--dshc-read-measure);
+  font-family: var(--dshc-font-read);
+  font-size: var(--dshc-fs-16);
+  line-height: var(--dshc-lh-read);
+  color: var(--dshc-fg-1);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dshc-read__meta {
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+  color: var(--dshc-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── L2 玻璃：三档材质，四件套（fill + tint + backdrop-filter + 边缘）缺一不可 ── */
+.dshc-glass {
+  position: relative;
+  z-index: var(--dshc-z-glass);
+  border-style: solid;
+  border-width: 1px;
+  isolation: isolate;
+}
+
+.dshc-glass--1,
+.dshc-glass--2,
+.dshc-glass--3 {
+  background-color: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-glass-fill)));
+  border-color: var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-xl));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-glass-blur));
+  -webkit-backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-glass-blur));
+}
+
+.dshc-glass--1 {
+  --lg-glass-fill: var(--lg-surface-3);
+  --lg-glass-blur: var(--lg-blur-control);
+}
+
+.dshc-glass--2 {
+  --lg-glass-fill: var(--lg-surface-2);
+  --lg-glass-blur: var(--lg-blur-card);
+}
+
+.dshc-glass--3 {
+  --lg-glass-fill: var(--lg-surface-1);
+  --lg-glass-blur: var(--lg-blur-nav);
+}
+
+/* 玻璃容器内部禁止嵌套 backdrop-filter，避免 Chromium GPU 合成层溢出与白块残缺 */
+.dshc-root :is(
+  .dshc-glass,
+  .dshc-panel,
+  .dshc-surface,
+  .dshc-drawer,
+  .dshc-modal,
+  .dshc-sidebar,
+  .dshc-shell__header,
+  .dshc-shell__subnav,
+  .dshc-shell__mobile-nav,
+  .dshc-page-header,
+  .dshc-overview__hero,
+  .dshc-overview__card,
+  .dshc-storage__list-pane,
+  .dshc-storage__preview-pane,
+  .dshc-pv2-card,
+  .dshc-stickers__subcard,
+  .dshc-bili-hero,
+  .dshc-bili-section,
+  .dshc-quick__intro,
+  .dshc-quick__control,
+  .dshc-quick__doctor
+) {
+  --lg-control-backdrop: none;
+}
+
+/* ── 轻浮层（菜单/下拉/tooltip）：不模糊，用实色 + 层高（§4.4） ── */
+.dshc-popover {
+  position: absolute;
+  z-index: var(--dshc-z-menu);
+  background-color: var(--dshc-bg-raised);
+  border: 1px solid var(--dshc-bd-1);
+  border-radius: var(--dshc-r-md);
+  box-shadow: var(--dshc-elev-3);
+  padding: var(--dshc-s-2);
+  min-inline-size: 8rem;
+}
+
+/* 遮罩必须在内容之下：否则它盖住抽屉/模态里的按钮，点击全被拦截（实测踩到） */
+.dshc-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background-color: var(--dshc-bg-scrim);
+}
+
+/* ── 表格（记忆列表/节点表共用）：正文区、吸顶表头、斑马行 ── */
+.dshc-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: var(--dshc-fs-13);
+  line-height: var(--dshc-lh-snug);
+  color: var(--dshc-fg-1);
+}
+
+.dshc-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--dshc-z-content);
+  background-color: var(--dshc-tbl-head-fill);
+  color: var(--dshc-fg-2);
+  font-size: var(--dshc-fs-12);
+  font-weight: var(--dshc-fw-medium);
+  text-align: start;
+  padding: var(--dshc-s-3) var(--dshc-s-4);
+  box-shadow: var(--dshc-tbl-sticky-shadow);
+  white-space: nowrap;
+}
+
+.dshc-table tbody td {
+  padding: var(--dshc-s-3) var(--dshc-s-4);
+  border-block-start: 1px solid var(--dshc-tbl-cell-line);
+  vertical-align: top;
+}
+
+.dshc-table tbody tr:nth-child(even) {
+  background-color: var(--dshc-bg-read-alt);
+}
+
+.dshc-table tbody tr:hover {
+  background-color: var(--dshc-tbl-row-hover);
+}
+
+/* 选中：颜色 + 左侧竖条 + 勾选（≥3 线索，H2） */
+.dshc-table tbody tr[data-dshc-state='selected'] {
+  background-color: var(--dshc-tbl-row-sel);
+  box-shadow: inset 3px 0 0 0 var(--dshc-bd-accent);
+}
+
+/* ── 第三方能力壳（§10.5）：不让第三方样式出界 ── */
+.dshc-embed {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--dshc-bd-1);
+  border-radius: var(--dshc-r-lg);
+  overflow: hidden;
+  background-color: var(--dshc-bg-sunken);
+}
+
+.dshc-embed__frame {
+  inline-size: 100%;
+  border: 0;
+  flex: 1 1 auto;
+  background-color: var(--dshc-viz-surface);
+}
+
+/* ── 骨架屏（减少动态时由 tokens 把扫光周期归零） ── */
+.dshc-skeleton {
+  border-radius: var(--dshc-r-sm);
+  background-color: var(--dshc-sk-fill);
+  background-image: linear-gradient(90deg, transparent, var(--dshc-sk-sheen), transparent);
+  background-size: 200% 100%;
+  animation: var(--lg-motion-off, dshc-sheen) var(--dshc-sk-dur) var(--dshc-e-standard) infinite;
+}
+
+@keyframes dshc-sheen {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+/* ── 滚动条：只作用于我们自己的滚动容器，不碰宿主 ── */
+.dshc-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--dshc-bd-2) transparent;
+  scroll-padding: var(--dshc-s-4);
+}
+
+.dshc-scroll::-webkit-scrollbar {
+  inline-size: var(--dshc-s-4);
+  block-size: var(--dshc-s-4);
+}
+
+.dshc-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--dshc-bd-2);
+  border-radius: var(--dshc-r-pill);
+}
+
+/* ── 分隔与留白工具（禁止在页面上写裸像素） ── */
+.dshc-divider {
+  block-size: 1px;
+  border: 0;
+  background-color: var(--dshc-bd-hairline);
+  margin-block: var(--dshc-s-4);
+}
+
+.dshc-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dshc-s-4);
+}
+
+.dshc-row {
+  display: flex;
+  align-items: center;
+  gap: var(--dshc-s-3);
+  min-width: 0;
+}
+
+.dshc-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}

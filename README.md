@@ -1,0 +1,59 @@
+# DSH 陪伴插件
+
+DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界观、生活日程、忙碌期间延后收件、日记、记忆图谱、知识库、创作、QQ/微信原生表情包双端联动、Emoji 克制与自定义下载/工作区 GB 配额管理。支持 QQ OneBot v11（NapCat / SnowLuma）以及其他可配置的渠道适配器。
+
+## m132 更新
+
+- 总览的水晶鲸使用 WebGL 立体网格。点击可游出、转向、回游，后台暂停。开启减少动画时保留静态图。
+- 打开面板后自动检查 GitHub 正式版，设置 → 通用能力可手动重查。发现新版时自动下载并核对大小和 SHA-256。只有经验证的主人点击「一键更新」才会申请安装和重启。
+- 接入插件商店检查宿主已安装的版本和服务端缓存。浏览器无法读取电脑下载目录，取消保存后可点「另存副本」。清除服务端缓存或出现新版后会恢复下载入口。
+
+### 可选的 Linux 更新服务
+
+默认只检查和下载。需要 Python 3.11+、systemd、独立的普通用户和同一文件系统上的 plugin、data 两个目录。先备份数据库与配置。将仓库的 scripts/companion-update.py 安装到 /usr/local/lib/dsh-companion-update.py，文件和父目录均须由 root 持有且普通用户不可写。以下路径、主服务名、数字 UID 和 GID 均为示例，按实际部署替换。
+
+在宿主服务的 [Service] 中添加 Environment=DSH_COMPANION_UPDATE_HOME=/srv/companion，重启宿主以读取变量。新增 /etc/systemd/system/dsh-companion-update.path
+
+```ini
+[Path]
+PathExists=/srv/companion/data/updates/request.json
+
+[Install]
+WantedBy=multi-user.target
+```
+
+新增 /etc/systemd/system/dsh-companion-update.service
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -S /usr/local/lib/dsh-companion-update.py /srv/companion dsh-web.service 1001 1001
+TimeoutStartSec=270
+```
+
+执行 systemctl daemon-reload 和 systemctl enable --now dsh-companion-update.path。更新服务以普通用户再次核对 GitHub 的正式版及安装包，校验依赖与文件清单，仅更新 lib 内三个运行文件及本地版本号。原插件存入 deploy-backups。启动检查失败时尝试恢复旧插件并重启，数据库不自动回滚。更新涉及依赖、配置、持久化格式或安装器变更时需按发布说明手动升级。
+
+## m131 更新
+
+- 设置 → 通用能力增加「语言自我学习」，默认开启。面板按来源显示 0–100 的相对影响指数、口语和写作习惯数量及近期变化。可调节来源、强度和淡出速度，也可减少使用、禁用或清除记录。关闭时停止采样和应用，隐藏面板并暂停计时。
+- 本地统计经验证的平台交流、已读章节、明确归属的稿件、标注的漫画气泡和确认观看的分 P 字幕。不会回扫聊天历史或单独请求模型。角色性格、接触时间、重复证据和关系会影响采用倾向。正常间隔保持，确认结束或超出间隔后淡出。
+- 学习表保存短语候选、抽象特征和去重标识。请将数据库与备份保留在私有环境。私聊和群聊用语按交流范围隔离，写作只使用抽象偏好。没有可用对白或字幕时无法学习相应口头禅。静态人设与模型参数保持原样。
+
+## m130 更新
+
+- 忙碌期间的待收消息迁移至 SQLite。平台页显示等待时长、排期、重试与最近出站结果。回放时进程中断或发送结果未知的消息保留在待核对列表，避免盲目重发。
+- 记忆召回按人设、世界和会话归属过滤。群聊使用本群记忆。只有微信协议编号的候选不会授予主人权限。
+- 修复非周一起始日程和兴趣频率解析。创作页只轮询任务状态，任务结束后刷新作品。代码类稿件遵守单次预算、路由输出限制和产物校验。
+
+## 安装与验证
+
+使用 Node.js 24 和兼容的 DSH 宿主依赖。此分支提供源码及结构定义。运行前请自行配置人设、通道和模型，勿将私有配置提交至仓库。
+
+```bash
+pnpm install
+npm run gate
+npm run test:session
+npm run test:creative-ui
+```
+
+创作页测试需要 Playwright Chromium。升级前先停服备份配置、数据库和待收目录。首次启动会将旧版 JSON 队列导入 `deferred-inbox/messages.db`，导入成功后清空旧文件。回退前请核对新队列中的未处理消息。投递阶段的 `review` 记录应先核对平台历史，避免重复发送。

@@ -1,0 +1,831 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dsh-companion.local/persona/schema/worldbook.schema.json",
+  "title": "DSH Companion Worldbook v1.0.0",
+  "description": "单一活动世界的世界书。一个安装实例只有一个活动世界（§00.9）。世界书只声明世界事实与约束，不声明行为逻辑；装配预算与冲突优先级见 assembly-policy.json。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "worldId",
+    "meta",
+    "epoch",
+    "places",
+    "environment",
+    "rules",
+    "socialStructure",
+    "npcNetwork",
+    "careerTrack",
+    "livingSpace",
+    "timeline",
+    "resourceEnv"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0",
+      "description": "世界书结构版本。"
+    },
+    "kind": {
+      "type": "string",
+      "const": "worldbook",
+      "description": "文件类型判别位。"
+    },
+    "worldId": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{2,39}$",
+      "description": "世界 ID，与角色卡 worldId 一致。"
+    },
+    "meta": {
+      "$ref": "#/$defs/meta",
+      "description": "世界元信息：标题、虚构保真度、时间模型。"
+    },
+    "epoch": {
+      "$ref": "#/$defs/epoch",
+      "description": "时代设定：纪年、当前锚点日期、季节与技术水位。"
+    },
+    "places": {
+      "type": "array",
+      "minItems": 4,
+      "description": "地点表。角色的 frequentPlaceRefs 与日程必须能在这里解析到。",
+      "items": {
+        "$ref": "#/$defs/place"
+      }
+    },
+    "environment": {
+      "$ref": "#/$defs/environment",
+      "description": "环境与外部数据源：天气/日期/节日的来源、新鲜度与缺失时的降级（§08.12）。",
+      "properties": {}
+    },
+    "rules": {
+      "type": "array",
+      "minItems": 3,
+      "description": "世界规则：包含“合成生活不得冒称现实执行”的硬规则（§08.19）。",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    },
+    "socialStructure": {
+      "$ref": "#/$defs/socialStructure",
+      "description": "社会结构：机构、惯例、阶层与称呼习惯。"
+    },
+    "npcNetwork": {
+      "type": "array",
+      "minItems": 3,
+      "description": "世界内人物网络。NPC 与真实用户联系人是两条独立数据，不许混用 ID。",
+      "items": {
+        "$ref": "#/$defs/npc"
+      }
+    },
+    "careerTrack": {
+      "$ref": "#/$defs/careerTrack",
+      "description": "职业/学业线：机构、阶段目标、交付物与硬约束。"
+    },
+    "livingSpace": {
+      "$ref": "#/$defs/livingSpace",
+      "description": "生活空间：居所房间、物品与环境状态。"
+    },
+    "timeline": {
+      "type": "array",
+      "minItems": 2,
+      "description": "重要事件年表。条目可引用生活账本事件，用于跨天叙事的锚。",
+      "items": {
+        "$ref": "#/$defs/timelineEvent"
+      }
+    },
+    "resourceEnv": {
+      "$ref": "#/$defs/resourceEnv",
+      "description": "虚拟资源约束：时间、精力、物品与虚拟预算。真实支付另走权限流程（§08.7）。"
+    }
+  },
+  "$defs": {
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "fidelity", "timeModel", "locale", "timezone"],
+      "description": "世界元信息。fidelity 决定对外表达能不能说成真实世界。",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "世界标题。"
+        },
+        "fidelity": {
+          "type": "string",
+          "const": "simulated",
+          "description": "首版世界一律为模拟生活世界：模拟事实不得对外冒称为现实世界发生的事（§08.19）。"
+        },
+        "timeModel": {
+          "type": "string",
+          "enum": ["real-clock-aligned", "real-clock-offset"],
+          "description": "时间模型。real-clock-aligned 表示世界时钟与现实时钟同速。"
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "description": "语言/地区标记，例如 zh-CN。"
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "description": "时区标识，例如 Asia/Shanghai。"
+        }
+      }
+    },
+    "epoch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "currentDateAnchor", "season", "techLevel", "eraNotes"],
+      "description": "时代设定。currentDateAnchor 是账本推进的起点，之后由生活时钟接管。",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "纪年标签。"
+        },
+        "currentDateAnchor": {
+          "type": "string",
+          "format": "date",
+          "description": "世界时间起点日期。"
+        },
+        "season": {
+          "type": "string",
+          "enum": ["spring", "summer", "plum-rain", "autumn", "winter"],
+          "description": "起始季节。plum-rain 用于潮湿季节对材料的硬约束。"
+        },
+        "techLevel": {
+          "type": "string",
+          "enum": ["pre-industrial", "industrial", "early-digital", "contemporary", "near-future"],
+          "description": "技术水位，限制她能接触的工具与知识。"
+        },
+        "eraNotes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "时代细节备注，供装配时提供质感。",
+          "items": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 160
+          }
+        }
+      }
+    },
+    "place": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "placeId",
+        "name",
+        "category",
+        "indoor",
+        "travelMinFromHome",
+        "openingHours",
+        "description",
+        "constraints"
+      ],
+      "description": "地点。travelMinFromHome 供空间移动与活动耗时计算。",
+      "properties": {
+        "placeId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,39}$",
+          "description": "地点 ID。"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "地点名。"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "home",
+            "workplace",
+            "transit",
+            "outdoor",
+            "food",
+            "shop",
+            "public-institution",
+            "third-place"
+          ],
+          "description": "地点类别，供生活模型分配活动类型。"
+        },
+        "indoor": {
+          "type": "boolean",
+          "description": "是否室内。天气对室内外活动的影响不同。"
+        },
+        "travelMinFromHome": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 240,
+          "description": "从居所出发的通行分钟数。"
+        },
+        "openingHours": {
+          "type": "array",
+          "minItems": 1,
+          "description": "开放时段。允许 all-day，或「营业日 HH:MM-HH:MM」，营业日可写成 mon 或 mon-fri。",
+          "items": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 24,
+            "pattern": "^(all-day|[a-z]{3}(-[a-z]{3})? [0-2][0-9]:[0-5][0-9]-[0-2][0-9]:[0-5][0-9])$"
+          }
+        },
+        "description": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200,
+          "description": "地点的可感知描写（气味、声音、光）。"
+        },
+        "constraints": {
+          "type": "array",
+          "description": "地点硬约束，例如湿度要求、禁止气味、需要预约。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["climate", "seasonRules", "externalFeeds"],
+      "description": "环境系统。外部数据必须有来源与新鲜度；拿不到就标记缺失，不许编造实时信息。",
+      "properties": {
+        "climate": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 120,
+          "description": "气候概述。"
+        },
+        "seasonRules": {
+          "type": "array",
+          "minItems": 2,
+          "description": "季节对活动的硬影响（如梅雨季浆糊干燥时间翻倍）。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["season", "effect", "affects"],
+            "properties": {
+              "season": {
+                "type": "string",
+                "enum": ["spring", "summer", "plum-rain", "autumn", "winter", "all"],
+                "description": "适用季节。"
+              },
+              "effect": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "影响内容。"
+              },
+              "affects": {
+                "type": "array",
+                "minItems": 1,
+                "description": "受影响的领域（材料/通行/心情/衣物等）。",
+                "items": {
+                  "type": "string",
+                  "minLength": 2,
+                  "maxLength": 30
+                }
+              }
+            }
+          }
+        },
+        "externalFeeds": {
+          "type": "array",
+          "minItems": 1,
+          "description": "外部数据源声明。只登记已接通的；未接通的写在 missingFeeds。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["feedId", "kind", "source", "maxStalenessMinutes", "onMissing"],
+            "properties": {
+              "feedId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{2,39}$",
+                "description": "数据源 ID。"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["weather", "holiday", "calendar", "content-source", "verified-fact"],
+                "description": "数据类型。"
+              },
+              "source": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 120,
+                "description": "来源标识（Provider 名或宿主能力名）。"
+              },
+              "maxStalenessMinutes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10080,
+                "description": "超过此时长即视为过期，必须按 onMissing 处理。"
+              },
+              "onMissing": {
+                "type": "string",
+                "enum": ["mark-unknown", "use-seasonal-baseline", "skip-activity"],
+                "description": "缺失时的处理方式。禁止用“编一个”代替。"
+              }
+            }
+          }
+        },
+        "missingFeeds": {
+          "type": "array",
+          "description": "首版未接通的数据源，显式登记以免被当成可用能力。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80
+          }
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ruleId", "statement", "appliesTo", "enforcement", "violatesWhen"],
+      "description": "世界规则。enforcement 说明由哪一层执行，避免规则只是文案。",
+      "properties": {
+        "ruleId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,39}$",
+          "description": "规则 ID。"
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200,
+          "description": "规则陈述。"
+        },
+        "appliesTo": {
+          "type": "string",
+          "enum": ["world", "character", "sharing", "memory", "conversation"],
+          "description": "作用域。"
+        },
+        "enforcement": {
+          "type": "string",
+          "enum": ["schema", "life-engine", "sharing-pipeline", "prompt-assembly", "manual-review"],
+          "description": "执行层。"
+        },
+        "violatesWhen": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "什么算违规，用于验收与审计。"
+        }
+      }
+    },
+    "socialStructure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["institutions", "norms", "addressConventions"],
+      "description": "社会结构。",
+      "properties": {
+        "institutions": {
+          "type": "array",
+          "minItems": 1,
+          "description": "机构清单。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["institutionId", "name", "kind", "role"],
+            "properties": {
+              "institutionId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{2,39}$",
+                "description": "机构 ID。"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 40,
+                "description": "机构名。"
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["workplace", "school", "family", "civic", "commerce", "peer-group"],
+                "description": "机构类别。"
+              },
+              "role": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 120,
+                "description": "在角色生活里的角色。"
+              }
+            }
+          }
+        },
+        "norms": {
+          "type": "array",
+          "minItems": 2,
+          "description": "社会惯例，影响她说话的分寸。",
+          "items": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 160
+          }
+        },
+        "addressConventions": {
+          "type": "array",
+          "minItems": 1,
+          "description": "称呼惯例。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    "npc": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "npcId",
+        "name",
+        "relation",
+        "ageRange",
+        "placeRefs",
+        "availability",
+        "obligations",
+        "relationshipAxis",
+        "secrets"
+      ],
+      "description": "世界内人物。relation 与真实联系人无关；npcId 命名必须带 npc- 前缀以便静态区分两类数据。",
+      "properties": {
+        "npcId": {
+          "type": "string",
+          "pattern": "^npc-[a-z0-9][a-z0-9-]{2,35}$",
+          "description": "NPC ID，必须以 npc- 开头。"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 30,
+          "description": "姓名或称呼。"
+        },
+        "relation": {
+          "type": "string",
+          "enum": [
+            "parent",
+            "sibling",
+            "grandparent",
+            "mentor",
+            "colleague",
+            "friend",
+            "neighbor",
+            "client",
+            "shopkeeper",
+            "pet"
+          ],
+          "description": "关系类型。"
+        },
+        "ageRange": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 12,
+          "description": "年龄段，如 60-70。"
+        },
+        "placeRefs": {
+          "type": "array",
+          "minItems": 1,
+          "description": "相关地点引用。",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{2,39}$"
+          }
+        },
+        "availability": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 80,
+          "description": "什么时候能找到这个人。"
+        },
+        "obligations": {
+          "type": "array",
+          "minItems": 1,
+          "description": "相互义务（要回电话、每周吃饭）。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 80
+          }
+        },
+        "relationshipAxis": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["closeness", "tension", "trend"],
+          "description": "关系坐标，随成长账本变化。",
+          "properties": {
+            "closeness": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5,
+              "description": "亲近度 1–5。"
+            },
+            "tension": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5,
+              "description": "紧张度 0–5。"
+            },
+            "trend": {
+              "type": "string",
+              "enum": ["improving", "stable", "drifting", "strained"],
+              "description": "走向。"
+            }
+          }
+        },
+        "secrets": {
+          "type": "array",
+          "description": "不公开的信息，供装配时的“不该说漏”边界。",
+          "items": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    "careerTrack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trackId", "title", "organization", "weeklyCommitment", "milestones", "hardConstraints"],
+      "description": "职业/学业线。生活模型的项目与截止日期从这里长出来。",
+      "properties": {
+        "trackId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,39}$",
+          "description": "事业线 ID。"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "description": "职位/学业名称。"
+        },
+        "organization": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "所属机构。"
+        },
+        "weeklyCommitment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["days", "hoursPerDay"],
+          "description": "每周固定投入。",
+          "properties": {
+            "days": {
+              "type": "array",
+              "minItems": 1,
+              "description": "工作日，mon–sun。",
+              "items": {
+                "type": "string",
+                "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+              }
+            },
+            "hoursPerDay": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 14,
+              "description": "每日工时。"
+            }
+          }
+        },
+        "milestones": {
+          "type": "array",
+          "minItems": 1,
+          "description": "阶段目标。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["milestoneId", "label", "deadlineAnchor", "deliverable", "riskLevel"],
+            "properties": {
+              "milestoneId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{2,39}$",
+                "description": "里程碑 ID。"
+              },
+              "label": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 60,
+                "description": "里程碑名称。"
+              },
+              "deadlineAnchor": {
+                "type": "string",
+                "format": "date",
+                "description": "截止日期（世界时间）。"
+              },
+              "deliverable": {
+                "type": "string",
+                "minLength": 4,
+                "maxLength": 120,
+                "description": "交付物。"
+              },
+              "riskLevel": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "风险等级，供失败概率采样。"
+              }
+            }
+          }
+        },
+        "hardConstraints": {
+          "type": "array",
+          "minItems": 1,
+          "description": "不可协商的硬约束（温湿度、禁食禁气味、验收流程）。",
+          "items": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 120
+          }
+        }
+      }
+    },
+    "livingSpace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["residencePlaceId", "rooms", "inventory", "environmentState"],
+      "description": "生活空间：房间、物品与环境状态。",
+      "properties": {
+        "residencePlaceId": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{2,39}$",
+          "description": "居所地点 ID。"
+        },
+        "rooms": {
+          "type": "array",
+          "minItems": 2,
+          "description": "房间划分。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["roomId", "name", "use", "notes"],
+            "properties": {
+              "roomId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{2,39}$",
+                "description": "房间 ID。"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 30,
+                "description": "房间名。"
+              },
+              "use": {
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 60,
+                "description": "用途。"
+              },
+              "notes": {
+                "type": "string",
+                "minLength": 6,
+                "maxLength": 160,
+                "description": "可感知细节。"
+              }
+            }
+          }
+        },
+        "inventory": {
+          "type": "array",
+          "minItems": 2,
+          "description": "重要物品与状态。物品是分享素材的具体锚点。",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["itemId", "name", "count", "condition"],
+            "properties": {
+              "itemId": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{2,39}$",
+                "description": "物品 ID。"
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 40,
+                "description": "物品名。"
+              },
+              "count": {
+                "type": "number",
+                "minimum": 0,
+                "description": "数量或库存量。"
+              },
+              "condition": {
+                "type": "string",
+                "enum": ["new", "good", "worn", "low", "empty", "broken"],
+                "description": "状态。"
+              }
+            }
+          }
+        },
+        "environmentState": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["humiditySensitivity", "noiseLevel", "lightLevel"],
+          "description": "环境状态参数。",
+          "properties": {
+            "humiditySensitivity": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5,
+              "description": "对湿度的敏感度，0 不敏感。"
+            },
+            "noiseLevel": {
+              "type": "string",
+              "enum": ["quiet", "average", "noisy"],
+              "description": "噪音水平。"
+            },
+            "lightLevel": {
+              "type": "string",
+              "enum": ["dim", "average", "bright"],
+              "description": "光照水平。"
+            }
+          }
+        }
+      }
+    },
+    "timelineEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["eventId", "date", "kind", "summary", "lastingEffect"],
+      "description": "世界年表事件。kind 区分模拟事件与真实来源，供 §08.19 追溯。",
+      "properties": {
+        "eventId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{2,39}$",
+          "description": "事件 ID。"
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "description": "发生日期（世界时间）。"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["simulated", "verified-external", "world-rule"],
+          "description": "事件来源类别。"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 200,
+          "description": "事件概述。"
+        },
+        "lastingEffect": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 160,
+          "description": "持续影响。"
+        }
+      }
+    },
+    "resourceEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["budget", "budgetWindowDays", "realPaymentRequiresApproval", "itemsConsumable"],
+      "description": "资源约束。虚拟预算只影响模拟生活，不触发真实支付。",
+      "properties": {
+        "budget": {
+          "type": "number",
+          "minimum": 0,
+          "description": "每窗口虚拟预算。"
+        },
+        "budgetWindowDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 90,
+          "description": "预算周期天数。"
+        },
+        "realPaymentRequiresApproval": {
+          "type": "boolean",
+          "const": true,
+          "description": "硬约束：真实支付与真实外部动作必须走单独授权流程（§08.7）。"
+        },
+        "itemsConsumable": {
+          "type": "array",
+          "minItems": 1,
+          "description": "会消耗的物品清单。",
+          "items": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 40
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  /*
+   * 客户端目录（client）专用类型检查。
+   *
+   * ## 为什么需要这个文件
+   *
+   * 主 tsconfig.json 的 include 只有 src 下的 .ts 文件 —— 也就是说
+   * 客户端目录下所有 .tsx 从来没被 tsc 检查过。
+   *
+   * 后果很具体：WorldbookEditor 那个组件曾经在 PersonaPage 里被使用，
+   * 但 import / state / reload 全都没定义，页面必然崩 —— 而
+   * tsc --noEmit 照样 exit 0，build.mjs 也照样成功（esbuild 只转译）。
+   * 那次是靠人肉读代码才发现的。
+   *
+   * 所以把 client 单独配一份检查：
+   *   npm run typecheck         src（服务端/核心，不含 JSX）
+   *   npm run typecheck:client  client（含 JSX）
+   *
+   * ## 与主配置的差异
+   *
+   * - JSX：主配置不开（服务端没有 UI），本配置开 react-jsx
+   * - include：本配置同时收 .ts 与 .tsx
+   *
+   * 其余严格选项保持一致 —— 松掉任何一条都会让「检查通过」失去意义。
+   */
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "moduleDetection": "force",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["client/**/*.ts", "client/**/*.tsx", "client/**/*.d.ts"]
+}

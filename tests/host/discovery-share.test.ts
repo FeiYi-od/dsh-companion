@@ -1,0 +1,174 @@
+import { createFixturePersona } from './synthetic-persona.ts'
+﻿import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { Context } from '@deepseek-ai/cordis'
+import { AgentRegistry, assembleContextFor, type Agent } from '@deepseek-ai/dsh-agent'
+import { createScope } from '@deepseek-ai/dsh-scope'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { ToolRuntime } from '@deepseek-ai/dsh-tools'
+import { DEFAULT_POLICY, ProactiveQueue } from '../../src/core/proactive/index.ts'
+import { discoveryShareCandidate, mentionsDiscovery } from '../../src/host/dsh/discovery-share.ts'
+import { createPlatformSessionMap } from '../../src/core/turn/platform-session-map.ts'
+import { createScheduledBrowseRuns } from '../../src/host/dsh/scheduled-browse-runs.ts'
+import { composeCompanion } from '../../src/index.ts'
+
+const dateKey = '2026-12-06'
+const nowMs = Date.parse(dateKey + 'T20:00:00+08:00')
+const target = { contactId: 'fixture', conversationId: 'snowluma:private:fixture', platform: 'qq-snowluma' }
+const news = { url: 'https://www.chinanews.com.cn/gn/2026/12-06/1.shtml', title: '深海热液口附近发现新群落',
+  summary: '微生物利用硫化物提供能量，研究员记录了连续数月的地形与温度变化。', source: '中国新闻网' }
+
+test('discovery candidates carry real source material and deduplicate across tracking links and restarts', () => {
+  assert.equal(DEFAULT_POLICY.perContactDailyBudget, undefined)
+  assert.equal(DEFAULT_POLICY.globalDailyBudget, undefined)
+  assert.equal(DEFAULT_POLICY.cooldownMinutes, 45)
+  const atIso = new Date(nowMs - 60_000).toISOString()
+  const record = { ...news, dateKey, atIso }
+  const candidate = discoveryShareCandidate(record, target, nowMs)
+  assert.ok(candidate)
+  const duplicate = discoveryShareCandidate({ ...record, url: news.url + '?utm_source=rss#top' }, target, nowMs)
+  assert.equal(duplicate?.dedupeKey, candidate.dedupeKey)
+  assert.notEqual(discoveryShareCandidate({ ...record, dateKey: '2026-12-07' }, target, nowMs)?.dedupeKey, candidate.dedupeKey)
+  assert.equal(discoveryShareCandidate(record, target, nowMs + 3 * 3_600_000), undefined)
+  assert.equal(candidate.importance, 0.65)
+  assert.equal(candidate.relevance, 0.68)
+
+  const queue = new ProactiveQueue(DEFAULT_POLICY)
+  const accepted = queue.enqueue(candidate, nowMs)
+  assert.ok(accepted.ok && accepted.value.queued)
+  const restored = new ProactiveQueue(DEFAULT_POLICY)
+  restored.restore(queue.snapshot())
+  const result = restored.tick({ nowMs, dayKey: dateKey, localMinuteOfDay: 1200, quietHours: false })
+  assert.ok(result.ok)
+  assert.match(result.value.deliveries[0]?.discoveryText ?? '', /中国新闻网.*深海热液口.*硫化物/u)
+})
+
+test('reply matching recognizes a distinctive topic in a shorter paraphrase', () => {
+  assert.equal(mentionsDiscovery('刚好看到深海热液口的报道，硫化物能给微生物提供能量。', news.title), true)
+  assert.equal(mentionsDiscovery('我也看到一条新发现，等会儿细聊。', news.title), false)
+  assert.equal(mentionsDiscovery('Those Webb telescope mirrors use a gold coating.', 'Why Webb telescope mirrors use gold'), true)
+})
+
+test('proactive tick prioritizes a saved same-day news discovery and delivers its real material once', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'dsh-discovery-tick-'))
+  const personaDir = join(dataDir, 'test-persona')
+  createFixturePersona(personaDir)
+  const priorOwner = process.env['DSH_COMPANION_OWNER_UIN']
+  process.env['DSH_COMPANION_OWNER_UIN'] = '123456'
+  t.after(() => {
+    if (priorOwner === undefined) delete process.env['DSH_COMPANION_OWNER_UIN']
+    else process.env['DSH_COMPANION_OWNER_UIN'] = priorOwner
+    rmSync(dataDir, { recursive: true, force: true })
+  })
+  const ctx = new Context()
+  new SystemPrompt(ctx, {})
+  new ToolRuntime(ctx, { mode: 'native' })
+  new AgentRegistry(ctx)
+  let clock = nowMs
+  const runtime = await composeCompanion(ctx, {
+    dataDir, personaDir, now: () => clock, nowIso: new Date(clock).toISOString(), timezoneOffset: '+08:00',
+    browseNews: async () => [], browseZhihu: async () => [], browseXiaoheihe: async () => [], browseStudy: async () => [],
+  })
+  try {
+    const identity = JSON.stringify(runtime.identityIds())
+    const db = new DatabaseSync(join(dataDir, 'companion.db'))
+    try {
+      const runs = createScheduledBrowseRuns(db, 'news', async () => [news])
+      await runs.run({ identity, dateKey, blockId: 'test-news', nowMs: clock - 60_000, topics: [] })
+    } finally {
+      db.close()
+    }
+
+    const first = runtime.proactiveTick({ nowMs: clock })
+    assert.match(first.deliveries[0]?.discoveryText ?? '', /深海热液口.*硫化物/u, first.skippedReason)
+    assert.deepEqual(runtime.proactiveTick({ nowMs: clock }).deliveries, [])
+    await setImmediate()
+    clock += 46 * 60_000
+    const second = runtime.proactiveTick({ nowMs: clock })
+    assert.ok(second.deliveries.every(({ dedupeKey }) => dedupeKey !== first.deliveries[0]?.dedupeKey))
+    await setImmediate()
+  } finally {
+    runtime.dispose()
+  }
+})
+
+test('the host holds during an owner turn and retires a discovery after the reply mentions it', async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'dsh-discovery-chat-'))
+  const personaDir = join(dataDir, 'test-persona')
+  createFixturePersona(personaDir)
+  const ctx = new Context()
+  new SystemPrompt(ctx, {})
+  new ToolRuntime(ctx, { mode: 'native' })
+  new AgentRegistry(ctx)
+  const owner = '110022'
+  const conversation = 'snowluma:private:' + owner
+  let clock = nowMs
+  const sent: string[] = []
+  const runtime = await composeCompanion(ctx, {
+    dataDir, personaDir, ownerUin: owner, now: () => clock, nowIso: new Date(clock).toISOString(), timezoneOffset: '+08:00',
+    browseNews: async () => [], browseZhihu: async () => [], browseXiaoheihe: async () => [], browseStudy: async () => [],
+    platformReplySleep: async () => {},
+    sendOutbound: async (intent) => {
+      sent.push(intent.producedBy)
+      return { action: 'send_private_msg', kind: 'ok', httpStatus: 200, status: 'ok', retcode: 0, elapsedMs: 0,
+        echo: null, dataPresent: true }
+    },
+  })
+  t.after(() => { runtime.dispose(); rmSync(dataDir, { recursive: true, force: true }) })
+  const identity = JSON.stringify(runtime.identityIds())
+  const db = new DatabaseSync(runtime.dbPath)
+  let id: string
+  try {
+    await createScheduledBrowseRuns(db, 'news', async () => [news])
+      .run({ identity, dateKey, blockId: 'chat-news', nowMs: clock - 60_000, topics: [] })
+    const mapped = createPlatformSessionMap(db).ensure({
+      conversation, platform: 'qq-snowluma', endpointId: 'snowluma', kind: 'private',
+    })
+    assert.ok(mapped.ok)
+    id = mapped.value.dshSessionId
+  } finally {
+    db.close()
+  }
+  const sid = SessionId(id)
+  const agent = { id: sid, session: { id: sid }, options: {}, status: 'idle' } as Agent
+  Object.assign(agent, { ctx: createScope(ctx, agent).ctx })
+  const detach = ctx.agents.enter(agent, undefined)
+  t.after(detach)
+  await ctx.agents.announce(agent, 'startup')
+  runtime.noteInboundChat({ conversation, senderId: owner, platform: 'qq-snowluma' })
+  function beginTurn(turn: number) {
+    ctx.emit('session/event', agent.session, { type: 'turn/start', data: { turn } } as never)
+    ctx.emit('session/event', agent.session, { type: 'user/message', data: {
+      source: { kind: 'user' }, content: [{ type: 'text', text: '最近有读到什么海洋研究吗？' }],
+    } } as never)
+  }
+  beginTurn(1)
+  const prompt = () => ctx.systemPrompt.assemble(assembleContextFor(agent))
+  const context = JSON.stringify(await prompt())
+  assert.match(context, /你今天刚看到还没跟对方提过的小发现/u)
+  assert.match(context, /深海热液口附近发现新群落/u)
+  clock += 30 * 60_000
+  const during = runtime.proactiveTick({ nowMs: clock })
+  assert.deepEqual(during.deliveries, [])
+  assert.match(during.held[0]?.reason ?? '', /正在聊天中/u)
+
+  ctx.emit('session/event', agent.session, { type: 'assistant/message', data: { turn: 1, message: {
+    content: [{ type: 'text', text: '刚好看到深海热液口的报道，有些微生物靠硫化物获取能量。' }],
+  } } } as never)
+  ctx.emit('session/event', agent.session, { type: 'turn/end', data: { turn: 1, reason: 'idle' } } as never)
+  await setImmediate()
+  assert.deepEqual(sent, ['conversation'])
+  beginTurn(2)
+  assert.doesNotMatch(JSON.stringify(await prompt()), /深海热液口附近发现新群落/u)
+  ctx.emit('session/event', agent.session, { type: 'turn/end', data: { turn: 2, reason: 'idle' } } as never)
+  clock += 46 * 60_000
+  const after = runtime.proactiveTick({ nowMs: clock })
+  assert.ok(after.deliveries.every(({ discoveryText }) => !discoveryText?.includes(news.title)))
+  await setImmediate()
+})

@@ -1,0 +1,353 @@
+.dshc-runtime-logs {
+  container: dshc-runtime-logs / inline-size;
+  min-inline-size: 0;
+}
+
+.dshc-runtime-logs *,
+.dshc-runtime-logs *::before,
+.dshc-runtime-logs *::after {
+  box-sizing: border-box;
+}
+
+.dshc-runtime-logs__filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--dshc-s-4);
+}
+
+.dshc-runtime-logs__control {
+  display: grid;
+  gap: var(--dshc-s-2);
+  min-inline-size: 0;
+  font-weight: var(--dshc-fw-medium);
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+  color: var(--dshc-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-runtime-logs__control > .dshc-input {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.dshc-runtime-logs__search,
+.dshc-runtime-logs__filter-actions {
+  grid-column: 1 / -1;
+}
+
+.dshc-runtime-logs__filter-actions,
+.dshc-runtime-logs__toolbar,
+.dshc-runtime-logs__actions,
+.dshc-runtime-logs__source,
+.dshc-runtime-logs__pagination,
+.dshc-runtime-logs__console-bar,
+.dshc-runtime-logs__console-actions,
+.dshc-runtime-logs__console-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dshc-s-3);
+}
+
+.dshc-runtime-logs__toolbar {
+  justify-content: space-between;
+  margin-block-end: var(--dshc-s-3);
+}
+
+.dshc-runtime-logs__source {
+  margin: 0;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-runtime-logs__auto {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dshc-s-2);
+  min-block-size: var(--dshc-hit-min, 44px);
+  color: var(--dshc-fg-2);
+  font-size: var(--dshc-fs-13);
+  white-space: nowrap;
+}
+
+.dshc-runtime-logs__auto input {
+  accent-color: var(--dshc-bd-accent);
+}
+
+.dshc-runtime-logs__privacy {
+  margin: 0 0 var(--dshc-s-4);
+  overflow-wrap: anywhere;
+}
+
+/* ────────────────────────── 终端 ────────────────────────── */
+
+.dshc-runtime-logs__console {
+  display: block;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-xl));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-2)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-card));
+  -webkit-backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-card));
+}
+
+.dshc-runtime-logs__console-bar {
+  justify-content: space-between;
+  padding: var(--dshc-s-3) var(--dshc-s-4);
+  border-block-end: 1px solid var(--dshc-bd-hairline);
+  background: var(--lg-opaque-fill, var(--lg-surface-3));
+}
+
+.dshc-runtime-logs__console-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--dshc-s-2);
+  min-inline-size: 0;
+  color: var(--dshc-fg-2);
+  font-size: var(--dshc-fs-13);
+  font-weight: var(--dshc-fw-medium);
+}
+
+.dshc-runtime-logs__console-title > [aria-hidden='true'] {
+  color: var(--dshc-st-info-fg);
+  font-family: var(--dshc-font-mono);
+  font-weight: var(--dshc-fw-semibold);
+}
+
+.dshc-runtime-logs__console-actions {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-inline-size: 0;
+}
+
+.dshc-runtime-logs__console-meta {
+  gap: var(--dshc-s-2) var(--dshc-s-4);
+  padding: var(--dshc-s-2) var(--dshc-s-4);
+  border-block-end: 1px solid var(--dshc-bd-hairline);
+  background: var(--lg-opaque-fill, var(--lg-surface-3));
+}
+
+.dshc-runtime-logs__linkbtn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dshc-fg-link);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* 滚动区：本身是可聚焦、可选择的文本区；不随页面横向溢出。 */
+.dshc-runtime-logs__viewport {
+  --dshc-bg-sunken: var(--lg-terminal-bg);
+  --dshc-fg-1: var(--dshc-cn-50);
+  --dshc-fg-2: var(--dshc-cn-200);
+  --dshc-fg-3: var(--dshc-cn-300);
+  --dshc-fg-disabled: var(--dshc-cn-400);
+  --dshc-st-info-fg: var(--lg-terminal-info);
+  --dshc-st-warn-fg: var(--dshc-cw-100);
+  --dshc-st-danger-fg: var(--dshc-cd-100);
+  color-scheme: dark;
+  max-block-size: min(64vh, 42rem);
+  min-block-size: 9rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--dshc-s-2) var(--dshc-s-3) var(--dshc-s-4);
+  background: var(--dshc-bg-sunken);
+  color: var(--dshc-fg-1);
+  font-family: var(--dshc-font-mono);
+  font-size: var(--dshc-fs-13);
+  line-height: 1.6;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+}
+
+.dshc-runtime-logs__viewport:focus-visible {
+  outline: 2px solid var(--dshc-bd-accent);
+  outline-offset: -2px;
+}
+
+.dshc-runtime-logs__viewport::selection,
+.dshc-runtime-logs__viewport *::selection {
+  background: color-mix(in srgb, var(--dshc-st-info-fg) 28%, transparent);
+}
+
+.dshc-runtime-logs__empty {
+  margin: var(--dshc-s-4);
+  color: var(--dshc-fg-2);
+  font-family: inherit;
+}
+
+.dshc-runtime-logs__entries {
+  display: grid;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.dshc-runtime-logs__entry {
+  display: block;
+  min-inline-size: 0;
+  padding-inline-start: 0;
+}
+
+/*
+ * 每条一行：时间 / 级别 / 组件 / 错误码 固定前缀，消息续行悬挂缩进对齐，
+ * 超长单词（URL、堆栈）与长中文都能折行，不撑出横向滚动。
+ */
+.dshc-runtime-logs__line-text {
+  padding: var(--dshc-s-1) var(--dshc-s-2);
+  border-radius: var(--dshc-r-sm);
+  /* 负 text-indent 让前缀仍贴左缘，续行自动缩进 2ch */
+  padding-inline-start: calc(var(--dshc-s-2) + 2ch);
+  text-indent: -2ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+.dshc-runtime-logs__entry:nth-child(even) .dshc-runtime-logs__line-text {
+  background: color-mix(in srgb, var(--dshc-fg-1) 3%, transparent);
+}
+
+.dshc-runtime-logs__line[data-level='warn'] .dshc-runtime-logs__line-text {
+  background: color-mix(in srgb, var(--dshc-st-warn-fg) 7%, transparent);
+}
+
+.dshc-runtime-logs__line[data-level='error'] .dshc-runtime-logs__line-text {
+  background: color-mix(in srgb, var(--dshc-st-danger-fg) 7%, transparent);
+}
+
+.dshc-runtime-logs__time {
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+  color: var(--dshc-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-runtime-logs__severity {
+  color: var(--dshc-st-info-fg);
+  font-weight: var(--dshc-fw-semibold);
+}
+
+.dshc-runtime-logs__severity[data-level='warn'] {
+  color: var(--dshc-st-warn-fg);
+}
+
+.dshc-runtime-logs__severity[data-level='error'] {
+  color: var(--dshc-st-danger-fg);
+}
+
+.dshc-runtime-logs__component {
+  color: var(--dshc-fg-2);
+}
+
+.dshc-runtime-logs__code {
+  color: var(--dshc-st-info-fg);
+}
+
+.dshc-runtime-logs__line[data-level='warn'] .dshc-runtime-logs__code {
+  color: var(--dshc-st-warn-fg);
+}
+
+.dshc-runtime-logs__line[data-level='error'] .dshc-runtime-logs__code {
+  color: var(--dshc-st-danger-fg);
+}
+
+.dshc-runtime-logs__component[data-empty],
+.dshc-runtime-logs__code[data-empty] {
+  color: var(--dshc-fg-disabled);
+}
+
+.dshc-runtime-logs__message {
+  color: var(--dshc-fg-1);
+}
+
+.dshc-runtime-logs__line[data-level='warn'] .dshc-runtime-logs__message {
+  color: var(--dshc-st-warn-fg);
+}
+
+.dshc-runtime-logs__line[data-level='error'] .dshc-runtime-logs__message {
+  color: var(--dshc-st-danger-fg);
+}
+
+/* ────────────────────────── 复制结果 ────────────────────────── */
+
+.dshc-runtime-logs__copy-ok,
+.dshc-runtime-logs__copy-warn {
+  margin: var(--dshc-s-2) 0 0;
+  padding: var(--dshc-s-2) var(--dshc-s-4);
+  overflow-wrap: anywhere;
+  font-size: var(--dshc-fs-13);
+}
+
+.dshc-runtime-logs__copy-ok {
+  color: var(--dshc-fg-2);
+}
+
+.dshc-runtime-logs__copy-fallback {
+  padding: 0 var(--dshc-s-2) var(--dshc-s-3);
+}
+
+.dshc-runtime-logs__copy-warn {
+  margin: var(--dshc-s-2) var(--dshc-s-2) var(--dshc-s-2);
+  border-radius: var(--dshc-r-sm);
+  background: var(--dshc-st-warn-bg);
+  color: var(--dshc-st-warn-fg);
+}
+
+.dshc-runtime-logs__copy-text {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-block-size: 8rem;
+  padding: var(--dshc-s-3);
+  border: 1px solid var(--dshc-bd-hairline);
+  border-radius: var(--dshc-r-sm);
+  background: var(--dshc-bg-read);
+  color: var(--dshc-fg-1);
+  font-family: var(--dshc-font-mono);
+  font-size: var(--dshc-fs-12);
+  line-height: 1.5;
+  resize: vertical;
+  white-space: pre;
+}
+
+.dshc-runtime-logs__pagination {
+  justify-content: center;
+  margin-block-start: var(--dshc-s-4);
+}
+
+/* ────────────────────────── 手机 390px ────────────────────────── */
+
+.dshc-runtime-logs__source > span,
+.dshc-runtime-logs__console-meta > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.dshc-runtime-logs__viewport {
+  scrollbar-width: thin;
+}
+
+@container dshc-runtime-logs (min-width: 660px) {
+  .dshc-runtime-logs__filters {
+    grid-template-columns: minmax(7rem, 0.7fr) minmax(8rem, 0.8fr) minmax(9rem, 1.5fr) auto;
+  }
+
+  .dshc-runtime-logs__search,
+  .dshc-runtime-logs__filter-actions {
+    grid-column: auto;
+  }
+}

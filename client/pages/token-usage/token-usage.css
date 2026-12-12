@@ -1,0 +1,274 @@
+/* Usage summaries use shared glass panels and responsive tables. */
+
+.dshc-token-usage {
+  container: dshc-token-usage / inline-size;
+  min-inline-size: 0;
+}
+
+.dshc-token-usage *,
+.dshc-token-usage *::before,
+.dshc-token-usage *::after {
+  box-sizing: border-box;
+}
+
+/* ────────────────────────── 范围与刷新 ────────────────────────── */
+
+.dshc-token-usage__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--dshc-s-3);
+  min-inline-size: 0;
+}
+
+.dshc-token-usage__meta {
+  margin: var(--dshc-s-3) 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* ────────────────────────── 概览 ────────────────────────── */
+
+.dshc-token-usage__stats {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--dshc-s-3);
+  margin: var(--dshc-s-3) 0 0;
+  min-inline-size: 0;
+}
+
+.dshc-token-usage__stat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dshc-s-1);
+  min-inline-size: 0;
+  padding: var(--dshc-s-4) var(--dshc-s-5);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-lg));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-3)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-control));
+  -webkit-backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-control));
+}
+
+.dshc-token-usage__stat dt {
+  font-weight: var(--dshc-fw-medium);
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+  color: var(--dshc-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-token-usage__stat dd {
+  margin: 0;
+  color: var(--dshc-fg-1);
+  font-size: var(--dshc-fs-24);
+  font-weight: var(--dshc-fw-semibold);
+  line-height: var(--dshc-lh-tight);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.dshc-token-usage__stat > .dshc-read__meta {
+  overflow-wrap: anywhere;
+}
+
+.dshc-token-usage__note {
+  margin: var(--dshc-s-3) 0 0;
+  overflow-wrap: anywhere;
+}
+
+/* ────────────────────────── 模型表 ────────────────────────── */
+
+.dshc-token-usage .dshc-panel__head {
+  flex-wrap: wrap;
+}
+
+.dshc-token-usage .dshc-panel__head > .dshc-grow {
+  order: 10;
+}
+
+/*
+ * 不套 `.dshc-table-scroll`：那会给表格加自己的横向滚动条。
+ * 这里让每列都能折行，页面宽度不够时按容器切成卡片，页面本身不横向滚动。
+ */
+.dshc-token-usage__table-wrap {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-lg));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-3)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-control));
+  -webkit-backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-control));
+}
+
+.dshc-token-usage__table {
+  table-layout: auto;
+  inline-size: 100%;
+}
+
+.dshc-token-usage__table th,
+.dshc-token-usage__table td {
+  padding: var(--dshc-s-3) var(--dshc-s-4);
+  white-space: nowrap;
+}
+
+.dshc-token-usage__table thead th {
+  position: static;
+  box-shadow: none;
+  color: var(--dshc-fg-2);
+}
+
+.dshc-token-usage__table tbody th,
+.dshc-token-usage__table tfoot th {
+  text-align: start;
+  font-weight: var(--dshc-fw-medium);
+}
+
+.dshc-token-usage__model-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dshc-s-1);
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dshc-token-usage__provider {
+  font-weight: var(--dshc-fw-medium);
+  overflow-wrap: anywhere;
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+  color: var(--dshc-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-token-usage__model {
+  color: var(--dshc-fg-1);
+  font-weight: var(--dshc-fw-semibold);
+  overflow-wrap: anywhere;
+}
+
+.dshc-token-usage__tag {
+  display: inline-block;
+  margin-inline-start: var(--dshc-s-2);
+  padding: 0 var(--dshc-s-2);
+  border: 1px solid var(--dshc-bd-hairline);
+  border-radius: var(--dshc-r-sm);
+  color: var(--dshc-fg-2);
+  font-size: var(--dshc-fs-11);
+  font-weight: var(--dshc-fw-medium);
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+
+/* ────────────────────────── 窄屏卡片（与表格同源） ────────────────────────── */
+
+.dshc-token-usage__cards {
+  display: none;
+  flex-direction: column;
+  gap: var(--dshc-s-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-inline-size: 0;
+}
+
+.dshc-token-usage__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dshc-s-3);
+  min-inline-size: 0;
+  padding: var(--dshc-s-4);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius, var(--dshc-r-lg));
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-3)));
+  box-shadow: var(--lg-specular), var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-control));
+  -webkit-backdrop-filter: var(--dshc-appearance-backdrop, var(--lg-blur-control));
+}
+
+.dshc-token-usage__card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--dshc-s-1) var(--dshc-s-3);
+  min-inline-size: 0;
+}
+
+.dshc-token-usage__card-head > .dshc-token-usage__provider,
+.dshc-token-usage__card-head > .dshc-token-usage__model {
+  min-inline-size: 0;
+  flex: 1 1 8rem;
+}
+
+.dshc-token-usage__usd {
+  margin-inline-start: auto;
+  color: var(--dshc-fg-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dshc-token-usage__facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dshc-s-2) var(--dshc-s-4);
+  margin: 0;
+}
+
+.dshc-token-usage__facts > div {
+  min-inline-size: 0;
+}
+
+.dshc-token-usage__facts dt {
+  color: var(--dshc-fg-3);
+  font-size: var(--dshc-fs-11);
+  line-height: var(--dshc-lh-snug);
+}
+
+.dshc-token-usage__facts dd {
+  margin: 0;
+  color: var(--dshc-fg-1);
+  font-size: var(--dshc-fs-13);
+  font-weight: var(--dshc-fw-medium);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ────────────────────────── 容器宽度断点 ────────────────────────── */
+
+@container dshc-token-usage (min-width: 590px) {
+  .dshc-token-usage__stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .dshc-token-usage__facts {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/*
+ * 表格换成卡片：9 列在 880px 以下必然挤爆，与其让用户横向拖，
+ * 不如按卡片纵排。两套 DOM 同源（modelMetrics），数字不会两处对不上；
+ * `display: none` 的子树不进可访问性树，读屏只会读到当前可见的那一套。
+ */
+@container dshc-token-usage (max-width: 879px) {
+  .dshc-token-usage__table-wrap {
+    display: none;
+  }
+
+  .dshc-token-usage__cards {
+    display: flex;
+  }
+}
+
+@media (forced-colors: active) {
+  .dshc-token-usage__stat,
+  .dshc-token-usage__card,
+  .dshc-token-usage__table-wrap,
+  .dshc-token-usage__tag {
+    border-color: CanvasText;
+  }
+}
