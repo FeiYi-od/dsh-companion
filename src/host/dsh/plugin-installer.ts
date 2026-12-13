@@ -129,9 +129,9 @@ export async function probeDouyin() {
       redirect: 'error', signal: AbortSignal.timeout(1200), headers: token ? { 'x-douyin-token': token } : {},
     })
     if (!response.ok) return undefined
-    const body = await response.json() as {ok?:boolean; data?:{port?:number; loggedIn?:boolean; phase?:string}}
+    const body = await response.json() as {ok?:boolean; data?:{port?:number; loggedIn?:boolean; phase?:string; relay?:boolean}}
     if (body.ok && body.data?.port === 6732 && typeof body.data.phase === 'string') {
-      return { channelOnline: true, loggedIn: body.data.loggedIn === true }
+      return { channelOnline: true, loggedIn: body.data.loggedIn === true, relay: body.data.relay === true }
     }
   } catch { /* Not installed. */ }
   return undefined

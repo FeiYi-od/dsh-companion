@@ -45,6 +45,13 @@ try {
   // 平台入站先建立映射，之后才创建 agent、安装会话限制和绑定联系人。
   const db = new DatabaseSync(runtime.dbPath)
   try {
+    for (const platform of ['wechat', 'qq']) {
+      const mappings = createPlatformSessionMap(db, { newSessionId: () => 'owner-' + platform })
+      assert.ok(mappings.ensure({
+        conversation: platform === 'qq' ? 'snowluma:private:owner' : 'wechat:dm:owner',
+        endpointId: platform, platform, kind: 'private',
+      }).ok)
+    }
     for (const sessionId of ['isolated-a', 'isolated-b']) {
       const mappings = createPlatformSessionMap(db, { newSessionId: () => sessionId })
       assert.ok(mappings.ensure({
@@ -85,6 +92,19 @@ try {
   assert.match(await visible(b.agent), /茉莉花茶/)
   assert.doesNotMatch(await visible(ordinary.agent), /小林喜欢乌龙茶|小周喜欢茉莉花茶|口癖/)
   assert.doesNotMatch(await visible(b.agent), /小林喜欢乌龙茶/)
+  const qq = await ctx.agents.create({ sessionId: SessionId('owner-qq') })
+  const wx = await ctx.agents.create({ sessionId: SessionId('owner-wechat') })
+  runtime.bindSession('owner-qq', 'p-owner')
+  runtime.bindSession('owner-wechat', 'p-owner')
+  runtime.settleTurn('我喜欢喝桂花乌龙茶', { sessionId: 'owner-wechat', turn: 1 })
+  assert.match(await visible(qq.agent), /主人跨平台私聊/u)
+  assert.match(await visible(qq.agent), /桂花乌龙茶/u)
+  runtime.settleTurn('我喜欢吃樱桃派', { sessionId: 'owner-qq', turn: 1 })
+  assert.match(await visible(wx.agent), /樱桃派/u)
+  assert.doesNotMatch(await visible(a.agent), /主人跨平台私聊|桂花乌龙茶|樱桃派/u)
+  assert.doesNotMatch(await visible(ordinary.agent), /主人跨平台私聊|桂花乌龙茶|樱桃派/u)
+  await Promise.all([qq.dispose(), wx.dispose()])
+  console.log('主人微信和 QQ 私聊双向召回通过，其他会话无权读取')
   console.log('会话隔离：绑定读写隔离、未绑定拒绝、普通 Agent 不受限及 prompt 不泄露均通过')
   await Promise.all([a.dispose(), b.dispose(), ordinary.dispose()])
 } finally {

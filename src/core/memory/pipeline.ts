@@ -107,6 +107,13 @@ const INJECTION_PATTERNS: readonly RegExp[] = [
   /(调用|执行).{0,8}(shell|rm\s+-rf|curl|wget)/iu,
 ]
 
+/** Keep rejected message contents out of transient cross-platform context too. */
+export function safeForPrivateContext(text: string): boolean {
+  return text.length <= 8000 && !SENSITIVE_PATTERNS.some(p => p.pattern.test(text)) &&
+    !INJECTION_PATTERNS.some(p => p.test(text)) &&
+    !/(?:验证码|动态码|口令|密码|密钥|私钥|不要记|别记住|不跨平台|不要转述|仅限本次|cookie|authorization|password|api[_-]?key|token\s*[:=]|\b\d{4,8}\b)/iu.test(text)
+}
+
 /** 低信任来源不允许写入"身份/关系/承诺"类（可被用来伪造人际事实）。 */
 const GUARDED_KINDS: ReadonlySet<string> = new Set(['user_fact', 'relationship', 'promise'])
 const LOW_TRUST: ReadonlySet<TrustLevel> = new Set(['external-evidence', 'model-candidate'])

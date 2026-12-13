@@ -77,6 +77,7 @@ import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { createFileLogger } from './infrastructure/log-file.ts'
 import { createRuntimeLogStore, type RuntimeLogStore } from './host/dsh/runtime-logs.ts'
 import { createRuntimeDoctor } from './host/dsh/runtime-doctor.ts'
+import { createOwnerContinuity, type OwnerChannelState } from './host/dsh/owner-continuity.ts'
 import { createLanguageLearning } from './host/dsh/language-learning.ts'
 import { createLanguageInputs, type LanguageInput } from './host/dsh/language-inputs.ts'
 import type { CapabilityToggle, QuickCapabilities, RuntimeCheck } from './contracts/providers/panel-capabilities.ts'
@@ -1524,8 +1525,16 @@ function matchOwnerContact(
   return isOwnedInboundSession(message, [...configuredQq, ...accounts], uids, identities)
 }
 
+function matchesDouyinOwner(message: Parameters<typeof isOwnedInboundSession>[0],
+  bindings?: readonly { platform: string; accountId: string; state: string }[]): boolean {
+  const match = /^douyin:dm:\d{1,24}:(\d{1,24})$/u.exec(String(message.conversation))
+  return message.platform === 'douyin' && !!match && match[1] === message.senderId &&
+    bindings?.some(b => b.platform === 'douyin' && b.state === 'verified' && b.accountId === message.senderId) === true
+}
+
 function ownedInboundFromRef(message: Parameters<typeof isOwnedInboundSession>[0]): boolean {
-  return matchOwnerContact(message, contactStoreRef.current?.owner(), [], ownerBindingsRef?.identities())
+  return matchOwnerContact(message, contactStoreRef.current?.owner(), [], ownerBindingsRef?.identities()) ||
+    matchesDouyinOwner(message, ownerBindingsRef?.list())
 }
 
 function inboundMemoryPerson(directory: PersonDirectory, platform: string, account: string, isOwner: boolean): string {
@@ -3418,6 +3427,24 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     ...parseOwnerLinks(process.env['DSH_COMPANION_OWNER_LINKS']),
     ...configuredOwnerQq.map((platformUid) => ({ platform: 'qq', platformUid })),
   ]
+  function privateOwnerPlatform(sid: string): string | undefined {
+    if (!sid || resolveContactId(sid) !== 'p-owner') return undefined
+    const mapping = platformSessionMap.lookupBySession(sid)
+    if (mapping?.kind !== 'private' || platformSessionMap.lookupContact(mapping.conversation) !== 'p-owner' ||
+        isGroupInboundMessage(mapping) || mapping.platform === 'tieba') return undefined
+    return canonicalPlatform(mapping.platform)
+  }
+  const ownerContinuity = createOwnerContinuity({
+    now, identity: () => JSON.stringify(readPersonaIds()), channelOf: privateOwnerPlatform,
+    channels: () => ({
+      bilibili: bilibiliClientRef.current?.status(),
+      wechat: wechatClientRef.current?.status(),
+      xiaoheihe: xiaoheiheClientRef.current?.status(),
+      zhihu: zhihuClientRef.current?.status(),
+      tieba: tiebaClientRef.current?.status(),
+    }),
+  })
+  disposers.push(ownerContinuity.clear)
   let ownerBindings: ReturnType<typeof createOwnerBindings> | undefined
   try {
     ownerBindings = createOwnerBindings({
@@ -3425,6 +3452,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
       ...(contactStore === undefined ? {} : { contacts: contactStore }),
       ...(fallbackOwnerContactId === undefined ? {} : { fallbackContactId: fallbackOwnerContactId }),
       onRemoved: (removed) => {
+        if (removed.length) ownerContinuity.clear()
         if (removed.length) language.unlink({ kind: 'owner', key: 'owner' })
         const sessions = db.prepare("select conversation, platform, dsh_session_id from platform_session where contact_id = 'p-owner'").all()
         for (const session of sessions) {
@@ -3434,7 +3462,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
           const conversation = session.conversation
           const account = conversation.slice(conversation.indexOf(':', conversation.indexOf(':') + 1) + 1)
           if (removed.some((link) => link.platform === platform &&
-            (platform === 'wechat' || link.platformUid === account || conversation === platform + ':' + link.platformUid))) {
+            (platform === 'wechat' || platform === 'douyin' || link.platformUid === account || conversation === platform + ':' + link.platformUid))) {
             platformSessionMap.unbind(conversation)
             sessionContacts.delete(session.dsh_session_id)
           }
@@ -4368,6 +4396,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           key === JSON.stringify([sessionId, note.messageId]))
         : undefined
       if (deferredNote !== undefined) deferredReplyNotes.delete(deferredNote[0])
+      const shareReply = ownerContinuity.writer(sessionId, '你', signal)
       const displayText = deferredNote === undefined ? text : deferredReplyReason(deferredNote[1].reason) + '。' + text
       const pending = (pendingReplies.get(destination) ?? Promise.resolve()).then(async () => {
 
@@ -4456,7 +4485,10 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           }
 
           /* `assistantEventNote` 每条回复只记一次 —— 自检按它判"模型产出了没有" */
-          if (sentParts.length) noteLanguage?.(sentParts.join('\n'))
+          if (sentParts.length) {
+            noteLanguage?.(sentParts.join('\n'))
+            shareReply?.(sentParts.join('\n'))
+          }
           assistantEventNote.push({ at, conversation: bound.conversation })
 
           log(
@@ -13283,7 +13315,8 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       : undefined
   }
   const isOwnedInboundSessionHere = (message: Parameters<typeof isOwnedInboundSession>[0]): boolean =>
-    matchOwnerContact(message, contactStore?.owner(), configuredOwnerQq, ownerBindings?.identities())
+    matchOwnerContact(message, contactStore?.owner(), configuredOwnerQq, ownerBindings?.identities()) ||
+    matchesDouyinOwner(message, ownerBindings?.list())
   const ownerClaims = new Map<string, {
     readonly conversation: string; readonly messageId: string; readonly text: string; readonly expiresAt: number; readonly signal?: AbortSignal
   }>()
@@ -13536,6 +13569,34 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
   disposers.push(ctx.systemPrompt.context({
     name: 'companion-watch-queue-hint', order: 596, required: false, interpolate: false,
     text: (context) => activeWatchQueueHints.get(sessionForScope(context.scope) ?? '') ?? '',
+  }))
+  // Resolve live channel status only for an authenticated owner's private chat.
+  // Keep these snippets out of prompt previews, logs, and shared memory scopes.
+  disposers.push(ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+    const sid = sessionForScope(context.scope)
+    if (!sid || !privateOwnerPlatform(sid) || context.signal?.aborted) return next()
+    const snapshot = async () => {
+      const [qq, dy] = await Promise.all([
+        init.platformProbe?.status().catch(() => undefined),
+        douyinClientRef.current ? probeDouyin() : undefined,
+      ])
+      return {
+        ...(qq ? { qq: { loggedIn: qq.kind === 'connected' } } : {}),
+        ...(dy ? { douyin: dy } : {}),
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const live = Promise.race([snapshot().catch(() => ({})),
+      new Promise<Record<string, OwnerChannelState>>(resolve => {
+        timer = setTimeout(() => resolve({}), 1000)
+      }),
+    ]).finally(() => clearTimeout(timer))
+    const [assembled, channels] = await Promise.all([next(), live])
+    const text = ownerContinuity.render(sid, channels)
+    if (!text || context.signal?.aborted) return assembled
+    return { ...assembled, contexts: [...assembled.contexts, {
+      name: 'companion-owner-continuity', interpolate: false, text,
+    }] }
   }))
   const attachmentContextName = 'companion-current-attachments'
   disposers.push(ctx.systemPrompt.context({
@@ -14728,6 +14789,10 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
 
       if (entered.ok && entered.value.queued) {
 
+        if (ownerDirectMessage()) {
+          const snippet = input.verifiedPlatform?.samples?.map(sample => sample.text).join('\n') || input.text
+          ownerContinuity.writer(sid, '主人', recallSignal)?.(snippet)
+        }
         turnLog.push({ conversation: input.conversation, sessionId: entered.value.dshSessionId, at: now() })
 
         // 能力表要**跟着现实走**：第一次入队成功后，`turn-entry` 就不再是"映射 0 行"。
@@ -14783,6 +14848,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       const previous = platformSessionMap.lookup(conversation)
       if (previous) {
         const binding = platformSessionMap.lookupBySession(previous)
+        if (resolveContactId(previous) === 'p-owner') ownerContinuity.clear()
         language.unlink({ kind: binding?.kind === 'group' ? 'group' : resolveContactId(previous) === 'p-owner' ? 'owner' : 'friend', key: conversation })
         languageInputs.finish(previous)
         sessionContacts.delete(previous)

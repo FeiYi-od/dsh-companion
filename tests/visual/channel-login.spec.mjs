@@ -23,6 +23,8 @@ test('four channel logins use separate tickets, wait for confirmation and stop a
         }
         const req = JSON.parse(opts.body)
         calls.push({id,...req})
+        if(req.path==='/login/sms/request') return ok({sent:true})
+        if(req.path==='/login/sms') { replies[id]=3; return ok({submitted:true}) }
         if(req.path==='/relay') return ok({relay:req.body.enabled})
         if(req.method==='POST') {
           replies[id]=0
@@ -34,6 +36,7 @@ test('four channel logins use separate tickets, wait for confirmation and stop a
         if (id==='douyin') {
           if (++replies[id]===1) return ok({phase:'qrcode', qrcodeBase64:image})
           if (replies[id]===2) return ok({phase:'qrcode', qrStatus:'confirmed'})
+          if (replies[id]===3) {replies[id]=2; return ok({phase:'verification',verification:'mobile-sms'})}
           state[id]=true
           return ok({phase:'online',loggedIn:true,uid:'999',relay:false})
         }
@@ -62,8 +65,13 @@ test('four channel logins use separate tickets, wait for confirmation and stop a
   await show('抖音')
   await expect(modal.getByText(/手机已确认/)).toBeVisible()
   await expect(button('开启自动回复')).toHaveCount(0)
-  await expect(button('开启自动回复')).toBeVisible()
+  await expect(button('获取短信验证码')).toBeVisible()
   expect((await calls()).filter(r=>r.method==='POST')).toHaveLength(1)
+  await button('获取短信验证码').click()
+  await modal.getByLabel('抖音验证码').fill('123456')
+  await button('提交验证码').click()
+  await expect(button('开启自动回复')).toBeVisible()
+  expect((await calls()).filter(r=>r.method==='POST').map(r=>r.path)).toEqual(['/login/qr','/login/sms/request','/login/sms'])
   await button('开启自动回复').click()
   await expect(button('关闭自动回复')).toBeVisible()
   await button('完成').click()

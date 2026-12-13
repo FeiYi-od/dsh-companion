@@ -44,6 +44,10 @@ import type { Platform } from '../../contracts/identity.ts'
 export function inferPlatform(conversation: string): Platform {
   if (conversation.startsWith('bilibili:')) return 'bilibili'
   if (conversation.startsWith('wechat:')) return 'wechat'
+  if (conversation.startsWith('zhihu:')) return 'zhihu'
+  if (conversation.startsWith('xiaoheihe:')) return 'xiaoheihe'
+  if (conversation.startsWith('douyin:')) return 'douyin'
+  if (conversation.startsWith('tieba:')) return 'tieba'
   /*
    * `qq:` 前缀是历史格式（早期会话键没有接入实现的后缀）。
    * `snowluma:` / `napcat:` 是 QQ 的两种接入实现。
