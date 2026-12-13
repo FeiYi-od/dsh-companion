@@ -98,7 +98,7 @@ test('a remount waits for rapid preset saves to finish in click order', async ()
     releaseFirst.resolve()
   }
   assert.deepEqual(await Promise.all([earlier, newer]), [{ savedRemotely: true }, { savedRemotely: true }])
-  assert.deepEqual((await reloaded).state, { ...last, customBackground: undefined })
+  assert.deepEqual((await reloaded).state, { ...last, glass: 'reduced', customBackground: undefined })
   assert.deepEqual(calls, [first.preset, last.preset, 'appearance/get'])
 })
 

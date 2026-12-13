@@ -313,7 +313,7 @@ test('new writes require verified owner and CSRF and downloads return a protecte
     headers: { host: 'localhost:9000' }, csrfCookie: 'token', csrfHeader: 'token',
     body: { owner: 'example', repo: 'plugins', branch: 'main' },
   }
-  for (const path of [PANEL_ROUTES.identityOwnerBind, PANEL_ROUTES.identityOwnerUnbind, PANEL_ROUTES.platformsPluginsSource, PANEL_ROUTES.versionApply]) {
+  for (const path of [PANEL_ROUTES.identityOwnerBind, PANEL_ROUTES.identityOwnerUnbind, PANEL_ROUTES.platformsPluginsSource, PANEL_ROUTES.versionApply, PANEL_ROUTES.tiebaProxy]) {
     assert.equal((await handlePanelRequest({ ...base, path, method: 'GET' }, deps)).status, 405)
     assert.equal((await handlePanelRequest({ ...base, path, method: 'PUT' }, deps)).status, 405)
     assert.equal((await handlePanelRequest({ ...base, path, csrfHeader: 'mismatch' }, deps)).status, 403)

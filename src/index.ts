@@ -278,6 +278,7 @@ import { createStickerDualSync } from './host/dsh/sticker-dual-sync.ts'
 import { createQqCustomFacePort } from './channels/onebot11/custom-face-port.ts'
 import { createWechatCustomStickerPort } from './channels/wechat/custom-sticker-port.ts'
 import { createWechatChannelClient } from './channels/wechat/channel-client.ts'
+import { createTiebaClient } from './channels/tieba/channel-client.ts'
 import { createXiaoheiheChannelClient } from './channels/xiaoheihe/channel-client.ts'
 
 import { createAttentionState, evaluateAttention } from './core/conversation/attention.ts'
@@ -1203,6 +1204,7 @@ const zhihuClientRef: { current?: ReturnType<typeof createZhihuChannelClient> } 
 /** 微信真实个人号通道客户端引用 —— sendOutbound、原生表情双端同步和面板要用。 */
 const wechatClientRef: { current?: ReturnType<typeof createWechatChannelClient> } = {}
 /** 小黑盒真实个人号通道客户端引用 —— sendOutbound 和面板要用。 */
+const tiebaClientRef: { current?: ReturnType<typeof createTiebaClient> } = {}
 const xiaoheiheClientRef: { current?: ReturnType<typeof createXiaoheiheChannelClient> } = {}
 
 // 用于主动陪伴的最近一条平台消息。
@@ -1417,11 +1419,12 @@ export function canDeliverDeferredMessage(
     readonly zhihu?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly bilibili?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly wechat?: { readonly loggedIn: boolean; readonly uid?: string }
+    readonly tieba?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly xiaoheihe?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly oneBot?: { readonly endpointId: string; readonly botUin: string; readonly platform?: string }
   },
 ): boolean {
-  if (message.platform === 'zhihu' || message.platform === 'wechat' || message.platform === 'xiaoheihe') {
+  if (message.platform === 'zhihu' || message.platform === 'wechat' || message.platform === 'xiaoheihe' || message.platform === 'tieba') {
     const status = clients[message.platform]
     return status?.loggedIn === true && message.botUin !== '' && status.uid === message.botUin
   }
@@ -1603,6 +1606,7 @@ export function isBlockedInboundMessage(
       if (message.platform === 'zhihu') {
         return identity.kind === 'zhihu' && identity.accountId === message.senderId
       }
+      if (message.platform === 'tieba') return false
       if (message.platform === 'xiaoheihe') {
         return identity.kind === 'xiaoheihe' && identity.accountId === message.senderId
       }
@@ -1613,7 +1617,7 @@ export function isBlockedInboundMessage(
 export function isGroupInboundMessage(message: Pick<PlatformInbound, 'conversation'>): boolean {
   return message.conversation.includes(':group:') || message.conversation.startsWith('wechat:group:') ||
     message.conversation.includes('@chatroom') || message.conversation.startsWith('bilibili:live:') ||
-    message.conversation.startsWith('zhihu:comment:')
+    message.conversation.startsWith('zhihu:comment:') || message.conversation.startsWith('tieba:thread:')
 }
 
 export async function composeCompanion(ctx: Context, init: CompanionInit = {}): Promise<CompanionRuntime> {
@@ -8315,6 +8319,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           wechat: wechatClientRef.current?.status(),
           zhihu: zhihuClientRef.current?.status(),
           xiaoheihe: xiaoheiheClientRef.current?.status(),
+          tieba: tiebaClientRef.current?.status(),
         }
         const qq = await init.platformProbe?.status().catch(() => undefined)
         const localRequire = createRequire(import.meta.url)
@@ -10755,7 +10760,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           }
 
     return {
-      items: buildPlatformStatuses(probe, bilibiliProbe, zhihuProbe, wechatProbe, xiaoheiheProbe),
+      items: buildPlatformStatuses(probe, bilibiliProbe, zhihuProbe, wechatProbe, xiaoheiheProbe, tiebaClientRef.current?.status()),
       ...(init.deferredStatus === undefined ? {} : { delivery: init.deferredStatus() }),
     }
 
@@ -14199,6 +14204,7 @@ export async function apply(ctx: Context): Promise<void> {
     disposeZhihu?: () => void
     disposeWechat?: () => void
     disposeXiaoheihe?: () => void
+    disposeTieba?: () => void
 
     /** 平台探测（P1-D）：与出站同源（同一份端点配置与 token），避免第二份实现漂移。 */
 
@@ -14417,6 +14423,7 @@ export async function apply(ctx: Context): Promise<void> {
           bilibili: bilibiliClient.status(),
           wechat: wechatClientRef.current?.status(),
           xiaoheihe: xiaoheiheClientRef.current?.status(),
+          tieba: tiebaClientRef.current?.status(),
           oneBot: oneBot?.config,
         }),
         deliver: (message, reason, signal) => handleInbound(message, undefined, { reason, signal }),
@@ -15309,6 +15316,12 @@ export async function apply(ctx: Context): Promise<void> {
         ...(xiaoheiheToken ? { token: xiaoheiheToken } : {}),
       })
       xiaoheiheClientRef.current = xiaoheiheClient
+      const tiebaClient = createTiebaClient({
+        onMessage: async message => {
+          if (!queueIfWaiting(message)) await handleInbound(message)
+        },
+      })
+      tiebaClientRef.current = tiebaClient
 
       let inboundDispose: (() => void) | undefined
       let startOneBot: (() => void) | undefined
@@ -15562,8 +15575,9 @@ export async function apply(ctx: Context): Promise<void> {
             } as EndpointActionOutcome
           }
 
-          if (intent.platform === 'xiaoheihe') {
-            const client = xiaoheiheClientRef.current
+          if (intent.platform === 'xiaoheihe' || intent.platform === 'tieba') {
+            const client = intent.platform === 'tieba' ? tiebaClientRef.current : xiaoheiheClientRef.current
+            const label = intent.platform === 'tieba' ? '贴吧' : '小黑盒'
             if (client === undefined) {
               return {
                 action: 'send_msg',
@@ -15574,7 +15588,7 @@ export async function apply(ctx: Context): Promise<void> {
                 elapsedMs: 0,
                 echo: null,
                 dataPresent: false,
-                failure: { code: 'unreachable', message: '小黑盒通道客户端没启动' },
+                failure: { code: 'unreachable', message: label + '通道客户端没启动' },
               } as EndpointActionOutcome
             }
             const xhhText = joinTextSegments(
@@ -15593,7 +15607,7 @@ export async function apply(ctx: Context): Promise<void> {
                 elapsedMs: 0,
                 echo: null,
                 dataPresent: false,
-                failure: { code: 'invalid-action', message: '没有可发送的文本内容（小黑盒）' },
+                failure: { code: 'invalid-action', message: '没有可发送的文本内容（' + label + '）' },
               } as EndpointActionOutcome
             }
             const started = Date.now()
@@ -15603,7 +15617,7 @@ export async function apply(ctx: Context): Promise<void> {
             })
             const elapsedMs = Date.now() - started
             if (result.ok) {
-              logLine('info', `[companion] 小黑盒回复已发出 ${String(intent.conversationId)}（${String(result.chunks)} 条）`)
+              logLine('info', `[companion] ${label}回复已发出 ${String(intent.conversationId)}（${String(result.chunks)} 条）`)
               return {
                 action: 'send_msg',
                 kind: 'ok',
@@ -15615,7 +15629,7 @@ export async function apply(ctx: Context): Promise<void> {
                 dataPresent: true,
               } as EndpointActionOutcome
             }
-            logLine('warn', `[companion] 小黑盒回复发送${result.status === 'uncertain' ? '状态不确定' : '失败'} ${String(intent.conversationId)}：${result.reason}`)
+            logLine('warn', `[companion] ${label}回复发送${result.status === 'uncertain' ? '状态不确定' : '失败'} ${String(intent.conversationId)}：${result.reason}`)
             return {
               action: 'send_msg',
               kind: result.status === 'uncertain' ? 'uncertain' : 'failed',
@@ -15868,6 +15882,7 @@ export async function apply(ctx: Context): Promise<void> {
             zhihuClient.start()
             wechatClient.start()
             xiaoheiheClient.start()
+            tiebaClient.start()
             startOneBot?.()
           },
           disposeDeferred: () => deferred.dispose(),
@@ -15892,6 +15907,10 @@ export async function apply(ctx: Context): Promise<void> {
           disposeWechat: () => {
             wechatClient.stop()
             if (wechatClientRef.current === wechatClient) delete wechatClientRef.current
+          },
+          disposeTieba: () => {
+            tiebaClient.stop()
+            if (tiebaClientRef.current === tiebaClient) delete tiebaClientRef.current
           },
           disposeXiaoheihe: () => {
             xiaoheiheClient.stop()
@@ -15935,6 +15954,10 @@ export async function apply(ctx: Context): Promise<void> {
   }
   if (outbound.disposeWechat !== undefined) {
     const stop = outbound.disposeWechat
+    ctx.effect(() => () => stop())
+  }
+  if (outbound.disposeTieba !== undefined) {
+    const stop = outbound.disposeTieba
     ctx.effect(() => () => stop())
   }
   if (outbound.disposeXiaoheihe !== undefined) {

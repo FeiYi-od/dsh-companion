@@ -23,7 +23,7 @@ export const PLATFORMS = [
   { id: 'douyin', name: '抖音', auth: 'qrcode', hint: '扫码登录' },
   { id: 'zhihu', name: '知乎', auth: 'qrcode', hint: '扫码登录' },
   { id: 'xiaoheihe', name: '小黑盒', auth: 'qrcode', hint: '扫码登录' },
-  { id: 'tieba', name: '贴吧', auth: 'qrcode', hint: '扫码登录' },
+  { id: 'tieba', name: '贴吧', auth: 'cookie', hint: '公开阅读 · Cookie 登录' },
 ] as const
 
 export type PlatformId = (typeof PLATFORMS)[number]['id']

@@ -136,6 +136,8 @@ export function createIdentityResolver(options: IdentityResolverOptions): Identi
         request.xiaoheiheAccountId === undefined ? undefined : createXiaoheiheIdentityKey(request.xiaoheiheAccountId);
       if (key?.ok) identities.push(key.value);
       else note = '缺少可信小黑盒账号键';
+    } else if (request.platform === 'tieba') {
+      note = '贴吧公开主题仅按访客处理';
     } else {
       // 微信：协议端若从 GetContact 返回了合法真实微信号 alias，经 trusted-profile 直接建键；
       // 否则严格退回待绑定键，绝不把 wxid_* 当微信号。

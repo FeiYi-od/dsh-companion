@@ -2,7 +2,7 @@
  * 外观设置区（§08.3 交接文档 ①②③⑤）
  *
  * 三组独立配置：
- *   风格预设（晨光/暮夜/花园/无图）· 明暗（浅/深/跟随系统）· 玻璃强度（完整/简化/实色）
+ *   风格预设（晨光/暮夜/花园/无图）· 明暗（浅/深/跟随系统）· 玻璃强度（完整玻璃/半透明）
  * **每张预设卡片自带预览**（渐变+插画缩略），不是选完才知道长什么样。
  *
  * 组合规则见 `presets.ts#resolveAppearance`：没有专用插画的组合用**同风格安全渐变**，
@@ -22,8 +22,7 @@ export interface AppearanceSectionProps {
 
 const GLASS_OPTIONS: ReadonlyArray<{ value: GlassTierId; label: string }> = [
   { value: 'full', label: '完整玻璃' },
-  { value: 'reduced', label: '简化' },
-  { value: 'solid', label: '实色' },
+  { value: 'reduced', label: '半透明' },
 ]
 
 const MODE_OPTIONS: ReadonlyArray<{ value: AppearanceMode; label: string }> = [

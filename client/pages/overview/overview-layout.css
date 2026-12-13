@@ -13,6 +13,58 @@
   content: '';
 }
 
+.dshc-root .dshc-version {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--dshc-s-3);
+  margin-inline-start: auto;
+  min-inline-size: 0;
+  color: var(--dshc-fg-2);
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+}
+.dshc-version__text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.dshc-version__text small {
+  display: block;
+  font-size: inherit;
+}
+.dshc-version__number {
+  margin-inline-end: .7em;
+  font-variant-numeric: tabular-nums;
+}
+.dshc-version :is(a, svg), .dshc-version[data-phase='ready'] [role='status'] {
+  color: var(--dshc-fg-link);
+}
+.dshc-root .dshc-version button {
+  min-block-size: 34px;
+  flex: none;
+  white-space: nowrap;
+}
+.dshc-root .dshc-overview-header .dshc-toolbar { flex: none; }
+@container dshc-shell (max-width: 58rem) {
+  .dshc-root .dshc-version {
+    order: 1;
+    flex: 1 0 100%;
+    justify-content: space-between;
+    border-block-start: 1px solid var(--lg-border);
+    padding-block-start: var(--dshc-s-2);
+  }
+  .dshc-version__text { text-align: start; }
+  .dshc-root .dshc-version button { min-block-size: 44px; }
+}
+@container dshc-shell (max-width: 30rem) {
+  .dshc-version__number { display: block; }
+  .dshc-root .dshc-shell__header.dshc-overview-header {
+    gap: var(--dshc-s-2);
+    padding-inline: var(--dshc-s-3);
+  }
+}
+
 /* Query the dashboard itself so split panes and narrow windows use the same layout rules. */
 .dshc-root .dshc-overview {
   container: dshc-overview / inline-size;
@@ -634,6 +686,10 @@
 /* The swimming canvas sits in a separate pointer-transparent layer. This
    marker keeps its resting position inside the actual responsive hero. */
 .dshc-whale-berth {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
   position: absolute;
   inline-size: min(28cqi, 260px);
   block-size: 104px;
@@ -658,7 +714,10 @@
   opacity: .24;
   transition: opacity var(--lg-transition);
 }
-.dshc-shell:has(> .dshc-whale-stage[data-swimming='true']) .dshc-whale-berth::after { opacity: 0; }
+.dshc-shell:has(> .dshc-whale-stage:is([data-swimming='true'], [data-gesture='follow'], [data-gesture='return'])) .dshc-whale-berth::after { opacity: 0; }
+.dshc-whale-berth:active { cursor: grabbing; }
+.dshc-shell:has(> .dshc-whale-stage[data-swimming='true']) .dshc-whale-berth,
+.dshc-shell:has(> .dshc-whale-stage[data-berth='false']) .dshc-whale-berth { cursor: pointer; touch-action: auto; }
 @container dshc-overview (min-width: 54rem) {
   .dshc-shell:has(> .dshc-whale-stage[data-berth='true']) .dshc-overview__hero-copy {
     max-inline-size: calc(100% - min(28cqi, 260px) - 13rem);

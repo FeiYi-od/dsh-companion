@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { BilibiliPanel } from './BilibiliPanel.tsx'
 import { QqPanel } from './QqPanel.tsx'
 import { WechatPanel } from './WechatPanel.tsx'
+import { TiebaPanel } from './TiebaPanel.tsx'
 import { XiaoheihePanel } from './XiaoheihePanel.tsx'
 import { ZhihuPanel } from './ZhihuPanel.tsx'
 import { Button, Notice } from '../../design-system/components/index.ts'
@@ -58,7 +59,7 @@ const isBlocked = (state: PlatformState): boolean => state.kind === 'not-impleme
  *
  * 用户要求「平台这栏集成几个接入插件的管理页面」。
  *
- * 只有**真的有东西可管**的平台才在这里 —— 其余未接入平台（小红书/抖音/贴吧）
+ * 只有**真的有东西可管**的平台才在这里 —— 其余未接入平台（小红书/抖音）
  * 尚无通道服务，给它们空面板只会让人多点一次。
  *
  * ## 为什么是 `Set<string>` 而不是「名字 → 组件」的映射
@@ -79,7 +80,7 @@ const isBlocked = (state: PlatformState): boolean => state.kind === 'not-impleme
  * 所以只用它回答一个问题：「这个平台有没有管理面板」，
  * 具体渲染哪个组件在渲染期用 if 决定。
  */
-const PANEL_FOR: ReadonlySet<string> = new Set(['bilibili', 'qq', 'zhihu', 'wechat', 'xiaoheihe'])
+const PANEL_FOR: ReadonlySet<string> = new Set(['bilibili', 'qq', 'zhihu', 'wechat', 'xiaoheihe', 'tieba'])
 
 const BRANDS: Readonly<Record<string, PlatformBrand>> = {
   qq: 'qq', bilibili: 'bilibili', wechat: 'wechat', xiaohongshu: 'xiaohongshu',
@@ -587,7 +588,7 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                             ? '后端配置、扫码登录、联系人、群聊与原生表情'
                             : platform.id === 'xiaoheihe'
                               ? '账号登录、签名熔断保护、只读动态预览'
-                              : '连接状态、登录指引、配置位置'
+                              : platform.id === 'tieba' ? '浏览帖子、验证账号、管理回复与提及' : '连接状态、登录指引、配置位置'
                       }
                     >
                       {expanded === platform.id ? '收起管理' : '管理'}
@@ -608,11 +609,13 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
 
               </div>
               <div className="dshc-platform-card__side">
-                <QrBox state={state} ticket={ticket} loading={loading} />
+                {platform.id === 'tieba'
+                  ? <a className="dshc-read__meta" href="https://tieba.baidu.com/" rel="noreferrer" target="_blank">打开贴吧 ↗</a>
+                  : <QrBox state={state} ticket={ticket} loading={loading} />}
                 {platform.id === 'bilibili' && biliQrHint !== null ? (
                   <span className="dshc-platform-card__qr-hint" role="status">{biliQrHint}</span>
                 ) : null}
-                {platform.id !== 'bilibili' && state.kind === 'connected' && ticket?.available !== true ? (
+                {platform.id !== 'bilibili' && platform.id !== 'tieba' && state.kind === 'connected' && ticket?.available !== true ? (
                   <button type="button" className="dshc-platform-card__refresh" aria-label="刷新二维码" onClick={() => void fetchQr(platform.id)}>
                     ↻
                   </button>
@@ -642,6 +645,8 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
             <ZhihuPanel {...(transport === undefined ? {} : { transport })} />
           ) : expanded === 'wechat' ? (
             <WechatPanel {...(transport === undefined ? {} : { transport })} />
+          ) : expanded === 'tieba' ? (
+            <TiebaPanel transport={transport} onChanged={reload} />
           ) : expanded === 'xiaoheihe' ? (
             <XiaoheihePanel {...(transport === undefined ? {} : { transport })} />
           ) : (

@@ -37,6 +37,7 @@ import { redactText } from '../../security/index.ts'
 import { proxyToChannel } from './bilibili-proxy.ts'
 import { proxyToZhihuChannel } from './zhihu-proxy.ts'
 import { proxyToWechatChannel } from './wechat-proxy.ts'
+import { proxyToTieba } from './tieba-proxy.ts'
 import { proxyToXiaoheiheChannel } from './xiaoheihe-proxy.ts'
 import type { MemoryQueryService } from '../../contracts/providers/memory-panel.ts'
 import { panelMemoryViewer, parseMemoryViewer } from './panel-memory-viewer.ts'
@@ -176,7 +177,7 @@ const POST_READ_PATHS: ReadonlySet<string> = new Set([
 /**
  * 路径 → 是否写操作（GET 一律只读，路径本身也不该是写端点）。 */
 function isOwnerSettingsWrite(path: string): boolean {
-  return path === PANEL_ROUTES.versionApply || path === PANEL_ROUTES.languageChange || path === PANEL_ROUTES.identityOwnerBind || path === PANEL_ROUTES.identityOwnerUnbind ||
+  return path === PANEL_ROUTES.tiebaProxy || path === PANEL_ROUTES.versionApply || path === PANEL_ROUTES.languageChange || path === PANEL_ROUTES.identityOwnerBind || path === PANEL_ROUTES.identityOwnerUnbind ||
     path === PANEL_ROUTES.platformsPluginsSource
 }
 
@@ -1343,6 +1344,7 @@ export const PANEL_ROUTES = {
   wechatProxy: '/dsh-companion/wechat/proxy',
   /* 小黑盒通道代理 —— 面板不能直连 6741，见 xiaoheihe-proxy.ts */
   xiaoheiheProxy: '/dsh-companion/xiaoheihe/proxy',
+  tiebaProxy: '/dsh-companion/tieba/proxy',
   diagSession: '/dsh-companion/diag/session',
   diagTools: '/dsh-companion/diag/tools',
   turnSelfTest: '/dsh-companion/diag/turn-selftest',
@@ -2122,6 +2124,11 @@ async function dispatchPanelRequest(
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } } }
     }
 
+    case PANEL_ROUTES.tiebaProxy: {
+      const result = await proxyToTieba(request)
+      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } },
+        headers: { 'cache-control': 'no-store' } }
+    }
     case PANEL_ROUTES.xiaoheiheProxy: {
       const result = await proxyToXiaoheiheChannel(request)
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } } }

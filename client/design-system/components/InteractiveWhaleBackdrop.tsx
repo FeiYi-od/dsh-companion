@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
+import { whalePlay } from './whale-play.ts'
 import { crystalWhale } from './crystal-whale.ts'
 import { SWIM_MS, swimPose } from './whale-motion.ts'
 
 export const WHALE_SWIM_EVENT = 'dshc:whale-swim'
 export const WHALE_SWIM_LABEL = '点一下让水晶鲸游一圈'
+export const WHALE_PLAY_HINT = '轻点巡游，再点翻身。拖动鲸鱼跟游，长按或按 ↑ 喷水。'
 
 const CONTENT_BLOCKS = [
   '.dshc-shell__header', '.dshc-shell__subnav', '.dshc-page-header:not([data-title-only])',
@@ -126,6 +128,7 @@ export function InteractiveWhaleBackdrop() {
     let attempted = false, frame = 0, dirty = true, running = false, reduced = false
     let dark = false, hero = false, covered = true, visible = true, elapsed = 0, seconds = 0, last = 0
     let originX = 0, originY = 0, dx = 0, dy = 0, width = 0
+    const play = whalePlay(host, () => running)
     let blocks = new Set<Element>()
     const resize = new ResizeObserver(invalidate)
     resize.observe(host)
@@ -135,6 +138,7 @@ export function InteractiveWhaleBackdrop() {
     function invalidate() { dirty = true; schedule() }
     function finish() {
       running = false
+      play.reset()
       setSwimming(false)
       setHidden(hero || covered || reduced)
       for (const bubble of wake) bubble.style.opacity = '0'
@@ -146,6 +150,7 @@ export function InteractiveWhaleBackdrop() {
       visible = host.offsetWidth > 0 && getComputedStyle(host).visibility !== 'hidden'
       if (!visible) {
         if (running) finish()
+        play.attach(undefined)
         setHidden(true)
         return
       }
@@ -157,6 +162,7 @@ export function InteractiveWhaleBackdrop() {
       const box = host.getBoundingClientRect()
       const port = body!.getBoundingClientRect()
       const resting = (berth ?? spot).getBoundingClientRect()
+      if (running && hero !== !!berth) finish()
       hero = !!berth
       host.dataset.hero = String(hero)
       const left = Math.max(box.left, port.left)
@@ -176,6 +182,8 @@ export function InteractiveWhaleBackdrop() {
       originX = x - box.left
       originY = y - box.top
       width = Math.max(1, Math.min(resting.width * 1.23, (right - left) * .58, (bottom - top) * .76))
+      const sprayTop = Math.max(top, body!.querySelector('.dshc-overview-header')?.getBoundingClientRect().bottom ?? top)
+      play.attach(berth && !reduced && !covered ? berth : undefined, { x, y, left, right, top, bottom, width, sprayTop })
       dx = Math.max(0, (x - left - width * .47) * .92)
       dy = hero ? Math.max(0, (bottom - y - width * .43) * .69) : -Math.max(0, (y - top - width * .43) * .67)
       host.style.setProperty('--whale-x', originX + 'px')
@@ -204,13 +212,14 @@ export function InteractiveWhaleBackdrop() {
         return
       }
       const delta = last ? Math.min(65, now - last) : 0
-      if (!running && last && delta < 32) { schedule(); return }
+      if (!running && !play.active() && last && delta < 32) { schedule(); return }
       last = now
       seconds += delta / 1000
       if (running) elapsed += delta
       if (elapsed >= SWIM_MS && running) { finish(); dirty = true }
       const t = running ? elapsed / SWIM_MS : 0
       const pose = swimPose(seconds, t, dx, dy)
+      play.animate(pose, delta / 1000)
       const scale = pose.scale * (1 - .14 * Math.sin(t * Math.PI))
       const fallback = renderer ? '' : ' rotate(' + (-pose.pitch) + 'rad) scaleX(' + (Math.cos(pose.yaw) < 0 ? -1 : 1) + ')'
       route.style.transform = 'translate3d(calc(-50% + ' + pose.x + 'px),calc(-50% + ' + pose.y + 'px),0) scale(' + scale + ')' + fallback
@@ -232,11 +241,16 @@ export function InteractiveWhaleBackdrop() {
       schedule()
     }
     launch.current = () => {
-      if (running || document.hidden || !host.getClientRects().length) return
+      if (document.hidden || !host.getClientRects().length) return
+      if (running) {
+        if (elapsed < SWIM_MS - 1300) play.roll()
+        return
+      }
       measure()
-      if (!visible) return
+      if (!visible || (hero && covered)) return
       playWhaleSong(audioRef)
       if (reduced) return
+      play.pause()
       elapsed = 0
       running = true
       setSwimming(true)
@@ -246,7 +260,17 @@ export function InteractiveWhaleBackdrop() {
       const target = event instanceof CustomEvent ? event.detail : undefined
       if (target == null || target === shell) launch.current()
     }
+    // Hit-test the moving mesh without putting a floating button over other controls.
+    const tapWhale = (event: MouseEvent) => {
+      if (!hero || !running || event.defaultPrevented || !event.detail || !(event.target instanceof Element) ||
+        event.target.closest('button, a, input, textarea, select, [role="button"], [contenteditable]')) return
+      const rect = route.getBoundingClientRect()
+      const x = (event.clientX - rect.left) / rect.width - .5
+      const y = (event.clientY - rect.top) / rect.height - .5
+      if (Math.hypot(x / .36, y / .21) < 1) launch.current()
+    }
     const visibility = () => {
+      if (document.hidden) play.pause()
       last = 0
       if (frame) cancelAnimationFrame(frame)
       frame = 0
@@ -259,6 +283,7 @@ export function InteractiveWhaleBackdrop() {
     const mutation = new MutationObserver(invalidate)
     mutation.observe(body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'style', 'aria-modal'] })
     mutation.observe(shell, { attributes: true, attributeFilter: ['data-dshc-theme', 'data-dshc-motion', 'data-dshc-glass', 'data-dshc-contrast'] })
+    body.addEventListener('click', tapWhale)
     body.addEventListener('scroll', invalidate, { passive: true, capture: true })
     body.addEventListener('animationend', invalidate)
     body.addEventListener('transitionend', invalidate)
@@ -269,11 +294,13 @@ export function InteractiveWhaleBackdrop() {
     invalidate()
     return () => {
       cancelAnimationFrame(frame)
+      play.attach(undefined)
       mutation.disconnect()
       resize.disconnect()
       renderer?.dispose()
       canvas.removeEventListener('webglcontextlost', lost)
       canvas.removeEventListener('webglcontextrestored', restored)
+      body.removeEventListener('click', tapWhale)
       body.removeEventListener('scroll', invalidate, true)
       body.removeEventListener('animationend', invalidate)
       body.removeEventListener('transitionend', invalidate)
@@ -290,6 +317,7 @@ export function InteractiveWhaleBackdrop() {
     <div ref={stage} className="dshc-whale-stage" data-swimming={swimming}>
       <div className="dshc-whale__rest" aria-hidden="true" />
       <div className="dshc-whale__wake" aria-hidden="true">
+        {Array.from({ length: 18 }, (_, i) => <span key={'drop' + i} className="dshc-whale-drop" />)}
         {Array.from({ length: 12 }, (_, i) => <span key={i} className="dshc-whale-bubble" />)}
         {swimming ? <><span className="dshc-whale-ripple" /><span className="dshc-whale-ripple" /></> : null}
       </div>

@@ -36,7 +36,6 @@ let pendingRemoteSave: Promise<void> = Promise.resolve()
 
 const isPreset = (value: unknown): value is PresetId => typeof value === 'string' && (PRESET_IDS as readonly string[]).includes(value)
 const isMode = (value: unknown): value is AppearanceMode => value === 'light' || value === 'dark' || value === 'system'
-const isGlass = (value: unknown): value is GlassTierId => value === 'full' || value === 'reduced' || value === 'solid'
 
 /** 任何来源的数据都要过一遍校验：坏数据一律退回默认，不让它把界面搞白。 */
 export function normalizeAppearance(raw: unknown): AppearanceState {
@@ -44,7 +43,8 @@ export function normalizeAppearance(raw: unknown): AppearanceState {
   return {
     preset: isPreset(record.preset) ? record.preset : DEFAULT_APPEARANCE.preset,
     mode: isMode(record.mode) ? record.mode : DEFAULT_APPEARANCE.mode,
-    glass: isGlass(record.glass) ? record.glass : DEFAULT_APPEARANCE.glass,
+    // Legacy manual solid preferences use the closest selectable tier. Device fallbacks remain independent.
+    glass: record.glass === 'solid' || record.glass === 'reduced' ? 'reduced' : DEFAULT_APPEARANCE.glass,
     ...readAppearanceTypography(record),
     customBackground: typeof record.customBackground === 'string' && record.customBackground.length > 0 ? record.customBackground : undefined,
   }

@@ -76,7 +76,7 @@ export const NOT_IMPLEMENTED_REASONS: Readonly<
   xiaohongshu: '需要在 NAS 上部署小红书登录组件（计划 P2；无公开开放接口）',
   douyin: '需要在 NAS 上部署抖音登录组件（计划 P2；无公开开放接口）',
   xiaoheihe: '需要在 NAS 上部署小黑盒登录组件（计划 P3；无公开开放接口）',
-  tieba: '需要在 NAS 上部署贴吧登录组件（计划 P3；可用百度账号 Cookie，需人工确认合规）',
+  tieba: '请安装并启动 dsh-channel-tieba，在管理面板验证本人账号',
 }
 
 /** QQ 探测结果（由装配层实时给出；**不许缓存成"上次成功就连着"**）。 */
@@ -173,6 +173,7 @@ export function buildPlatformStatuses(
   zhihuProbe?: ZhihuProbe,
   wechatProbe?: WechatProbe,
   xiaoheiheProbe?: XiaoheiheProbe,
+  tieba?: { channelOnline: boolean; loggedIn: boolean; uname?: string; uid?: string },
 ): readonly PlatformStatus[] {
   const qqLabel = PLATFORM_LABELS.qq
   const qq: PlatformStatus =
@@ -336,7 +337,15 @@ export function buildPlatformStatuses(
     qrcode: false,
   }))
 
-  return [qq, bili, wechat, zhihu, xiaoheihe, ...rest]
+  const statuses = [qq, bili, wechat, zhihu, xiaoheihe, ...rest]
+  return statuses.map<PlatformStatus>(item => {
+    if (item.id !== 'tieba' || !tieba) return item
+    if (tieba.channelOnline && tieba.loggedIn) return {
+      id: 'tieba', label: '贴吧', kind: 'connected', account: tieba.uname || tieba.uid || '贴吧账号', qrcode: false,
+    }
+    return { id: 'tieba', label: '贴吧', kind: 'disconnected', qrcode: false, reason: tieba.channelOnline ?
+      '可读取公开帖子，登录后可查看回复和提及' : NOT_IMPLEMENTED_REASONS.tieba }
+  })
 }
 
 /** 二维码 ticket（**只存在内存里**：落盘就不再是"只读 POST"，见 client-routes 的 POST_READ_PATHS 前提）。 */

@@ -111,10 +111,10 @@ export function createThemeController(options: ThemeControllerOptions): ThemeCon
   }
 }
 
-/** 玻璃强度手动循环（设置页的"玻璃强度"三档开关用）。 */
+/** 手动选择只提供两档。实色仍可由设备能力自动触发。 */
 export function cycleGlassTier(current: GlassTier, direction: 1 | -1): GlassTier {
-  const order: readonly GlassTier[] = ['full', 'reduced', 'solid']
-  const index = order.indexOf(current)
+  const order: readonly GlassTier[] = ['full', 'reduced']
+  const index = current === 'full' ? 0 : 1
   const next = order[Math.min(Math.max(index + direction, 0), order.length - 1)]
   return next ?? 'full'
 }
@@ -126,8 +126,7 @@ export const THEME_LABELS: Readonly<Record<ThemeMode | 'system', string>> = {
   dark: '深色',
 }
 
-export const GLASS_LABELS: Readonly<Record<GlassTier, string>> = {
+export const GLASS_LABELS: Readonly<Record<Exclude<GlassTier, 'solid'>, string>> = {
   full: '完整玻璃',
-  reduced: '半透明（无模糊）',
-  solid: '实色',
+  reduced: '半透明',
 }

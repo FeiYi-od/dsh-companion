@@ -65,4 +65,6 @@ test('reduced motion retains a static whale', async ({page}) => {
   await page.locator('.dshc-overview__whale').click({ position: { x: 40, y: 30 } })
   await expect(stage).toHaveAttribute('data-swimming', 'false')
   await expect(stage.locator('canvas')).toBeHidden()
+  await page.locator('.dshc-overview__whale').press('ArrowUp')
+  await expect(stage).not.toHaveAttribute('data-gesture','spout')
 })

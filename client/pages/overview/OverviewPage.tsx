@@ -1,4 +1,4 @@
-import { WHALE_SWIM_EVENT, WHALE_SWIM_LABEL } from '../../design-system/components/InteractiveWhaleBackdrop.tsx'
+import { WHALE_PLAY_HINT, WHALE_SWIM_EVENT, WHALE_SWIM_LABEL } from '../../design-system/components/InteractiveWhaleBackdrop.tsx'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { Icon, Notice } from '../../design-system/components/index.ts'
 import type { NavIconName } from '../../design-system/components/icons.tsx'
@@ -246,7 +246,7 @@ export function OverviewPage({ api, transport, onNavigate }: OverviewPageProps) 
       <section className="dshc-overview__hero dshc-glass dshc-glass--2" aria-label="实时概览">
         <div className="dshc-overview__hero-art" aria-hidden="true" />
         <button type="button" className="dshc-overview__whale dshc-focus-inset" aria-label={WHALE_SWIM_LABEL}
-          title={WHALE_SWIM_LABEL}
+          title={WHALE_PLAY_HINT} aria-description={WHALE_PLAY_HINT} aria-keyshortcuts="ArrowUp"
           onClick={(event) => window.dispatchEvent(new CustomEvent(WHALE_SWIM_EVENT, {
             detail: event.currentTarget.closest('.dshc-shell'),
           }))}><span aria-hidden="true" className="dshc-whale-berth" /></button>

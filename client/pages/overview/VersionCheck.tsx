@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { PanelApiError } from '../../api/transport.ts'
 import { Button } from '../../design-system/components/index.ts'
 import type { VersionStatus } from '../../../src/contracts/providers/version.ts'
 
@@ -12,19 +13,21 @@ const labels = {
   failed: '版本检查失败',
 }
 
-export function VersionCard({ read, apply }: {
+export function VersionCheck({ read, apply, visible }: {
+  visible: boolean
   read: (refresh?: boolean) => Promise<VersionStatus>
   apply: (version: string) => Promise<VersionStatus>
 }) {
   const [status, setStatus] = useState<VersionStatus | undefined>(undefined)
   const [error, setError] = useState('')
+  const [forbidden, setForbidden] = useState(false)
   const [busy, setBusy] = useState(false)
   const run = useRef<(action: 'check' | 'apply', version?: string) => void>(() => {})
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false, pending = false, restarting = 0
     const request = async (action?: 'check' | 'apply', version?: string) => {
-      if (pending || stopped) return
+      if (pending || stopped || (document.hidden && !action)) return
       pending = true
       clearTimeout(timer)
       if (action) setBusy(true)
@@ -34,11 +37,13 @@ export function VersionCard({ read, apply }: {
         if (stopped) return
         if (next.phase === 'applying') restarting ||= Date.now()
         else restarting = 0
+        setForbidden(false)
         setError('')
         setStatus(next)
         if (['checking', 'downloading', 'applying'].includes(next.phase)) delay = restarting ? 2000 : 1200
-      } catch {
+      } catch (err) {
         if (stopped) return
+        setForbidden(err instanceof PanelApiError && err.code === 'FORBIDDEN_SCOPE')
         if (restarting && Date.now() - restarting < 240_000) delay = 2500
         else {
           restarting = 0
@@ -54,27 +59,42 @@ export function VersionCard({ read, apply }: {
       }
     }
     run.current = request
-    void request()
-    return () => { stopped = true; clearTimeout(timer) }
+    const resume = () => { if (!document.hidden) void request() }
+    document.addEventListener('visibilitychange', resume)
+    resume()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+      document.removeEventListener('visibilitychange', resume)
+    }
   }, [read, apply])
 
+  if (!visible || forbidden) return null
   const phase = status?.phase ?? 'checking'
   const ready = phase === 'ready'
   const working = busy || (!error && ['checking', 'downloading', 'applying'].includes(phase))
+  const note = status?.checkedAt ? '上次检查 ' + new Date(status.checkedAt).toLocaleTimeString() : undefined
   return (
-    <section className="dshc-quick__intro dshc-glass--2" aria-labelledby="dshc-version-title">
-      <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
-        <h2 id="dshc-version-title">版本更新{status?.current ? ' · v' + status.current : ''}</h2>
-        <p role="status">{error || status?.message || labels[phase]}
+    <section className="dshc-version" aria-label="版本更新" data-phase={error ? 'failed' : phase}>
+      <div className="dshc-version__text" title={note}>
+        <span role="status">
+          {status?.current && <span className="dshc-version__number">v{status.current}</span>}
+          <span>{error || status?.message || labels[phase]}</span>
           {status?.latest && status.latest !== status.current ? ' · v' + status.latest : ''}
-        </p>
-        {ready && <p>{status?.canApply ? '更新会短暂重启宿主服务，请先保存编辑。' : '此部署未启用一键安装。'}
-          {' '}<a href="https://github.com/FeiYi-od/dsh-companion/releases/latest" rel="noopener noreferrer" target="_blank">查看发布说明</a>
-        </p>}
+        </span>
+        {ready && <small>{status?.canApply ? '更新会重启服务，请先保存编辑。' : '此部署未启用一键安装。'}
+          <a href="https://github.com/FeiYi-od/dsh-companion/releases/latest" rel="noopener noreferrer" target="_blank">发布说明</a>
+        </small>}
       </div>
-      <Button variant="ghost" disabled={working} onClick={() => run.current('check')}>检查更新</Button>
-      {ready && status?.canApply && <Button variant="primary" disabled={busy}
-        onClick={() => run.current('apply', status.latest)}>一键更新</Button>}
+      {ready && status?.canApply ?
+        <Button variant="primary" size="sm" disabled={busy} onClick={() => run.current('apply', status.latest)}>一键更新</Button> :
+        <Button variant="ghost" size="sm" disabled={working} onClick={() => run.current('check')}>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M20 10a8.2 8.2 0 1 0-.9 6M20 4v6h-6" />
+          </svg>
+          检查更新
+        </Button>}
     </section>
   )
 }

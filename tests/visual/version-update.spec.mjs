@@ -7,7 +7,7 @@ test('version check, verified update, reconnect, current and channel download st
       resolveDir: process.cwd(), loader: 'tsx',
       contents: `
         import { createRoot } from 'react-dom/client'
-        import { VersionCard } from './client/pages/capabilities/VersionCard.tsx'
+        import { VersionCheck } from './client/pages/overview/VersionCheck.tsx'
         import { PlatformsPage } from './client/pages/platforms/PlatformsPage.tsx'
         import { DESIGN_SYSTEM_CSS } from './client/design-system/styles.generated.ts'
         const style = document.createElement('style')
@@ -34,7 +34,7 @@ test('version check, verified update, reconnect, current and channel download st
         }
         createRoot(document.getElementById('fixture')).render(
           <div className="dshc-root" data-dshc-glass="full">
-            <div className="dshc-quick"><VersionCard read={read} apply={apply}/></div>
+            <header className="dshc-shell__header dshc-overview-header"><VersionCheck visible read={read} apply={apply}/></header>
             <PlatformsPage transport={{kind:'http',csrfToken:()=> 'test'}}/>
           </div>)
       `,

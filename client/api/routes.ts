@@ -210,6 +210,7 @@ export const ROUTES = {
   bilibiliProxy: { path: 'bilibili/proxy', method: 'POST' },
   zhihuProxy: { path: 'zhihu/proxy', method: 'POST' },
   wechatProxy: { path: 'wechat/proxy', method: 'POST' },
+  tiebaProxy: { path: 'tieba/proxy', method: 'POST' },
   xiaoheiheProxy: { path: 'xiaoheihe/proxy', method: 'POST' },
   platformsQrcode: { path: 'platforms/qrcode', method: 'POST' },
   platformsQrcodeStatus: { path: 'platforms/qrcode/status', method: 'GET', queryKeys: ['ticket'] },

@@ -3,7 +3,6 @@ import type { PanelApi } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
 import type { QuickCapabilities, QuickCapability, RuntimeCheck, RuntimeCheckReport } from '../../../src/contracts/providers/panel-capabilities.ts'
 import { Button, Icon, Notice } from '../../design-system/components/index.ts'
-import { VersionCard } from './VersionCard.tsx'
 import { LanguagePanel } from './LanguagePanel.tsx'
 import { PageShell } from '../PageShell.tsx'
 
@@ -103,7 +102,6 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
           </div>
           <Button variant="ghost" onClick={() => onNavigate('models')}>写作与视觉模型</Button>
         </section>
-        {api?.versionStatus && api.versionApply ? <VersionCard read={api.versionStatus} apply={api.versionApply} /> : null}
         {state.kind === 'loading' && api ? <p role="status">正在读取设置…</p> : null}
         {state.kind === 'error' && api ? <Notice variant="inline" kind="warn">{state.message}</Notice> : null}
         {fault ? <Notice variant="inline" kind="danger">{fault}</Notice> : null}

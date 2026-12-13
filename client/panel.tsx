@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Icon, Notice, Sidebar, Toolbar } from './design-system/components/index.ts'
 import { injectDesignSystemStyles } from './design-system/index.ts'
 import { applyModeAttributes, createPerfGuard, lowerTier, readDeviceCapability, readSystemPreferences, resolveInitialMode, watchSystemPreferences } from './design-system/accessibility/preferences.ts'
+import { VersionCheck } from './pages/overview/VersionCheck.tsx'
 import { OverviewPage } from './pages/overview/OverviewPage.tsx'
 import { PersonaPageV2 } from './pages/persona/v2/PersonaPageV2.tsx'
 import { WorldviewPage } from './pages/worldview/WorldviewPage.tsx'
@@ -266,13 +267,6 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
   const [memoryViewer, setMemoryViewer] = useState<MemoryPanelViewer | undefined>(undefined)
   const memorySelection = { viewer: memoryViewer, setViewer: setMemoryViewer }
   const panelApi = useMemo(() => createPanelApi({ kind: 'http', csrfToken }), [])
-  useEffect(() => {
-    const check = () => { if (!document.hidden) void panelApi.versionStatus?.().catch(() => {}) }
-    check()
-    const timer = setInterval(check, 30 * 60_000)
-    document.addEventListener('visibilitychange', check)
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', check) }
-  }, [panelApi])
 
   /*
    * 记忆 ↔ 知识 互链（B9，2026-12）：统计条「待升级」格与「相关知识」命中行
@@ -396,15 +390,14 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
           <div className="dshc-grow dshc-stack dshc-shell__body" ref={contentRef}>
             <header className={active === 'overview' ? 'dshc-shell__header dshc-overview-header' : 'dshc-shell__header'}>
               <h1>{active === 'overview' ? '今日概览' : activePage.label}</h1>
+              {panelApi.versionStatus && panelApi.versionApply ?
+                <VersionCheck visible={active === 'overview'} read={panelApi.versionStatus} apply={panelApi.versionApply} /> : null}
               {active !== 'appearance' ? <Toolbar label="玻璃强度">
                 <Button variant="ghost" size="sm" disabled={appearanceSettings === undefined} aria-pressed={appearance.glass === 'full'} onClick={() => updateAppearance({ glass: 'full' })}>
                   完整玻璃
                 </Button>
                 <Button variant="ghost" size="sm" disabled={appearanceSettings === undefined} aria-pressed={appearance.glass === 'reduced'} onClick={() => updateAppearance({ glass: 'reduced' })}>
                   半透明
-                </Button>
-                <Button variant="ghost" size="sm" disabled={appearanceSettings === undefined} aria-pressed={appearance.glass === 'solid'} onClick={() => updateAppearance({ glass: 'solid' })}>
-                  实色
                 </Button>
               </Toolbar> : null}
             </header>

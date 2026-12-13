@@ -5,7 +5,7 @@ const smooth = (x: number) => x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 
 export interface WhalePose {
   x: number; y: number; yaw: number; pitch: number; roll: number
-  phase: number; stroke: number; turn: number; scale: number
+  phase: number; stroke: number; turn: number; scale: number; flap?: number
 }
 
 /** Distance eases only at departure and arrival. Stroke phase is continuous through both. */
@@ -71,7 +71,7 @@ export function skeleton(m: Float32Array, pose: WhalePose) {
     }
     frame(i, roll + tail * .10 * sin(phase - 2))
     if (i === 7) {
-      const flap = .17 * sin(phase * .5 + .7) + .08 * sin(phase - 1.1) * stroke
+      const flap = (pose.flap ?? 0) + .17 * sin(phase * .5 + .7) + .08 * sin(phase - 1.1) * stroke
       frame(21, roll + flap)
       frame(22, roll - flap)
     }
