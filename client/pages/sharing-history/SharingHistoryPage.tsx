@@ -1,11 +1,20 @@
 /**
  * 分享记录页（重构版：顶部运行状态与 KPI + 筛选胶囊 + 液态玻璃时间轴流）
  */
-import { useState } from 'react'
-import { Button, Icon, Notice, Panel } from '../../design-system/components/index.ts'
+import { useEffect, useState, type SyntheticEvent } from 'react'
+import { Button, Icon, Input, Notice, Panel } from '../../design-system/components/index.ts'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
 import { PageShell } from '../PageShell.tsx'
-import { platformLabel, type PanelApi, type SharingHistoryModel, type SharingItemModel } from '../../api/companion.ts'
+import {
+  PanelApiError,
+  platformLabel,
+  type PanelApi,
+  type SharingHistoryModel,
+  type SharingItemModel,
+  type WatchQueueItemModel,
+  type WatchQueueStatus,
+  type WatchQueueViewModel,
+} from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
 
 export interface SharingHistoryPageProps {
@@ -47,6 +56,308 @@ function matchesState(item: SharingItemModel, filter: StateFilter): boolean {
   if (filter === 'all') return true
   if (filter === 'acked') return item.deliveredState === 'acked'
   return item.deliveredState !== 'acked'
+}
+
+const WATCH_PLATFORM_LABELS: Readonly<Record<string, string>> = {
+  bilibili: 'B站',
+  douyin: '抖音',
+  zhihu: '知乎',
+  web: '网页',
+}
+
+function watchPlatformName(platform: string): string {
+  return WATCH_PLATFORM_LABELS[platform.toLowerCase()] ?? platformLabel(platform)
+}
+
+function watchStatusBadge(item: WatchQueueItemModel): { readonly label: string; readonly tone: string } {
+  const map: Readonly<Record<WatchQueueStatus, { readonly label: string; readonly tone: string }>> = {
+    queued: { label: '排队等空档', tone: 'empty' },
+    scheduled: {
+      label: item.scheduledForIso ? `已排入日程 ${fmtParts(item.scheduledForIso).time}` : '已排入日程',
+      tone: 'info',
+    },
+    watching: { label: '正在观看', tone: 'info' },
+    watched: { label: '已看完', tone: 'ready' },
+    failed: { label: '拉取失败', tone: 'error' },
+  }
+  return map[item.status] ?? { label: item.status, tone: 'empty' }
+}
+
+function extractDroppedLink(dataTransfer: DataTransfer): string {
+  const uriList = dataTransfer.getData('text/uri-list')
+  if (uriList) {
+    const firstUri = uriList
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0 && !line.startsWith('#'))
+    if (firstUri) return firstUri
+  }
+  return dataTransfer.getData('text/plain').trim()
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  return /^https?:\/\//i.test(raw)
+}
+
+function formatError(error: unknown, fallback: string): string {
+  if (error instanceof PanelApiError) return error.message
+  if (error instanceof Error && error.message.length > 0) return error.message
+  return fallback
+}
+
+interface WatchQueueSectionProps {
+  readonly api?: PanelApi
+  readonly refreshToken: number
+}
+
+function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
+  const [queue, setQueue] = useState<WatchQueueViewModel | undefined>(undefined)
+  const [queueLoading, setQueueLoading] = useState(false)
+  const [queueError, setQueueError] = useState<string | undefined>(undefined)
+  const [linkText, setLinkText] = useState('')
+  const [noteText, setNoteText] = useState('')
+  const [isDragging, setIsDragging] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [removingId, setRemovingId] = useState<string | undefined>(undefined)
+  const [feedback, setFeedback] = useState<{ readonly tone: 'ok' | 'error'; readonly text: string } | undefined>(undefined)
+
+  useEffect(() => {
+    const load = api?.sharingWatchQueue
+    if (!load) {
+      setQueue(undefined)
+      return
+    }
+    let cancelled = false
+    setQueueLoading(true)
+    setQueueError(undefined)
+    void load()
+      .then((view) => {
+        if (!cancelled) setQueue(view)
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) setQueueError(formatError(error, '读取待看清单失败'))
+      })
+      .finally(() => {
+        if (!cancelled) setQueueLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [api, refreshToken])
+
+  async function submitLink(rawText: string, rawNote: string) {
+    const trimmedText = rawText.trim()
+    const trimmedNote = rawNote.trim()
+    if (!trimmedText) {
+      setFeedback({ tone: 'error', text: '请先粘贴链接或分享口令，或直接拖入卡片。' })
+      return
+    }
+    const add = api?.addSharingWatchLink
+    if (!add) {
+      setFeedback({ tone: 'error', text: '当前面板未连接待看清单写入接口。' })
+      return
+    }
+    setSubmitting(true)
+    setFeedback(undefined)
+    try {
+      const next = await add({
+        text: trimmedText,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      })
+      setQueue(next)
+      setLinkText('')
+      setNoteText('')
+      setFeedback({ tone: 'ok', text: '已加入待看单，她会在合适空档去看。' })
+    } catch (error: unknown) {
+      setFeedback({ tone: 'error', text: formatError(error, '加入待看单失败，请检查链接后重试。') })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  function handleFormSubmit(event: SyntheticEvent<Element>) {
+    event.preventDefault()
+    void submitLink(linkText, noteText)
+  }
+
+  function handleDragOver(event: globalThis.DragEvent) {
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+    if (!isDragging) setIsDragging(true)
+  }
+
+  function handleDragLeave(event: globalThis.DragEvent) {
+    const current = event.currentTarget instanceof Node ? event.currentTarget : null
+    if (!current || !current.contains(event.relatedTarget as Node | null)) {
+      setIsDragging(false)
+    }
+  }
+
+  function handleDrop(event: globalThis.DragEvent) {
+    event.preventDefault()
+    setIsDragging(false)
+    const dropped = event.dataTransfer ? extractDroppedLink(event.dataTransfer) : ''
+    if (!dropped) {
+      setFeedback({ tone: 'error', text: '没有从拖拽内容里读到可用链接或口令。' })
+      return
+    }
+    setLinkText(dropped)
+    if (api?.addSharingWatchLink && !submitting) {
+      void submitLink(dropped, noteText)
+    }
+  }
+
+  async function handleRemove(queueId: string) {
+    const remove = api?.removeSharingWatchLink
+    if (!remove) return
+    setRemovingId(queueId)
+    setFeedback(undefined)
+    try {
+      const next = await remove(queueId)
+      setQueue(next)
+    } catch (error: unknown) {
+      setFeedback({ tone: 'error', text: formatError(error, '移除待看条目失败。') })
+    } finally {
+      setRemovingId(undefined)
+    }
+  }
+
+  const items = queue?.items ?? []
+  const stats = queue?.stats
+
+  return (
+    <section className="dshc-watch-card dshc-glass dshc-glass--2" aria-label="丢个链接给她看">
+      <div className="dshc-watch-card__head">
+        <h3 className="dshc-watch-card__title">
+          <Icon name="sharing" size={18} />
+          丢个链接给她看（支持直接拖拽）
+        </h3>
+        {stats ? (
+          <div className="dshc-watch-stats">
+            <span className="dshc-badge dshc-badge--empty">待看 {stats.queued + stats.scheduled + stats.watching}</span>
+            <span className="dshc-badge dshc-badge--ready">已看 {stats.watched}</span>
+            {stats.failed > 0 ? <span className="dshc-badge dshc-badge--error">失败 {stats.failed}</span> : null}
+          </div>
+        ) : null}
+      </div>
+
+      <div
+        className="dshc-watch-dropzone"
+        data-dragging={isDragging ? 'true' : undefined}
+        onDragEnter={handleDragOver}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        <p className="dshc-watch-dropzone__hint">
+          支持 B 站、抖音、知乎及公开网页链接；入队后不会立刻打断她，她会按今天的日程空档或休息时段前往平台观看，看完归档知识库并自然找你聊感想。
+        </p>
+
+        <form className="dshc-watch-form" onSubmit={handleFormSubmit}>
+          <div className="dshc-watch-form__row">
+            <Input
+              aria-label="分享链接或口令"
+              value={linkText}
+              disabled={submitting}
+              placeholder="把 B 站链接 / 抖音分享口令 / 知乎 / 网页地址拖到这里或粘贴…"
+              onChange={(event) => {
+                setLinkText(event.currentTarget.value)
+                if (feedback) setFeedback(undefined)
+              }}
+            />
+            <Input
+              aria-label="附言（可选）"
+              value={noteText}
+              disabled={submitting}
+              placeholder="附言（可选，如：晚上有空帮我看看这个）"
+              onChange={(event) => setNoteText(event.currentTarget.value)}
+            />
+            <Button
+              type="submit"
+              variant="primary"
+              loading={submitting}
+              disabled={!api?.addSharingWatchLink || !linkText.trim()}
+            >
+              加入待看单
+            </Button>
+          </div>
+          {feedback ? (
+            <p className="dshc-watch-form__feedback" data-tone={feedback.tone} role={feedback.tone === 'error' ? 'alert' : 'status'}>
+              {feedback.text}
+            </p>
+          ) : null}
+        </form>
+      </div>
+
+      <div className="dshc-watch-list-wrap">
+        <div className="dshc-watch-list-wrap__head">
+          <h4>待看与已看清单（{items.length}）</h4>
+          {queueLoading ? <span className="dshc-read__meta">正在同步清单…</span> : null}
+        </div>
+
+        {queueError ? (
+          <Notice kind="warn" variant="inline" title="待看清单读取失败">
+            {queueError}
+          </Notice>
+        ) : null}
+
+        {!queueError && items.length === 0 ? (
+          <p className="dshc-read__meta">
+            {queue?.reason ?? '清单还是空的，拖入或粘贴一条链接就可以先排进她的空闲时段。'}
+          </p>
+        ) : null}
+
+        {items.length > 0 ? (
+          <ul className="dshc-watch-list">
+            {items.map((item) => {
+              const badge = watchStatusBadge(item)
+              const displayTitle = item.resolvedTitle ?? item.titleHint ?? item.url
+              const showSeparateUrl = displayTitle !== item.url
+              const safeUrl = isSafeHttpUrl(item.url)
+              return (
+                <li key={item.queueId} className="dshc-watch-item">
+                  <div className="dshc-watch-item__main">
+                    <div className="dshc-watch-item__top">
+                      <span className="dshc-watch-item__platform">{watchPlatformName(item.platform)}</span>
+                      <span className="dshc-watch-item__title">{displayTitle}</span>
+                    </div>
+                    {showSeparateUrl ? (
+                      safeUrl ? (
+                        <a className="dshc-watch-item__link" href={item.url} target="_blank" rel="noopener noreferrer">
+                          {item.url}
+                        </a>
+                      ) : (
+                        <span className="dshc-watch-item__note">{item.url}</span>
+                      )
+                    ) : null}
+                    {item.senderNote ? <p className="dshc-watch-item__note">附言：{item.senderNote}</p> : null}
+                    {item.summary ? <p className="dshc-watch-item__summary">看完摘要：{item.summary}</p> : null}
+                    {item.status === 'failed' && item.errorReason ? (
+                      <p className="dshc-watch-item__error">原因：{item.errorReason}</p>
+                    ) : null}
+                  </div>
+                  <div className="dshc-watch-item__actions">
+                    <span className={`dshc-badge dshc-badge--${badge.tone}`}>{badge.label}</span>
+                    {api?.removeSharingWatchLink ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        loading={removingId === item.queueId}
+                        disabled={removingId !== undefined}
+                        onClick={() => { void handleRemove(item.queueId) }}
+                      >
+                        移除
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null}
+      </div>
+    </section>
+  )
 }
 
 export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
@@ -97,12 +408,15 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
         ) : null}
 
         {state.kind === 'empty' ? (
-          <Panel icon={<Icon name="sharing" />} title="今日分享" variant="read" subtitle="事件 → 投递 → 回应">
-            <div className="dshc-empty"><EmptyArt id="sharing" />{state.reason}</div>
-            <p className="dshc-read__meta">
-              这条原因来自后端运行态：当她触发主动分享且满足冷却与作息窗口时，投递回执会实时记录在这里。
-            </p>
-          </Panel>
+          <>
+            <WatchQueueSection api={api} refreshToken={revision} />
+            <Panel icon={<Icon name="sharing" />} title="今日分享" variant="read" subtitle="事件 → 投递 → 回应">
+              <div className="dshc-empty"><EmptyArt id="sharing" />{state.reason}</div>
+              <p className="dshc-read__meta">
+                这条原因来自后端运行态：当她触发主动分享且满足冷却与作息窗口时，投递回执会实时记录在这里。
+              </p>
+            </Panel>
+          </>
         ) : null}
 
         {data ? (
@@ -135,6 +449,8 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
                 </span>
               </div>
             </div>
+
+            <WatchQueueSection api={api} refreshToken={revision} />
 
             <div className="dshc-hub-filters">
               <div className="dshc-hub-pills" role="group" aria-label="按投递状态筛选">

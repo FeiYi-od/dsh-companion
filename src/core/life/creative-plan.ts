@@ -3,7 +3,9 @@ import type { ScheduleBlock } from './schedule.ts'
 
 export const CREATIVE_ARTIFACT_KINDS = ['fiction', 'essay', 'cultivation', 'script', 'game'] as const
 export type CreativeArtifactKind = (typeof CREATIVE_ARTIFACT_KINDS)[number]
-export const MAX_CREATIVE_ARTIFACT_BYTES = 32 * 1024
+export const MAX_CREATIVE_ARTIFACT_BYTES = 64 * 1024
+// Existing creative-plan.json files may contain oversized values that were clamped on load.
+const MAX_CONFIGURED_ARTIFACT_BYTES = 32 * 1024
 
 export interface CreativeProject {
   readonly projectId: string
@@ -92,7 +94,7 @@ export function parseCreativePlan(raw: unknown): Result<CreativePlan> {
       projectId, title, format, purpose, outline, sessionsPerWeek, sessionMinutes,
       ...(artifactKind === undefined ? {} : { artifactKind }),
       ...(tokenBudget === undefined ? {} : { tokenBudget }),
-      ...(maxArtifactBytes === undefined ? {} : { maxArtifactBytes: Math.min(maxArtifactBytes, MAX_CREATIVE_ARTIFACT_BYTES) }),
+      ...(maxArtifactBytes === undefined ? {} : { maxArtifactBytes: Math.min(maxArtifactBytes, MAX_CONFIGURED_ARTIFACT_BYTES) }),
     })
   }
   return { ok: true, value: { projects, ...(typeof startsOn === 'string' ? { startsOn } : {}) } }

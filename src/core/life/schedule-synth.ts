@@ -39,6 +39,8 @@ export interface SynthBlock {
   readonly activityKind: string
   readonly placeId: string
   readonly title: string
+  /** 计划阶段的自然打算表达（如「打算整理下工具箱」），不剧透结果。 */
+  readonly plannedTitle?: string
   readonly description?: string
   readonly effort: number
   readonly socialLoad: number
@@ -60,6 +62,12 @@ export interface ScheduleSynthInput {
   /** 可复现种子。 */
   readonly seed: number
   readonly generation?: Pick<LifeScheduleSettings, 'rhythm' | 'sensoryDetails' | 'socialFrequency'>
+  /** 最近 2~3 天做过的活动标题，用于跨日反重复降权。 */
+  readonly recentActivityTitles?: readonly string[]
+  /** 骨架模式：确保未来块只表达自然「计划打算」，不提前剧透结局。 */
+  readonly skeletonOnly?: boolean
+  /** 动态随机熵：用于结合日期引入跨日防重复与 ±10~25 分钟微抖动。 */
+  readonly dynamicEntropy?: number
 }
 
 export interface ScheduleSynthResult {
@@ -117,6 +125,41 @@ function placeOpen(place: Place | undefined, weekday: number, from: number, to: 
 
 function cleanText(value: string, limit = 130): string {
   return value.replace(/\s+/gu, ' ').trim().slice(0, limit).replace(/[。！？；，]+$/u, '')
+}
+
+function normalizeTitleStem(raw: string): string {
+  return raw
+    .replace(/^(?:打算先|打算|准备先|准备|计划|随手折腾|临时起意折腾一下|改在室内|留在室内|去)/gu, '')
+    .replace(/(?:坐一会儿|走走|一会儿|的记录)$/gu, '')
+    .replace(/[「」『』《》“”（）()\s，。！？；：]/gu, '')
+    .trim()
+}
+
+function toPlannedIntention(title: string, activityKind: string): string {
+  const clean = title.trim()
+  if (clean === '') return '打算做点手头的事'
+  if (/^(?:打算|准备|计划|想)/u.test(clean)) return clean
+  if (activityKind === 'sleep') return `准备${clean}`
+  if (activityKind === 'meal') return `准备吃${clean.replace(/^去.+吃/u, (m) => m)}`
+  if (clean.startsWith('去')) return `准备${clean}`
+  if (clean.startsWith('和')) return `打算${clean}`
+  return `打算${clean}`
+}
+
+function pickWeighted<T>(
+  items: readonly T[],
+  weightOf: (item: T) => number,
+  rand: () => number,
+): T | undefined {
+  if (items.length === 0) return undefined
+  const weights = items.map((item) => Math.max(0.02, weightOf(item)))
+  const total = weights.reduce((sum, w) => sum + w, 0)
+  let cursor = rand() * total
+  for (let i = 0; i < items.length; i += 1) {
+    cursor -= weights[i] ?? 0
+    if (cursor <= 0) return items[i]
+  }
+  return items[items.length - 1]
 }
 
 const FLEX_BY_RHYTHM = {
@@ -315,7 +358,12 @@ function findWorkplace(model: WorldModel): { placeId: string; name: string } | u
  * 而不是硬塞进日程。
  */
 export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: ScheduleSynthResult } | { ok: false; code: string; message: string } {
-  const { model, character, weekStart, seed } = input
+  const { model, character, weekStart } = input
+  const hasDynamicVariation = (input.recentActivityTitles !== undefined && input.recentActivityTitles.length > 0) || input.dynamicEntropy !== undefined
+  const seed = input.dynamicEntropy !== undefined
+    ? (input.seed ^ Math.imul(Math.trunc(input.dynamicEntropy), 0x85ebca6b)) >>> 0
+    : input.seed
+  const skeletonOnly = input.skeletonOnly === true
   if (!/^\d{4}-\d{2}-\d{2}$/.test(weekStart) || !Number.isFinite(Date.parse(`${weekStart}T00:00:00Z`)) || addDays(weekStart, 0) !== weekStart) {
     return { ok: false, code: 'INVALID_ARGUMENT', message: 'weekStart 必须是有效的 YYYY-MM-DD 日期' }
   }
@@ -400,6 +448,23 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
     (place.category === 'food' || place.category === 'food_shop' || /面馆|饭馆|食堂|餐厅|咖啡|茶馆|小馆|甜品|早餐|小吃/u.test(place.name)),
   )
   const jitterAmplitude = Math.max(5, Math.min(20, Math.round(16 / Math.max(0.5, bias.routineBias))))
+  const recentHistoryQueue: string[][] = []
+  const externalRecentStems = new Set(
+    (input.recentActivityTitles ?? []).map(normalizeTitleStem).filter((s) => s.length >= 2),
+  )
+  const penaltyForTitle = (rawTitle: string): number => {
+    if (!hasDynamicVariation) return 1
+    const stem = normalizeTitleStem(rawTitle)
+    if (stem.length < 2) return 1
+    if (externalRecentStems.has(stem)) return 0.14
+    for (let ago = 0; ago < recentHistoryQueue.length; ago += 1) {
+      const list = recentHistoryQueue[ago] ?? []
+      if (list.some((prev) => prev === stem || prev.includes(stem) || stem.includes(prev))) {
+        return ago === 0 ? 0.15 : ago === 1 ? 0.32 : 0.55
+      }
+    }
+    return 1
+  }
 
   for (let index = 0; index < 7; index += 1) {
     const dateIso = addDays(weekStart, index)
@@ -407,10 +472,18 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
     const weekday = WEEKDAYS[weekdayIndex] ?? 'mon'
     const isWorkday = weekday !== 'sat' && weekday !== 'sun'
     // 睡眠与三餐骨架只由日期/星期/作息/习惯决定，不随随机 seed 跳变（保证同日骨架确定性，同时跨日与周末自然变化）
-    const skeletonRand = makeRandom(hashString(`${dateIso}:${weekday}:${chronotype}`))
+    const skeletonSeed = hasDynamicVariation
+      ? hashString(`${dateIso}:${weekday}:${chronotype}:${seed}`)
+      : hashString(`${dateIso}:${weekday}:${chronotype}`)
+    const skeletonRand = makeRandom(skeletonSeed)
     const dayRand = makeRandom(seed ^ hashString(`${dateIso}:${weekday}`))
+    const microShift = (rand: () => number): number => {
+      if (!hasDynamicVariation) return 0
+      const sign = rand() < 0.5 ? -1 : 1
+      return sign * (10 + Math.floor(rand() * 16))
+    }
     const weekendShift = isWorkday ? 0 : 40 + Math.floor(skeletonRand() * 26)
-    const dayJitter = Math.round((skeletonRand() * 2 - 1) * jitterAmplitude)
+    const dayJitter = Math.round((skeletonRand() * 2 - 1) * jitterAmplitude) + microShift(skeletonRand)
     const sleepStart = baseSleepStart + (isWorkday ? Math.round(dayJitter * 0.5) : Math.round(weekendShift * 0.5) + Math.round(dayJitter * 0.5))
     const daySleepMinutes = isWorkday ? sleepMinutes : Math.min(10 * 60, sleepMinutes + 30)
     const wakeMinutes = ((sleepStart + daySleepMinutes) % 1440 + 1440) % 1440
@@ -427,11 +500,23 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
         ? cleanText(model.places.get(block.placeId)?.constraints?.find((entry) => entry.trim().length > 0) ?? '', 65)
         : ''
       if (note !== '') seenPlaceDetails.add(block.placeId)
-      return `${cleanText(block.description ?? block.title, 220)}。${note === '' ? '' : `在那儿记着一件事：${note}。`}`
+      const baseText = cleanText(block.description ?? block.title, 220)
+      const spoilerFree = skeletonOnly
+        ? baseText.replace(/(?:结果|中途被打断|只推进了一部分|没能做完)/gu, '打算按步骤来')
+        : baseText
+      return `${spoilerFree}。${note === '' ? '' : `在那儿记着一件事：${note}。`}`
     }
     const push = (block: Omit<SynthBlock, 'blockId' | 'dateIso'>, origin: BlockProvenance, id?: string): string => {
       const blockId = id ?? `syn-${weekday}-${nextBlock++}`
-      blocks.push({ ...block, blockId, dateIso, description: describe(block) })
+      const plannedTitle = block.plannedTitle ?? toPlannedIntention(block.title, block.activityKind)
+      blocks.push({
+        ...block,
+        title: block.title,
+        plannedTitle,
+        blockId,
+        dateIso,
+        description: describe(block),
+      })
       provenance[blockId] = origin
       return blockId
     }
@@ -933,13 +1018,21 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
     // ② 填充：兴趣按频率与深度落到周内（工作日最多 2 块，周末最多 3 块，时长与精力随深度变化）
     let practiceToday = 0
     const maxPracticeToday = isWorkday ? 2 : 3
-    for (const interest of interests) {
+    const orderedInterests = hasDynamicVariation
+      ? [...interests].sort((a, b) => {
+          const sa = (a.fixedWeekday === weekday ? 10 : 1) * (0.5 + a.heat / 100) * penaltyForTitle(a.name) * (0.6 + dayRand() * 0.8)
+          const sb = (b.fixedWeekday === weekday ? 10 : 1) * (0.5 + b.heat / 100) * penaltyForTitle(b.name) * (0.6 + dayRand() * 0.8)
+          return sb - sa
+        })
+      : interests
+    for (const interest of orderedInterests) {
       if (practiceToday >= maxPracticeToday) break
       const isFixedDay = interest.fixedWeekday === weekday
       const quota = interest.perWeek >= 7 ? 7 : interest.perWeek
       const heatFactor = 0.5 + (interest.heat / 100)
       const weekendBoost = isWorkday ? 1 : 1.2
-      const hitsToday = isFixedDay || (interest.fixedWeekday === undefined && random() < Math.min(1, (quota / 7) * heatFactor * weekendBoost))
+      const repeatPenalty = penaltyForTitle(interest.name)
+      const hitsToday = isFixedDay || (interest.fixedWeekday === undefined && random() < Math.min(1, (quota / 7) * heatFactor * weekendBoost * repeatPenalty))
       if (!hitsToday) continue
       const depthDur = interest.depth === 'lifelong' || interest.depth === 'serious'
         ? 75 + Math.floor(dayRand() * 20)
@@ -947,7 +1040,7 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
           ? 55 + Math.floor(dayRand() * 20)
           : 45 + Math.floor(dayRand() * 15)
       const duration = Math.round(depthDur / 5) * 5
-      const evening = minutesOf('19:20') + Math.round(shift * 0.6) + Math.round(dayJitter * 0.5)
+      const evening = minutesOf('19:20') + Math.round(shift * 0.6) + Math.round(dayJitter * 0.5) + microShift(dayRand)
       const preferred = isFixedDay || !isWorkday ? Math.max(14 * 60 + 30, evening - 180) : evening
       const place = [...model.places.values()].find((candidate) =>
         candidate.name.length > 0 && interest.practice.includes(candidate.name),
@@ -1101,13 +1194,17 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
     )
     const outingChance = (isWorkday ? 0.42 : 0.68) * bias.noveltyBias
     const outing = outingPlaces.length > 0 && flexRandom() < outingChance
-      ? outingPlaces[Math.floor(flexRandom() * outingPlaces.length)] : undefined
+      ? hasDynamicVariation
+        ? pickWeighted(outingPlaces, (p) => penaltyForTitle(p.name), flexRandom)
+        : outingPlaces[Math.floor(flexRandom() * outingPlaces.length)]
+      : undefined
     let outingPlanned = false
     let chorePlanned = false
     let flexCount = 0
     const used = new Set<string>()
     for (const gap of gaps) {
-      for (let at = gap.start + flex.buffer; at + 30 + flex.buffer <= gap.end && flexCount < flex.limit;) {
+      const gapJitter = hasDynamicVariation ? Math.max(0, microShift(flexRandom)) : 0
+      for (let at = gap.start + flex.buffer + gapJitter; at + 30 + flex.buffer <= gap.end && flexCount < flex.limit;) {
         const avail = gap.end - flex.buffer - at
         const away = outing !== undefined && !outingPlanned && at >= 10 * 60 && at + 45 <= 20 * 60 && fits(outing.placeId, at, Math.min(at + 60, gap.end - flex.buffer))
         if (away) {
@@ -1141,8 +1238,10 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
           const choreDur = Math.min(35, Math.max(25, Math.min(avail, 35)))
           const end = at + choreDur
           if (fits(model.homePlaceId, at, end)) {
-            const [cTitle = '整理手边物件', cAction = '把零碎物件顺手归位'] =
-              chores[Math.floor(flexRandom() * chores.length)] ?? []
+            const pickedChore = hasDynamicVariation
+              ? pickWeighted(chores, ([t]) => penaltyForTitle(t), flexRandom)
+              : chores[Math.floor(flexRandom() * chores.length)]
+            const [cTitle = '整理手边物件', cAction = '把零碎物件顺手归位'] = pickedChore ?? []
             push(
               {
                 start: hhmmOf(at), end: hhmmOf(end), activityKind: 'rest', placeId: model.homePlaceId,
@@ -1162,7 +1261,9 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
 
         // 长空白优先穿插轻量兴趣延伸（带 provenance 指向人设兴趣），避免连续发呆
         const extraInterest = avail >= 55 && flexibleInterests.length > 0 && flexRandom() < (isWorkday ? 0.35 : 0.55)
-          ? flexibleInterests[Math.floor(flexRandom() * flexibleInterests.length)]
+          ? hasDynamicVariation
+            ? pickWeighted(flexibleInterests, (it) => penaltyForTitle(it.name), flexRandom)
+            : flexibleInterests[Math.floor(flexRandom() * flexibleInterests.length)]
           : undefined
         if (extraInterest !== undefined && !used.has(`extra:${extraInterest.interestId}`)) {
           const extDur = Math.min(55, Math.max(40, Math.min(avail, 55)))
@@ -1194,8 +1295,10 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
         const pool = isRainyDay ? [...rainyCozyPool, ...relaxPool] : [...relaxPool]
         const fresh = pool.filter(([t]) => !used.has(t))
         const list = fresh.length > 0 ? fresh : pool
-        const [title = '泡杯热茶小憩', action = '靠着歇一会儿给后面留点余量'] =
-          list[Math.floor(flexRandom() * list.length)] ?? []
+        const pickedRelax = hasDynamicVariation
+          ? pickWeighted(list, ([t]) => penaltyForTitle(t), flexRandom)
+          : list[Math.floor(flexRandom() * list.length)]
+        const [title = '泡杯热茶小憩', action = '靠着歇一会儿给后面留点余量'] = pickedRelax ?? []
         push(
           {
             start: hhmmOf(at), end: hhmmOf(end), activityKind: 'rest', placeId: model.homePlaceId,
@@ -1243,6 +1346,14 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
         minutesOf(block.start) - (block.activityKind === 'sleep' && block.end < block.start ? 1440 : 0)
       return startOf(a) - startOf(b)
     })
+    if (hasDynamicVariation) {
+      const todayStems = kept
+        .filter((b) => b.activityKind !== 'sleep' && b.activityKind !== 'meal' && b.activityKind !== 'work' && b.activityKind !== 'class')
+        .map((b) => normalizeTitleStem(b.title))
+        .filter((s) => s.length >= 2)
+      recentHistoryQueue.unshift(todayStems)
+      if (recentHistoryQueue.length > 3) recentHistoryQueue.pop()
+    }
     days.push({ dateIso, weekday, blocks: kept })
   }
 

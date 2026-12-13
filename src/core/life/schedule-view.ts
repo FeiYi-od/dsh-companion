@@ -18,6 +18,7 @@
  */
 import type { Result } from '../../contracts/common.ts'
 import type { ActivityRecord, ActivityState } from '../../contracts/life-events.ts'
+import type { ScheduleDisruptionTrigger } from './dynamic-replanner.ts'
 import type { LifeEngine } from './engine.ts'
 import type { ScheduleBlock, WeekSchedule } from './schedule.ts'
 
@@ -190,6 +191,9 @@ export function blockPanelStatus(
   }
 }
 
+/** 块在阶段 4 日程流中的所处阶段。 */
+export type CalendarBlockPhase = 'planned' | 'in-progress' | 'completed' | 'replanned' | 'skipped'
+
 /** 面板要的一条日程块（字段名刻意只出现 blockId，避免与"已发生活动"混用）。 */
 export interface CalendarBlockView {
   readonly blockId: string
@@ -203,6 +207,15 @@ export interface CalendarBlockView {
   readonly description?: string
   /** 面板状态：upcoming / due / in-progress / done / failed / missed。 */
   readonly status: BlockPanelStatus
+  /** 阶段 4 生命周期：planned / in-progress / completed / replanned / skipped。 */
+  readonly phase?: CalendarBlockPhase
+  /** 计划阶段的自然打算标题（不剧透结局）。 */
+  readonly plannedTitle?: string
+  /** 结算后的实际经历摘要（仅 completed/failed 阶段填充）。 */
+  readonly actualSummary?: string
+  /** 若该块由动态重排调整过，记录中文原因与触发类型。 */
+  readonly replanReason?: string
+  readonly replanTrigger?: ScheduleDisruptionTrigger
   /** 状态原因（missed/due 时给出人话，面板直接显示）。 */
   readonly reason?: string
   /**
@@ -260,6 +273,25 @@ export function calendarBlocksFrom(
   const blocks: CalendarBlockView[] = view.blocks.map((block) => {
     const activity = engine.activity(block.blockId)
     const panel = blockPanelStatus(block, activity, engine.nowMsValue)
+    const settled = activity !== undefined && (activity.state === 'completed' || activity.state === 'failed')
+    const phase: CalendarBlockPhase =
+      activity !== undefined
+        ? settled
+          ? 'completed'
+          : activity.state === 'cancelled'
+            ? 'skipped'
+            : activity.state === 'in-progress' || activity.state === 'paused'
+              ? 'in-progress'
+              : block.replanTrigger !== undefined
+                ? 'replanned'
+                : 'planned'
+        : panel.status === 'missed'
+          ? 'skipped'
+          : block.replanTrigger !== undefined
+            ? 'replanned'
+            : 'planned'
+    const plannedTitle = block.plannedTitle ?? block.expectedOutput
+    const actualSummary = settled ? (activity.outcome?.summary ?? block.actualSummary) : undefined
     return {
       blockId: block.blockId,
       dateIso: block.dateIso,
@@ -270,6 +302,11 @@ export function calendarBlocksFrom(
       title: block.expectedOutput,
       ...(block.description === undefined ? {} : { description: block.description }),
       status: panel.status,
+      phase,
+      plannedTitle,
+      ...(actualSummary === undefined ? {} : { actualSummary }),
+      ...(block.replanReason === undefined ? {} : { replanReason: block.replanReason }),
+      ...(block.replanTrigger === undefined ? {} : { replanTrigger: block.replanTrigger }),
       ...(panel.reason === undefined ? {} : { reason: panel.reason }),
       ...(activity === undefined
         ? {}

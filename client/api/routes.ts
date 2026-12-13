@@ -96,6 +96,9 @@ export const ROUTES = {
   platformsPluginsInstallation: { path: 'platforms/plugins/installation', method: 'GET' },
   sharingHistory: { path: 'sharing/history', method: 'GET', queryKeys: ['limit'] },
   sharingCandidates: { path: 'sharing/candidates', method: 'GET', queryKeys: ['limit'] },
+  sharingWatchQueue: { path: 'sharing/watch-queue', method: 'GET' },
+  sharingWatchQueueAdd: { path: 'sharing/watch-queue/add', method: 'POST' },
+  sharingWatchQueueRemove: { path: 'sharing/watch-queue/remove', method: 'POST' },
   modelsGet: { path: 'models/get', method: 'GET' },
   // ── 外观（风格跟随人走，不跟随浏览器） ──
   appearanceGet: { path: 'appearance/get', method: 'GET' },

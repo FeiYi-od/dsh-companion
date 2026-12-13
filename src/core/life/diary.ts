@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 日记（2026-11-09）。
  *
  * ## 设定
@@ -334,6 +334,165 @@ export function truncateDiary(text: string, max = DIARY_MAX_CHARS): string {
   return window
 }
 
+/* ── 数值与遥测清洗 ─────────────────────────────────────────────────────── */
+
+/**
+ * 匹配正文中的系统内部遥测/数值/指标词。
+ *
+ * 刻意只拦「指标词 + 数值/增减」或引擎内部键名与 ID，绝不误伤正常日常数字
+ * （如「下午三点」「买了两杯咖啡」「走了 3 公里」「第 12 天」「22:18」）。
+ */
+const DIARY_TELEMETRY_PATTERNS: readonly RegExp[] = [
+  /热度\s*(?:掉了|降了|下降了?|跌了|少了|涨了|升了|回升了?|归零|清零|衰减|[+\-−±：:=]\s*\d*|\d+(?:\.\d+)?)/u,
+  /熟练度\s*(?:跨档|[+\-−±：:=]\s*\d*|掉了|降了|涨了|升了|提升了?\s*\d|达到\s*\d|\d+(?:\.\d+)?)/u,
+  /好感度\s*(?:[+\-−±：:=]\s*\d*|掉了|降了|涨了|升了|\d+(?:\.\d+)?)/u,
+  /亲近度\s*(?:[+\-−±：:=]\s*\d*|掉了|降了|涨了|升了|\d+(?:\.\d+)?)/u,
+  /(?:体力值?|精力值?|压力值?)\s*(?:[:：=]\s*)?\d+(?:\.\d+)?\s*(?:\/\s*\d+|%|→\s*\d+)/u,
+  /(?:体力值|精力值|压力值)\s*(?:[:：=+\-−±]\s*\d*|掉了|降了|涨了|升了|\d+)/u,
+  /(?:体力|精力|压力)\s*[+\-−±：:=]\s*\d+/u,
+  /睡眠债(?:\s*[:：=]?\s*\d+(?:\.\d+)?(?:\s*(?:分钟|小时|min|h|分))?|\s*[+\-−→]\s*\d*)/u,
+  /(?:资历|进度)\s*(?:[+\-−±：:=]\s*\d+|\d+(?:\.\d+)?\s*%)/u,
+  /(?:掉了|降了|跌了|涨了|升了)\s*0\.\d+/u,
+  /\b(?:effort|social|stress|heat|skill|seniority|closeness|tension)\s*[:=]/iu,
+  /\b(?:decayPerDay|sleepDebtMin)\b/iu,
+  /\bp-owner\b/iu,
+  /\bnpc-[a-z0-9_-]+\b/iu,
+]
+
+/**
+ * 检查日记正文是否泄漏了内部引擎数值或系统指标词。
+ *
+ * 命中时返回匹配到的片段，未命中返回 `undefined`。
+ */
+export function hasDiaryTelemetryLeak(text: string): string | undefined {
+  if (typeof text !== 'string' || text.length === 0) return undefined
+  for (const pattern of DIARY_TELEMETRY_PATTERNS) {
+    const match = pattern.exec(text)
+    if (match !== null) return match[0]
+  }
+  return undefined
+}
+
+/** 从一段话里安全清理所有命中系统数值/指标的句子（兜底防泄漏）。 */
+export function stripDiaryTelemetryLeaks(text: string): string {
+  const normalized = text.trim()
+  if (normalized.length === 0) return ''
+  if (hasDiaryTelemetryLeak(normalized) === undefined) return normalized
+
+  const sentences = normalized.match(/[^。！？!?\n]+[。！？!?\n]*/gu) ?? [normalized]
+  const cleanSentences = sentences.filter((sentence) => hasDiaryTelemetryLeak(sentence) === undefined)
+  const sentenceResult = cleanSentences.join('').replace(/\n{3,}/gu, '\n\n').trim()
+
+  if (sentenceResult.length >= 20 && hasDiaryTelemetryLeak(sentenceResult) === undefined) {
+    return sentenceResult
+  }
+
+  /* 全句切分后剩余太少时，退一步按分句过滤并保留其余自然描述 */
+  const rebuilt: string[] = []
+  for (const sentence of sentences) {
+    if (hasDiaryTelemetryLeak(sentence) === undefined) {
+      rebuilt.push(sentence.trim())
+      continue
+    }
+    const endingMatch = /[。！？!?]+$/u.exec(sentence.trim())
+    const ending = endingMatch?.[0] ?? '。'
+    const clauses = sentence.match(/[^，,；;。！？!?\n]+/gu) ?? []
+    const cleanClauses = clauses
+      .map((clause) => clause.trim())
+      .filter((clause) => clause.length > 0 && hasDiaryTelemetryLeak(clause) === undefined)
+    if (cleanClauses.length > 0) {
+      rebuilt.push(`${cleanClauses.join('，')}${ending}`)
+    }
+  }
+
+  let candidate = rebuilt.join('').replace(/[，,；;]+(?=[。！？!?])/gu, '').trim()
+  if (hasDiaryTelemetryLeak(candidate) === undefined) return candidate
+
+  for (const pattern of DIARY_TELEMETRY_PATTERNS) {
+    const globalPattern = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
+    candidate = candidate.replace(globalPattern, '')
+  }
+  candidate = candidate.replace(/[（(]\s*[）)]/gu, '').replace(/\s{2,}/gu, ' ').trim()
+  return hasDiaryTelemetryLeak(candidate) === undefined ? candidate : ''
+}
+
+/** 剥离行内附带的 `(effort:... social:...)` / `（effort:...）` 等遥测括号标签。 */
+function stripInlineTelemetryTags(text: string): string {
+  return text
+    .replace(/[（(]\s*(?:effort|social|stress|heat|skill|seniority|closeness|tension)\s*:[^）)]*[）)]/giu, '')
+    .replace(/\b(?:effort|social|stress)\s*:\s*\S+/giu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+/**
+ * 清洗单条日记事件素材：
+ * - 将「没碰，热度 -0.3」「熟练度跨档」等内部结算条目自然化为真人感受线索；
+ * - 剔除纯引擎指标/内部 ID（体力 79/100、睡眠债 155 分钟、p-owner、npc-xxx 等）；
+ * - 正常日常数字（如「下午三点」「走了 3 公里」）原样保留。
+ */
+export function sanitizeDiaryEvent(raw: string): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const stripped = stripInlineTelemetryTags(raw)
+  if (stripped.length === 0) return undefined
+
+  /* 兴趣自然冷却 → 自然感受线索（绝不含数字或系统词） */
+  const coolingTopicMatch = /^(.+?)[：:]\s*没碰[，,]?\s*热度\s*[-–−]?\s*\d+(?:\.\d+)?$/u.exec(stripped)
+  if (coolingTopicMatch !== null) {
+    const topic = coolingTopicMatch[1]?.trim()
+    if (topic && hasDiaryTelemetryLeak(topic) === undefined) {
+      return `${topic}这两天一直没顾上碰，手生了点，也没前阵子那么上头了`
+    }
+    return '这两天一直没顾上碰这件事，手生了点，也没前阵子那么上头了'
+  }
+  if (/没碰.*热度/u.test(stripped) || /热度\s*(?:[-–−]\s*\d|掉了|降了|下降|跌了|衰减)/u.test(stripped)) {
+    return '这两天一直没顾上碰这件事，手生了点，也没前阵子那么上头了'
+  }
+  if (/^没碰[，,]?\s*但这个不会降温$/u.test(stripped)) {
+    return '今天一直没顾上碰这件事，不过心里还惦记着'
+  }
+
+  /* 熟练度变化 / 跨档 → 自然手感线索 */
+  if (/熟练度\s*跨档/u.test(stripped) || /熟练度\s*[+＋]\s*\d*/u.test(stripped) || /熟练度(?:涨了|升了|提升)/u.test(stripped)) {
+    return '手头那件事越做越顺手了，摸出了点新的门道'
+  }
+
+  /* 热度回升 → 自然兴致线索 */
+  if (/热度\s*(?:[+＋]\s*\d*|回升|涨了|升了)/u.test(stripped)) {
+    return '做着做着又有点上头了，兴致比前两天高'
+  }
+
+  /* 结算层裸分钟数或触发器日志 → 自然线索或过滤 */
+  if (/^这天做了\s*\d+\s*分钟$/u.test(stripped)) {
+    return '今天抽空专心做了会儿手头喜欢的事'
+  }
+  if (/^见了\s*\d+\s*分钟$/u.test(stripped)) {
+    return '今天和熟人碰了面，待了一阵'
+  }
+  if (/^触发条件满足/u.test(stripped)) {
+    return undefined
+  }
+
+  /* 任何残留的系统指标、内部 ID 或遥测播报直接过滤 */
+  if (hasDiaryTelemetryLeak(stripped) !== undefined) return undefined
+  if (/(?:^|\s)(?:体力|精力|压力)\s+\d+(?:\.\d+)?(?:\s|$)/u.test(stripped)) return undefined
+
+  return stripped
+}
+
+/** 批量清洗并去重日记事件列表。 */
+export function sanitizeDiaryEvents(events: readonly string[]): readonly string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const raw of events) {
+    const clean = sanitizeDiaryEvent(raw)
+    if (clean === undefined || seen.has(clean)) continue
+    seen.add(clean)
+    out.push(clean)
+  }
+  return out
+}
+
 /* ── 提示词 ─────────────────────────────────────────────────────────────── */
 
 /**
@@ -403,13 +562,14 @@ export function buildDiaryPrompt(input: {
 }): string {
   const [year = '', month = '', day = ''] = input.date.split('-')
   const head = `${year}年${String(Number(month))}月${String(Number(day))}日 ${weekdayOf(input.date)} ${input.weather} 第${String(input.dayNumber)}天`
+  const events = sanitizeDiaryEvents(input.events)
   const moments = ownerMomentsOf(input.ownerMoments)
   const timeParts = isWrittenAt(input.writtenAt)
     ? `此刻写作时间：${input.writtenAt} · 当日天气：${input.weather}`
     : `当日天气：${input.weather}`
 
   const lengthRule =
-    input.events.length === 0 && moments.length === 0
+    events.length === 0 && moments.length === 0
       ? `5. 今天素材很少，可以写短一些，别为了凑字硬编 —— 真实比长度重要；无论如何不要超过 ${String(DIARY_MAX_CHARS)} 字`
       : `5. 篇幅目标 ${String(DIARY_TARGET_MIN_CHARS)}–${String(DIARY_TARGET_MAX_CHARS)} 字：把具体的瞬间写够，但不要注水；当天素材实在少时允许写短，无论如何不要超过 ${String(DIARY_MAX_CHARS)} 字`
 
@@ -422,7 +582,7 @@ export function buildDiaryPrompt(input: {
     timeParts,
     '',
     '今天发生了什么（按时间顺序）：',
-    input.events.length > 0 ? input.events.map((e) => `· ${e}`).join('\n') : '· （今天没什么特别的生活记录可引用）',
+    events.length > 0 ? events.map((e) => `· ${e}`).join('\n') : '· （今天没什么特别的生活记录可引用）',
     '',
     '你的表达习惯：',
     input.style,
@@ -439,6 +599,7 @@ export function buildDiaryPrompt(input: {
       ? `8. 可以自然地带上此刻的时段（${input.writtenAt} 前后，比如夜深了、黄昏的余光、刚吃过晚饭）和当天天气（${input.weather}）带来的心情，一句两句话就够；不合适就不写，不要硬塞，更不要写成天气播报或时间记录`
       : `8. 可以自然地带上当天天气（${input.weather}）带来的心情，一句两句话就够；不合适就不写，不要硬塞，更不要写成天气播报`,
     '9. 别写假大空的词：别写「心里涌起一阵温暖/失落」「空气里弥漫着」「某种难以言喻的」「指尖发凉」，也别用「不是……而是……」「仿佛」和排比句。与其说自己很开心或很累，不如直接写当时看见了什么、手边在干嘛、脑子里蹦出哪句念头。写完就停，别在结尾强行升华或写人生感悟',
+    '10. 严禁出现任何系统内部数值、指标词或量化增减（热度、熟练度、好感度、体力值、精力值、睡眠债、压力值、掉了 0.3 等），只能用真人的体感与心情表达',
     '',
   ]
 
@@ -457,7 +618,7 @@ export function buildDiaryPrompt(input: {
   }
 
   lines.push(
-    moments.length > 0 || input.events.length > 0
+    moments.length > 0 || events.length > 0
       ? `只有当素材里确实发生了互动，才在日记里提到${input.ownerName}；没有素材就不要假装今天和${input.ownerName}有过交流。`
       : `今天没有和${input.ownerName}互动的素材，不要假装今天有过交流。`,
     '',

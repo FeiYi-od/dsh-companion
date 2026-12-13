@@ -417,6 +417,267 @@ test('脚本围栏提取和离线语法验收保留安全限制并提供具体�
   assert.match(diagnoseCreativeArtifact('game', html('document.write("text");')) ?? '', /^restricted-api:/u)
 })
 
+test('NAS 真实边界回归：业务属性、正则、多行模板与字典下标通过，危险调用返回中文诊断', () => {
+  const safeScript = [
+    'const TIME_RE = /^\\d{2}:\\d{2}$/;',
+    'const CODE_RE = /[a-z]+\\/[0-9]+/gi;',
+    'const row = { action: "assign", shift: "早班" };',
+    'const item = { open: true };',
+    'const entry = { src: "值班表-A" };',
+    'const obj = { href: "#dock-2" };',
+    'const cfg = { write: (line) => line.trim() };',
+    'const req = { history: ["08:00"] };',
+    'const groups = {};',
+    'const counts = {};',
+    'const arr = ["08:00", "12:00", "16:00"];',
+    'const key = "早班";',
+    'const lamp = "east";',
+    'item.open = false;',
+    'req.history.push(arr[0]);',
+    'groups[key] = (groups[key] ?? 0) + 1;',
+    'counts[lamp] = (counts[lamp] ?? 0) + 1;',
+    'for (const [key, total] of Object.entries(groups)) {',
+    '  console.log(key, total);',
+    '}',
+    'for (let i = 0; i < arr.length - 1; i++) {',
+    '  if (TIME_RE.test(arr[i]) && CODE_RE.test("dock/12")) {',
+    '    const nextSlot = arr[i + 1];',
+    '    const note = cfg.write(`动作：${row.action} 来源：${entry.src} 锚点：${obj.href}\\n下一班：${nextSlot}\\n累计：${groups[key]}/${counts[lamp]}`);',
+    '    console.log(note, item.open, req.history.length);',
+    '  }',
+    '}',
+  ].join('\n')
+  assert.equal(diagnoseCreativeArtifact('script', safeScript), undefined)
+  assert.deepEqual(validateCreativeArtifact('script', safeScript), { body: safeScript, filename: 'draft.mjs' })
+
+  const safeHtml = [
+    '<!doctype html>',
+    '<html lang="zh-CN">',
+    '<head><meta charset="utf-8"><title>潮汐灯阵</title></head>',
+    '<body>',
+    '  <canvas id="board" width="250" height="250"></canvas>',
+    '  <div id="hud"></div>',
+    '  <script>',
+    '    const canvas = document.getElementById("board");',
+    '    const ctx = canvas.getContext("2d");',
+    '    const hud = document.getElementById("hud");',
+    '    const btn = document.createElement("button");',
+    '    const grid = [[1, 0], [0, 1]];',
+    '    const counts = { north: 1 };',
+    '    const lamp = "north";',
+    '    let cursor = 0;',
+    '    btn.textContent = `点亮：${grid[0][0] + counts[lamp]}`;',
+    '    hud.append(btn);',
+    '    window.addEventListener("keydown", (event) => {',
+    '      if (event.key === "ArrowRight") cursor = (cursor + 1) % 2;',
+    '      ctx.fillRect(cursor * 50, 0, 40, 40);',
+    '      btn.textContent = `坐标：${cursor}\n灯数：${grid[0][cursor]}`;',
+    '    });',
+    '  </script>',
+    '</body>',
+    '</html>',
+  ].join('\n')
+  const game = validateCreativeArtifact('game', safeHtml)
+  assert.ok(game)
+  assert.equal(game.filename, 'game.html')
+  assert.match(game.body, /<meta http-equiv="Content-Security-Policy"[^>]*connect-src 'none'/u)
+  assert.deepEqual(validateCreativeArtifact('game', game.body), game)
+
+  const dangerousCases: readonly [string, RegExp][] = [
+    ['fetch("/api/list");', /^restricted-api:.*fetch/u],
+    ['eval("1 + 1");', /^restricted-api:.*eval/u],
+    ['const fn = Function("return 1"); console.log(fn());', /^restricted-api:.*Function/u],
+    ['window.open("other.html");', /^restricted-api:.*window/u],
+    ['const el = document.getElementById("hud"); el.innerHTML = "<b>hi</b>";', /^restricted-api:.*innerHTML/u],
+    ['document.write("<p>hi</p>");', /^restricted-api:.*document/u],
+    ['const obj = {}; console.log(obj["__proto__"]);', /^computed-member:.*__proto__/u],
+    ['const k = "location"; console.log(window[k]);', /^restricted-api:.*window/u],
+    ['import mod from "node:path"; console.log(mod);', /^restricted-api:.*import/u],
+    ['const mod = require("node:path"); console.log(mod);', /^restricted-api:.*require/u],
+  ]
+  for (const [snippet, expected] of dangerousCases) {
+    assert.equal(validateCreativeArtifact('script', snippet), undefined, snippet)
+    const reason = diagnoseCreativeArtifact('script', snippet)
+    assert.ok(reason, snippet)
+    assert.match(reason, expected, snippet)
+    assert.match(reason, /[\u4e00-\u9fff]/u, snippet)
+  }
+
+  const wrapGame = (snippet: string) =>
+    '<!doctype html><html><head><title>测试</title></head><body><div id="hud"></div><script>' + snippet + '</script></body></html>'
+  for (const [snippet, expected] of dangerousCases.slice(0, 8)) {
+    const html = wrapGame(snippet)
+    assert.equal(validateCreativeArtifact('game', html), undefined, snippet)
+    const reason = diagnoseCreativeArtifact('game', html)
+    assert.ok(reason, snippet)
+    assert.match(reason, expected, snippet)
+    assert.match(reason, /[\u4e00-\u9fff]/u, snippet)
+  }
+})
+
+test('harbor-toolbox 真实风格班表脚本可通过运行期校验并保存，含危险调用时拒存', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const harborScript = [
+    'const SHIFT_TIME = /^\\d{2}:\\d{2}$/;',
+    'const BERTH_CODE = /[a-z]+\\/[0-9]+/gi;',
+    '',
+    'export function buildHarborRoster(rows, cfg, req) {',
+    '  const groups = {};',
+    '  const counts = {};',
+    '  const slots = [];',
+    '  for (const row of rows) {',
+    '    if (row.action === "skip" || !row.item.open) continue;',
+    '    if (!SHIFT_TIME.test(row.time) || !BERTH_CODE.test(row.code)) continue;',
+    '    const key = row.shift;',
+    '    const lamp = row.lamp;',
+    '    groups[key] = (groups[key] ?? 0) + 1;',
+    '    counts[lamp] = (counts[lamp] ?? 0) + 1;',
+    '    slots.push({ time: row.time, src: row.entry.src, href: row.obj.href });',
+    '  }',
+    '  const transitions = [];',
+    '  for (let i = 0; i < slots.length - 1; i++) {',
+    '    transitions.push(`${slots[i].time}->${slots[i + 1].time}`);',
+    '  }',
+    '  const report = `港湾班表汇总（${cfg.write ? "可归档" : "只读"}）',
+    '历史班次：${req.history.length}',
+    '衔接片段：${transitions.join(" / ") || "无"}',
+    '锚点：${slots[0]?.href ?? "#none"} | 来源：${slots[0]?.src ?? "默认值班"}`;',
+    '  return { report, groups, counts };',
+    '}',
+    '',
+    'const sample = buildHarborRoster([',
+    '  { action: "duty", shift: "早潮", lamp: "red", time: "06:30", code: "berth/01", item: { open: true }, entry: { src: "东码头" }, obj: { href: "#b1" } },',
+    '  { action: "duty", shift: "午潮", lamp: "amber", time: "12:15", code: "berth/02", item: { open: true }, entry: { src: "西码头" }, obj: { href: "#b2" } },',
+    '], { write: true }, { history: ["05:00"] });',
+    'console.log(sample.report);',
+  ].join('\n')
+  const marker = '```'
+  const runs = createCreativeRuns(db, {
+    now: () => instant,
+    async write() {
+      return { ok: true, title: '港湾班表工具', body: `${marker}mjs\n${harborScript}\n${marker}`, model: 'fixture-writer' }
+    },
+  })
+  const project = { ...input.project, projectId: 'harbor-toolbox', title: '港湾工具箱', artifactKind: 'script' as const, maxArtifactBytes: 16_384 }
+  const saved = await runs.run({ ...input, project })
+  assert.equal(saved.state, 'written')
+  assert.ok('work' in saved)
+  assert.equal(saved.work.artifactKind, 'script')
+  assert.equal(saved.work.filename, 'draft.mjs')
+  assert.equal(saved.work.body, harborScript)
+
+  const unsafeRuns = createCreativeRuns(db, {
+    now: () => instant,
+    async write() {
+      return { ok: true, body: harborScript + '\nfetch("local.json");' }
+    },
+  })
+  const rejected = await unsafeRuns.run({ ...input, blockId: 'writing-unsafe', project })
+  assert.deepEqual(rejected, { state: 'failed' })
+  assert.equal(unsafeRuns.recent(input.identity).length, 1)
+})
+
+test('tide-game-corner 真实风格 5x5 HTML 小游戏过审落库并自动注入 CSP_META', async (t) => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  const gameHtml = [
+    '<!doctype html>',
+    '<html lang="zh-CN">',
+    '<head>',
+    '  <meta charset="utf-8">',
+    '  <title>潮汐灯阵 5×5</title>',
+    '  <style>',
+    '    body { font-family: sans-serif; margin: 16px; background: #0f172a; color: #e2e8f0; }',
+    '    canvas { border: 2px solid #38bdf8; display: block; margin-bottom: 12px; }',
+    '  </style>',
+    '</head>',
+    '<body>',
+    '  <main>',
+    '    <h1>潮汐灯阵 5×5</h1>',
+    '    <canvas id="tide-canvas" width="250" height="250"></canvas>',
+    '    <div id="toolbar"></div>',
+    '    <p id="status"></p>',
+    '  </main>',
+    '  <script>',
+    '    const SIZE = 5;',
+    '    const canvas = document.getElementById("tide-canvas");',
+    '    const ctx = canvas.getContext("2d");',
+    '    const statusEl = document.getElementById("status");',
+    '    const toolbar = document.getElementById("toolbar");',
+    '    const resetBtn = document.createElement("button");',
+    '    resetBtn.type = "button";',
+    '    resetBtn.textContent = "重新布灯";',
+    '    toolbar.append(resetBtn);',
+    '    const grid = Array.from({ length: SIZE }, (_, r) => Array.from({ length: SIZE }, (_, c) => (r + c) % 2));',
+    '    const counts = { lit: 0, dark: 0 };',
+    '    const cells = [{ row: 0, col: 0 }];',
+    '    let cursorRow = 0;',
+    '    let cursorCol = 0;',
+    '    let moves = 0;',
+    '    function toggle(r, c) {',
+    '      const dirs = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];',
+    '      for (const d of dirs) {',
+    '        const nr = r + d[0];',
+    '        const nc = c + d[1];',
+    '        if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE) grid[nr][nc] = grid[nr][nc] ? 0 : 1;',
+    '      }',
+    '      moves += 1;',
+    '      draw();',
+    '    }',
+    '    function draw() {',
+    '      counts.lit = 0;',
+    '      counts.dark = 0;',
+    '      ctx.clearRect(0, 0, 250, 250);',
+    '      for (let r = 0; r < SIZE; r++) {',
+    '        for (let c = 0; c < SIZE; c++) {',
+    '          const key = grid[r][c] ? "lit" : "dark";',
+    '          counts[key] += 1;',
+    '          ctx.fillStyle = grid[r][c] ? "#facc15" : "#1e293b";',
+    '          ctx.fillRect(c * 50 + 4, r * 50 + 4, 42, 42);',
+    '          if (r === cursorRow && c === cursorCol) {',
+    '            ctx.strokeStyle = "#38bdf8";',
+    '            ctx.strokeRect(c * 50 + 2, r * 50 + 2, 46, 46);',
+    '          }',
+    '        }',
+    '      }',
+    '      const anchor = cells[0].row;',
+    '      statusEl.textContent = `步数：${moves} | 亮灯：${counts["lit"]}\\n暗灯：${counts["dark"]} | 起点行：${anchor}`;',
+    '    }',
+    '    window.addEventListener("keydown", (event) => {',
+    '      if (event.key === "ArrowUp") cursorRow = (cursorRow + SIZE - 1) % SIZE;',
+    '      else if (event.key === "ArrowDown") cursorRow = (cursorRow + 1) % SIZE;',
+    '      else if (event.key === "ArrowLeft") cursorCol = (cursorCol + SIZE - 1) % SIZE;',
+    '      else if (event.key === "ArrowRight") cursorCol = (cursorCol + 1) % SIZE;',
+    '      else if (event.key === "Enter" || event.key === " ") toggle(cursorRow, cursorCol);',
+    '      draw();',
+    '    });',
+    '    resetBtn.addEventListener("click", () => { moves = 0; draw(); });',
+    '    draw();',
+    '  </script>',
+    '</body>',
+    '</html>',
+  ].join('\n')
+  const runs = createCreativeRuns(db, {
+    now: () => instant,
+    async write() {
+      return { ok: true, title: '潮汐灯阵 5×5', body: gameHtml, model: 'fixture-writer' }
+    },
+  })
+  const project = { ...input.project, projectId: 'tide-game-corner', title: '潮汐游戏角', artifactKind: 'game' as const, maxArtifactBytes: 16_384 }
+  const saved = await runs.run({ ...input, project })
+  assert.equal(saved.state, 'written')
+  assert.ok('work' in saved)
+  assert.equal(saved.work.artifactKind, 'game')
+  assert.equal(saved.work.filename, 'game.html')
+  assert.equal(saved.work.body.match(/Content-Security-Policy/gu)?.length, 1)
+  assert.match(saved.work.body, /<head><meta http-equiv="Content-Security-Policy" content="default-src 'none';/u)
+  assert.deepEqual(validateCreativeArtifact('game', saved.work.body, 16_384), {
+    body: saved.work.body,
+    filename: 'game.html',
+  })
+})
+
 test('创作路由校验请求参数，设置写入要求已验证的主人会话与 CSRF', async () => {
   const deps: PanelRouteDeps = {
     auth: { allowedOrigins: [], roleOfSession: (id) => id === 'owner' ? 'owner' : 'guest' },

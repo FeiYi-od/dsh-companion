@@ -110,7 +110,9 @@ ame` 在
     readonly onChange?: (event: ChangeEvent<globalThis.HTMLInputElement>) => void
     readonly onKeyDown?: (event: globalThis.KeyboardEvent) => void
     readonly onKeyUp?: (event: globalThis.KeyboardEvent) => void
+    readonly onDragEnter?: (event: globalThis.DragEvent) => void
     readonly onDragOver?: (event: globalThis.DragEvent) => void
+    readonly onDragLeave?: (event: globalThis.DragEvent) => void
     readonly onDrop?: (event: globalThis.DragEvent) => void
     readonly onFocus?: (event: SyntheticEvent<Element>) => void
     readonly onBlur?: (event: SyntheticEvent<Element>) => void

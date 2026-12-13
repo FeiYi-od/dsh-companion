@@ -43,7 +43,17 @@ export type { DayBlockOutcome, DayRunSummary } from './day-runner.ts'
 
 // 日程视图（task-51）：本地日期归组、跨周状态、块与活动的关联
 export { blockPanelStatus, blocksForDate, calendarActivityLinkage, calendarBlocksFrom, localDateKey, localDateKeyOf, scheduleCoverage, shiftWeekSchedule, weekScopedBlockId } from './schedule-view.ts'
-export type { BlockPanelStatus, CalendarBlockView, CalendarDayView, ScheduleDayView } from './schedule-view.ts'
+export type { BlockPanelStatus, CalendarBlockPhase, CalendarBlockView, CalendarDayView, ScheduleDayView } from './schedule-view.ts'
 
 export { synthesizeWeek, parsePracticeFrequency } from './schedule-synth.ts'
 export type { ScheduleSynthInput, ScheduleSynthResult, SynthBlock, SynthDay, BlockProvenance } from './schedule-synth.ts'
+
+export { realizeBlockOutcome, replanRemainingDay } from './dynamic-replanner.ts'
+export type {
+  RealizeBlockContext,
+  RealizedBlockOutcome,
+  ReplanRemainingDayInput,
+  ReplanResult,
+  ScheduleDisruptionEvent,
+  ScheduleDisruptionTrigger,
+} from './dynamic-replanner.ts'

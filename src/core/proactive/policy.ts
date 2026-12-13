@@ -19,6 +19,16 @@
 import type { ProactiveGate } from '../../contracts/life-events.ts'
 import { shouldSendSituationalGreeting, weightedShareScore, type GreetingKind } from './sharing-score.ts'
 
+/** 发现类分享的可选上下文元数据（供拟人化文案组装使用）。 */
+export interface ProactiveShareMeta {
+  readonly title?: string
+  readonly source?: string
+  readonly fromOwnerLink?: boolean
+  readonly ownerNote?: string
+  readonly keyPoints?: readonly string[]
+  readonly relatedKnowledge?: readonly string[]
+}
+
 /** 候选分享。 */
 export interface ProactiveCandidate {
   /** 投递意图键：同一受众 + 同一批素材 → 同键（去重用）。 */
@@ -29,6 +39,7 @@ export interface ProactiveCandidate {
   readonly materialIds: readonly string[]
   /** Untrusted public material for rewriting a discovery into a message. */
   readonly discoveryText?: string
+  readonly shareMeta?: ProactiveShareMeta
   readonly sharingDesire?: number
   readonly shareValue?: number
   readonly greeting?: GreetingKind

@@ -4,7 +4,7 @@ import { creativeArtifactByteLimit, creativeArtifactPrompt, creativeKindOf, diag
 import type { CreativeArtifactKind, CreativeProject } from '../../core/life/creative-plan.ts'
 import { raceAgainstAbort, withTimeout } from './model-fallback.ts'
 import { redactText } from '../../security/index.ts'
-import { creativeCallCost } from './creative-writer.ts'
+import { CREATIVE_CALL_TIMEOUT_MS, creativeCallCost, creativeOutputLimit } from './creative-writer.ts'
 
 export const MIN_PER_RUN_TOKEN_LIMIT = 4_000
 export const DEFAULT_PER_RUN_TOKEN_LIMIT = 24_000
@@ -53,7 +53,8 @@ const DEFAULT_TOKEN_BUDGET = 65_536
 const MAX_TOKEN_BUDGET = 1_000_000
 const PREVIOUS_PROSE_CHARS = 6_000
 const PREVIOUS_CODE_CHARS = 16_000
-const DEFAULT_TIMEOUT_MS = 90_000
+// A truncated draft can need a second full request. The lease covers both plus time to validate and save.
+const DEFAULT_TIMEOUT_MS = 2 * CREATIVE_CALL_TIMEOUT_MS + 15_000
 const DEFAULT_RETRY_MS = 15 * 60_000
 
 const WORK_RULES = [
@@ -361,7 +362,7 @@ export function createCreativeRuns(db: DatabaseSync, options: {
     const token = job?.jobId ?? randomUUID()
     const attemptAt = Math.max(input.nowMs, now())
     const kind = creativeKindOf(project)
-    const maxArtifactBytes = creativeArtifactByteLimit(project)
+    const maxArtifactBytes = creativeArtifactByteLimit(project, 'generation')
     const configuredBudget = job?.tokenLimit ?? Math.floor(project.tokenBudget ?? DEFAULT_TOKEN_BUDGET)
     if (!Number.isFinite(configuredBudget) || configuredBudget < MAX_ATTEMPTS) return { state: 'failed' }
     const tokenBudget = Math.min(MAX_TOKEN_BUDGET, configuredBudget)
@@ -395,9 +396,13 @@ export function createCreativeRuns(db: DatabaseSync, options: {
       previous: priorDraft(previous, kind),
     }
     let user = JSON.stringify(context)
-    if (job !== undefined) {
-      const budget = reserved.attemptTokenBudget
-      const contextLimit = budget - Math.min(2048, Math.floor(budget / 4))
+    const { attemptTokenBudget } = reserved
+    const maxTokens = Math.min(attemptTokenBudget, creativeOutputLimit(kind))
+    // Leave space for a complete replacement even when the previous draft is large.
+    const contextLimit = attemptTokenBudget - Math.min(maxTokens, Math.max(
+      Math.floor(attemptTokenBudget / 4), attemptTokenBudget - 6_000,
+    ))
+    if (job !== undefined || creativeCallCost({ system, user }, 0) > contextLimit) {
       const compactSystem = isCode(kind)
         ? '写可独立使用的离线作品。禁用联网、文件、进程、工具和动态执行。'
         : '写原创正文，首行为标题，空一行后写正文。保持角色、世界和情节连续。'
@@ -412,14 +417,14 @@ export function createCreativeRuns(db: DatabaseSync, options: {
       const makeUser = (contextChars: number, draftChars: number) => JSON.stringify({
         project: { ...context.project, purpose: context.project.purpose.slice(0, contextChars),
           ...(contextChars === 0 ? { format: undefined, sessionMinutes: undefined } : {}) },
-        mode: job.mode, chapter, maxArtifactBytes,
+        mode: job?.mode, chapter, maxArtifactBytes,
         character: context.character.slice(0, contextChars) || undefined,
         world: context.world.slice(0, contextChars) || undefined,
         chapterOutline: context.chapterOutline?.slice(0, contextChars) || undefined,
         previous: priorDraft(previous, kind, draftChars),
       })
       let contextChars = 3000
-      let draftChars = previousChars
+      let draftChars = job === undefined ? Math.min(previousChars, isCode(kind) ? PREVIOUS_CODE_CHARS : PREVIOUS_PROSE_CHARS) : previousChars
       user = makeUser(contextChars, draftChars)
       while (creativeCallCost({ system, user }, 0) > contextLimit && (contextChars > 0 || draftChars > 0)) {
         if (contextChars > 0) contextChars = contextChars > 128 ? Math.floor(contextChars / 2) : 0
@@ -431,8 +436,6 @@ export function createCreativeRuns(db: DatabaseSync, options: {
     let draft: ReturnType<typeof draftOf>
     let reason = '模型未返回完整合规的稿件'
     try {
-      const { attemptTokenBudget } = reserved
-      const maxTokens = Math.min(attemptTokenBudget, isCode(kind) ? 12_288 : 4096)
       update('calling-model')
       const requested = Promise.resolve().then((): CreativeWriteResult | Promise<CreativeWriteResult> =>
         signal.aborted ? { ok: false, reason: '模型调用超时或中断' } : options.write({

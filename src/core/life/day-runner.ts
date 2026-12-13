@@ -44,6 +44,8 @@ export interface DayBlockOutcome {
   readonly status: 'ran' | 'skipped'
   readonly activityState?: string
   readonly reason?: string
+  /** 到点结算后实时推演出的真实经历摘要（未到点块为 undefined）。 */
+  readonly summary?: string
 }
 
 /** 一天的执行汇总。 */
@@ -77,7 +79,15 @@ export interface DayRunSummary {
 export function runDay(
   engine: LifeEngine,
   dateIso: string,
-  options: { readonly offsetLabel?: string; readonly stopAfter?: number; readonly untilIso?: string } = {}
+  options: {
+    readonly offsetLabel?: string
+    readonly stopAfter?: number
+    readonly untilIso?: string
+    readonly weather?: string
+    readonly recentOwnerTopic?: string
+    readonly pendingSharedLinkTitle?: string
+    readonly recentHighlights?: readonly string[]
+  } = {}
 ): DayRunSummary {
   const offsetLabel = options.offsetLabel ?? '+08:00'
   // `untilIso`（m21）：**跑到此刻为止**，而不是"跑完一整天 + 推到次日 08:00"。
@@ -116,6 +126,7 @@ export function runDay(
 
   const blocks = [...view.blocks].sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso))
   const limit = options.stopAfter === undefined ? blocks.length : Math.min(blocks.length, options.stopAfter)
+  const highlights: string[] = [...(options.recentHighlights ?? [])]
 
   for (const block of blocks.slice(0, limit)) {
     const startMs = Date.parse(block.startIso)
@@ -203,7 +214,13 @@ export function runDay(
       block.blockId,
       // 截止只沿块的实时写入路径传给 start/complete/fail；完整耗能不变，
       // 只封顶时钟与派生时间戳（旧版会让时钟超前 188 分钟）。
-      untilMs === undefined ? {} : { untilMs }
+      {
+        ...(untilMs === undefined ? {} : { untilMs }),
+        ...(options.weather === undefined ? {} : { weather: options.weather }),
+        ...(options.recentOwnerTopic === undefined ? {} : { recentOwnerTopic: options.recentOwnerTopic }),
+        ...(options.pendingSharedLinkTitle === undefined ? {} : { pendingSharedLinkTitle: options.pendingSharedLinkTitle }),
+        ...(highlights.length === 0 ? {} : { recentHighlights: highlights }),
+      }
     )
     if (!result.ok) {
       skipped.push({ blockId: block.blockId, placeId: block.placeId, status: 'skipped', reason: result.error.message })
@@ -219,7 +236,18 @@ export function runDay(
       })
       continue
     }
-    ran.push({ blockId: block.blockId, placeId: block.placeId, status: 'ran', activityState: result.value.state })
+    const summaryText = result.value.outcome?.summary
+    if (summaryText !== undefined && summaryText.trim() !== '') {
+      highlights.push(summaryText)
+      if (highlights.length > 8) highlights.shift()
+    }
+    ran.push({
+      blockId: block.blockId,
+      placeId: block.placeId,
+      status: 'ran',
+      activityState: result.value.state,
+      ...(summaryText === undefined ? {} : { summary: summaryText }),
+    })
   }
 
   // 收尾推进：

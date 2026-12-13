@@ -1,6 +1,6 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createFixturePersona } from './synthetic-persona.ts'
-﻿import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -57,7 +57,7 @@ test('reply matching recognizes a distinctive topic in a shorter paraphrase', ()
 
 test('proactive tick prioritizes a saved same-day news discovery and delivers its real material once', async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'dsh-discovery-tick-'))
-  const personaDir = join(dataDir, 'test-persona')
+  const personaDir = join(dataDir, 'persona')
   createFixturePersona(personaDir)
   const priorOwner = process.env['DSH_COMPANION_OWNER_UIN']
   process.env['DSH_COMPANION_OWNER_UIN'] = '123456'
@@ -76,7 +76,8 @@ test('proactive tick prioritizes a saved same-day news discovery and delivers it
     browseNews: async () => [], browseZhihu: async () => [], browseXiaoheihe: async () => [], browseStudy: async () => [],
   })
   try {
-    const identity = JSON.stringify(runtime.identityIds())
+    const persona = JSON.parse(readFileSync(join(personaDir, 'character.json'), 'utf8'))
+    const identity = JSON.stringify({ personaId: persona.characterId, worldId: persona.worldId })
     const db = new DatabaseSync(join(dataDir, 'companion.db'))
     try {
       const runs = createScheduledBrowseRuns(db, 'news', async () => [news])
@@ -100,7 +101,7 @@ test('proactive tick prioritizes a saved same-day news discovery and delivers it
 
 test('the host holds during an owner turn and retires a discovery after the reply mentions it', async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'dsh-discovery-chat-'))
-  const personaDir = join(dataDir, 'test-persona')
+  const personaDir = join(dataDir, 'persona')
   createFixturePersona(personaDir)
   const ctx = new Context()
   new SystemPrompt(ctx, {})
@@ -121,7 +122,8 @@ test('the host holds during an owner turn and retires a discovery after the repl
     },
   })
   t.after(() => { runtime.dispose(); rmSync(dataDir, { recursive: true, force: true }) })
-  const identity = JSON.stringify(runtime.identityIds())
+  const persona = JSON.parse(readFileSync(join(personaDir, 'character.json'), 'utf8'))
+  const identity = JSON.stringify({ personaId: persona.characterId, worldId: persona.worldId })
   const db = new DatabaseSync(runtime.dbPath)
   let id: string
   try {
@@ -171,4 +173,38 @@ test('the host holds during an owner turn and retires a discovery after the repl
   const after = runtime.proactiveTick({ nowMs: clock })
   assert.ok(after.deliveries.every(({ discoveryText }) => !discoveryText?.includes(news.title)))
   await setImmediate()
+})
+
+test('discoveryShareCandidate supports fromOwnerLink, ownerNote, keyPoints, and relatedKnowledge without breaking queue delivery', () => {
+  const atIso = new Date(nowMs - 60_000).toISOString()
+  const candidate = discoveryShareCandidate({
+    dateKey,
+    atIso,
+    title: '为什么手工浆糊修旧书会发脆',
+    url: 'https://example.com/archive/paste-aging?utm_source=chat',
+    source: '博物馆修复笔记',
+    kind: 'study',
+    fromOwnerLink: true,
+    ownerNote: '你前两天不是说想试试低浓度的麦淀粉浆糊吗，帮我看看这篇靠不靠谱',
+    keyPoints: ['浓度过高干燥后会拉扯脆弱纸张', '陈年纸张需先测酸碱度再定浆糊配比'],
+    relatedKnowledge: ['河畔小城博物馆修补原则：最小干预，可逆为先'],
+  }, target, nowMs)
+
+  assert.ok(candidate)
+  assert.ok(candidate.shareValue !== undefined && candidate.shareValue > 0.5)
+  assert.match(candidate.discoveryText ?? '', /你之前发我的/u)
+  assert.match(candidate.discoveryText ?? '', /麦淀粉浆糊/u)
+  assert.doesNotMatch(candidate.discoveryText ?? '', /^刚从/u)
+  assert.equal(candidate.shareMeta?.fromOwnerLink, true)
+  assert.equal(candidate.shareMeta?.keyPoints?.length, 2)
+  assert.equal(candidate.shareMeta?.relatedKnowledge?.length, 1)
+
+  const queue = new ProactiveQueue(DEFAULT_POLICY)
+  const accepted = queue.enqueue(candidate, nowMs)
+  assert.ok(accepted.ok && accepted.value.queued)
+  const tick = queue.tick({ nowMs, dayKey: dateKey, localMinuteOfDay: 1200, quietHours: false })
+  assert.ok(tick.ok)
+  assert.equal(tick.value.deliveries.length, 1)
+  assert.equal(tick.value.deliveries[0]?.shareMeta?.fromOwnerLink, true)
+  assert.match(tick.value.deliveries[0]?.shareMeta?.ownerNote ?? '', /麦淀粉浆糊/u)
 })

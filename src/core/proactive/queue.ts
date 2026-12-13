@@ -16,7 +16,7 @@
  */
 import type { Result } from '../../contracts/common.ts'
 import type { ProactiveGate } from '../../contracts/life-events.ts'
-import { decideDelivery, scoreProactiveCandidate, type ProactiveCandidate, type ProactiveDecision, type ProactivePolicyConfig } from './policy.ts'
+import { decideDelivery, scoreProactiveCandidate, type ProactiveCandidate, type ProactiveDecision, type ProactivePolicyConfig, type ProactiveShareMeta } from './policy.ts'
 
 /** 队列内部候选（带入队时间与过期时刻）。 */
 export interface QueuedCandidate extends ProactiveCandidate {
@@ -39,6 +39,7 @@ export interface DeliveryIntent {
   readonly platform: string
   readonly materialIds: readonly string[]
   readonly discoveryText?: string
+  readonly shareMeta?: ProactiveShareMeta
   readonly materialText?: string
   readonly dedupeKey: string
   readonly reason: string
@@ -226,6 +227,7 @@ export class ProactiveQueue {
           platform: candidate.platform,
           materialIds: candidate.materialIds,
           ...(candidate.discoveryText === undefined ? {} : { discoveryText: candidate.discoveryText }),
+          ...(candidate.shareMeta === undefined ? {} : { shareMeta: candidate.shareMeta }),
           ...(candidate.materialText === undefined ? {} : { materialText: candidate.materialText }),
           dedupeKey: candidate.dedupeKey,
           reason: decision.reason,

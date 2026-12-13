@@ -675,3 +675,54 @@
   border-color: var(--dshc-st-info-bd);
   background: var(--dshc-bg-selected);
 }
+
+.dshc-calendar__row[data-tone='plan'] {
+  border-style: dashed;
+}
+
+.dshc-calendar__event p.dshc-calendar__skeleton-hint {
+  margin: 4px 0 0;
+  color: var(--dshc-fg-3);
+  font-size: 0.78rem;
+  font-style: italic;
+  line-height: 1.5;
+}
+
+.dshc-calendar__replan-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 2px 9px;
+  border: 1px solid var(--dshc-st-warn-bd);
+  border-radius: var(--dshc-r-pill);
+  background: var(--dshc-st-warn-bg);
+  color: var(--dshc-st-warn-fg);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.dshc-calendar__replan-pill[data-trigger='owner-chat'],
+.dshc-calendar__replan-pill[data-trigger='shared-link'] {
+  border-color: var(--dshc-st-info-bd);
+  background: var(--dshc-st-info-bg);
+  color: var(--dshc-st-info-fg);
+}
+
+.dshc-calendar__replan-pill[data-trigger='whim'] {
+  border-color: var(--dshc-st-success-bd);
+  background: var(--dshc-st-success-bg);
+  color: var(--dshc-st-success-fg);
+}
+
+.dshc-calendar__replan-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 700;
+}
+
+.dshc-calendar__replan-trigger svg {
+  flex-shrink: 0;
+}

@@ -269,6 +269,8 @@ function isWritePath(path: string): boolean {
   // 所以这里必须返回 true，才能避免被当成只读端点而回 405；
   // 关闭态的 404 由角色检查处的豁免 + 路由分发共同保证。
   if (path.endsWith('/inbound-test')) return true
+  // 待看清单的「收进来 / 移除」都会落库，属写语义：必须 owner/panel_admin + CSRF。
+  if (path.endsWith('/sharing/watch-queue/add') || path.endsWith('/sharing/watch-queue/remove')) return true
   return false
 }
 
@@ -541,6 +543,30 @@ export interface AvatarResolution {
   readonly result: AvatarResult
   readonly bytes?: Uint8Array
   readonly mime?: string
+}
+
+/** 待看清单的分状态计数（面板首页角标用）。 */
+export interface WatchQueueStatsView {
+  readonly queued: number
+  readonly scheduled: number
+  readonly watching: number
+  readonly watched: number
+  readonly failed: number
+}
+
+/** 待看清单视图：条目本身由业务层决定形状，路由层只透传。 */
+export interface WatchQueueView {
+  readonly items: readonly unknown[]
+  readonly stats: WatchQueueStatsView
+  /** 未装配 / 降级时的原因说明（面板照常渲染空列表）。 */
+  readonly reason?: string
+}
+
+/** `POST /sharing/watch-queue/add` 的入参。 */
+export interface WatchQueueAddInput {
+  readonly text?: string
+  readonly url?: string
+  readonly note?: string
 }
 
 /**
@@ -1053,8 +1079,21 @@ export interface PanelApi {
     save(value: unknown): Promise<{ readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly reason: string }>
     remove(): Promise<unknown>
   }
+  /**
+   * 分享与待看清单（外链接收）。
+   *
+   * `history` / `watchQueue` 是只读 GET；`watchQueueAdd` / `watchQueueRemove`
+   * **写语义**（落 SQLite 队列表）——两者已加入 `isWritePath()`，因此必须
+   * owner / panel_admin + CSRF 双提交才能通过。
+   */
   readonly sharing?: {
     history(page: PageRequest): Promise<Result<{ readonly items: readonly unknown[]; readonly nextCursor?: string }>>
+    /** 列出待看清单（自带 `stats`）。未装配时路由回一份空列表 + `reason`。 */
+    watchQueue?(): Promise<WatchQueueView>
+    /** 收一条外链进待看清单（`text` 可以是一整段分享文案/抖音口令）。 */
+    watchQueueAdd?(input: WatchQueueAddInput): Promise<Result<WatchQueueView>>
+    /** 主人从待看清单里移除一条。 */
+    watchQueueRemove?(input: { readonly queueId: string }): Promise<Result<WatchQueueView>>
   }
   /**
    * 运行态排障端口（m22）。`GET /runtime` 读它，`POST /tick` 用它手动触发一次。
@@ -1435,6 +1474,10 @@ export const PANEL_ROUTES = {
   personaAvatarSave: '/dsh-companion/persona/avatar/save',
   personaAvatarRemove: '/dsh-companion/persona/avatar/remove',
   sharingHistory: '/dsh-companion/sharing/history',
+  /** 待看清单（外链接收）：GET 列表 + 两个写端点（收进来 / 移除）。 */
+  sharingWatchQueue: '/dsh-companion/sharing/watch-queue',
+  sharingWatchQueueAdd: '/dsh-companion/sharing/watch-queue/add',
+  sharingWatchQueueRemove: '/dsh-companion/sharing/watch-queue/remove',
 } as const
 
 /** 命名空间前缀（唯一注册到宿主的路径）。 */
@@ -2475,6 +2518,83 @@ async function dispatchPanelRequest(
           return { status: 200, body: { data: { items: [], reason: '分享记录服务未装配' } } }
         }
         return fromResult(await withTimeout(deps.api.sharing.history(page), timeoutMs))
+      }
+      /*
+       * 待看清单（外链接收）。
+       *
+       * GET 是纯读：未装配时回 **200 + 空列表 + stats 全 0 + reason**，
+       * 面板照常渲染一个空角标，不会因为没装队列就报错。
+       * 两个 POST 是写语义：未装配回 501（让面板知道"能力不存在"而不是"参数错"），
+       * 参数非法回 400。两者已登记在 `isWritePath()` 里，所以角色与 CSRF 校验
+       * 在到达这里之前就已经做完了。
+       */
+      case PANEL_ROUTES.sharingWatchQueue: {
+        if (deps.api.sharing?.watchQueue === undefined) {
+          return {
+            status: 200,
+            body: {
+              data: {
+                items: [],
+                stats: { queued: 0, scheduled: 0, watching: 0, watched: 0, failed: 0 },
+                reason: '待看清单服务未装配',
+              },
+            },
+          }
+        }
+        return { status: 200, body: { data: await withTimeout(deps.api.sharing.watchQueue(), timeoutMs) } }
+      }
+      case PANEL_ROUTES.sharingWatchQueueAdd: {
+        if (deps.api.sharing?.watchQueueAdd === undefined) {
+          return errorBody(501, 'UNSUPPORTED_CAPABILITY', '待看清单服务未装配')
+        }
+        const raw = request.body
+        if (raw !== undefined && (typeof raw !== 'object' || raw === null || Array.isArray(raw))) {
+          return errorBody(400, 'INVALID_ARGUMENT', '请求体须为 JSON 对象')
+        }
+        const fields = (raw ?? {}) as Record<string, unknown>
+        const text = fields['text']
+        const url = fields['url']
+        const note = fields['note']
+        if (text !== undefined && typeof text !== 'string') return errorBody(400, 'INVALID_ARGUMENT', 'text 须为字符串')
+        if (url !== undefined && typeof url !== 'string') return errorBody(400, 'INVALID_ARGUMENT', 'url 须为字符串')
+        if (note !== undefined && typeof note !== 'string') return errorBody(400, 'INVALID_ARGUMENT', 'note 须为字符串')
+        const trimmedText = typeof text === 'string' ? text.trim() : ''
+        const trimmedUrl = typeof url === 'string' ? url.trim() : ''
+        const trimmedNote = typeof note === 'string' ? note.trim() : ''
+        if (trimmedText === '' && trimmedUrl === '') {
+          return errorBody(400, 'INVALID_ARGUMENT', 'text 与 url 至少需要一个')
+        }
+        if (trimmedText.length > 2_000) {
+          return errorBody(400, 'INVALID_ARGUMENT', 'text 长度不能超过 2000 字符')
+        }
+        if (trimmedUrl.length > 2_048) {
+          return errorBody(400, 'INVALID_ARGUMENT', 'url 长度不能超过 2048 字符')
+        }
+        if (trimmedNote.length > 300) {
+          return errorBody(400, 'INVALID_ARGUMENT', 'note 长度不能超过 300 字符')
+        }
+        const input: WatchQueueAddInput = {
+          ...(trimmedText === '' ? {} : { text: trimmedText }),
+          ...(trimmedUrl === '' ? {} : { url: trimmedUrl }),
+          ...(trimmedNote === '' ? {} : { note: trimmedNote }),
+        }
+        return fromResult(await withTimeout(deps.api.sharing.watchQueueAdd(input), timeoutMs))
+      }
+      case PANEL_ROUTES.sharingWatchQueueRemove: {
+        if (deps.api.sharing?.watchQueueRemove === undefined) {
+          return errorBody(501, 'UNSUPPORTED_CAPABILITY', '待看清单服务未装配')
+        }
+        const raw = request.body
+        if (raw === undefined || raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+          return errorBody(400, 'INVALID_ARGUMENT', '请求体须为 JSON 对象')
+        }
+        const queueId = (raw as Record<string, unknown>)['queueId']
+        if (typeof queueId !== 'string' || queueId.trim() === '') {
+          return errorBody(400, 'INVALID_ARGUMENT', 'queueId 须为非空字符串')
+        }
+        return fromResult(
+          await withTimeout(deps.api.sharing.watchQueueRemove({ queueId: queueId.trim() }), timeoutMs),
+        )
       }
       case PANEL_ROUTES.runtimeState: {
         if (deps.api.observability === undefined) {

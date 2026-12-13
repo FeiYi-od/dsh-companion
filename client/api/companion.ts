@@ -210,6 +210,9 @@ export interface PluginCatalogResponse {
   readonly plugins: readonly CatalogPluginItem[]
 }
 
+export type LifeBlockPhase = 'planned' | 'in-progress' | 'completed' | 'replanned' | 'skipped'
+export type LifeReplanTrigger = 'owner-chat' | 'shared-link' | 'disruption' | 'whim'
+
 export interface LifeBlock {
   readonly blockId: string
   readonly title: string
@@ -219,6 +222,11 @@ export interface LifeBlock {
   readonly dateKey?: string
   readonly state?: string
   readonly status?: string
+  readonly phase?: LifeBlockPhase
+  readonly plannedTitle?: string
+  readonly actualSummary?: string
+  readonly replanReason?: string
+  readonly replanTrigger?: LifeReplanTrigger
   /** 排定的块用这两个（`blocks`）。 */
   readonly startIso: string | undefined
   readonly endIso: string | undefined
@@ -426,6 +434,47 @@ export interface SharingHistoryModel {
   readonly reason: string | undefined
 }
 
+export type WatchQueuePlatform = 'bilibili' | 'douyin' | 'zhihu' | 'web'
+export type WatchQueueStatus = 'queued' | 'scheduled' | 'watching' | 'watched' | 'failed'
+export type WatchQueueSource = 'chat' | 'panel-drop'
+
+export interface WatchQueueItemModel {
+  readonly queueId: string
+  readonly platform: WatchQueuePlatform | (string & {})
+  readonly url: string
+  readonly titleHint?: string
+  readonly senderNote?: string
+  readonly source: WatchQueueSource | (string & {})
+  readonly status: WatchQueueStatus
+  readonly scheduledBlockId?: string
+  readonly scheduledForIso?: string
+  readonly createdAt: string
+  readonly watchedAt?: string
+  readonly resolvedTitle?: string
+  readonly summary?: string
+  readonly errorReason?: string
+}
+
+export interface WatchQueueStatsModel {
+  readonly queued: number
+  readonly scheduled: number
+  readonly watching: number
+  readonly watched: number
+  readonly failed: number
+}
+
+export interface WatchQueueViewModel {
+  readonly items: readonly WatchQueueItemModel[]
+  readonly stats: WatchQueueStatsModel
+  readonly reason?: string
+}
+
+export interface WatchQueueAddPayload {
+  readonly text?: string
+  readonly url?: string
+  readonly note?: string
+}
+
 // ─────────────────────────── 容错读取小工具 ───────────────────────────
 
 const asRecord = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {})
@@ -450,6 +499,7 @@ export const platformLabel = (kind: string): string => {
     zhihu: '知乎',
     xiaoheihe: '小黑盒',
     tieba: '贴吧',
+    web: '网页',
     // 旧数据里出现过 `kind` 缺失的键（见 src/index.ts 的历史注释）：显示成"未知"而不是 QQ
     unknown: '未知平台',
     'pending-platform': '未接入平台',
@@ -523,6 +573,9 @@ export interface PanelApi {
   readonly runLifeCreative?: (input?: string | CreativeRunInput) => Promise<CreativeRunOutcome>
   readonly saveLifeCreativeSettings?: (perRunTokenLimit: number) => Promise<CreativeSettingsModel>
   readonly sharingHistory: (limit?: number) => Promise<SharingHistoryModel>
+  readonly sharingWatchQueue?: () => Promise<WatchQueueViewModel>
+  readonly addSharingWatchLink?: (input: WatchQueueAddPayload) => Promise<WatchQueueViewModel>
+  readonly removeSharingWatchLink?: (queueId: string) => Promise<WatchQueueViewModel>
 }
 
 function parseProjectsList(raw: unknown): readonly ProjectModel[] {
@@ -636,6 +689,59 @@ function parseCreativeWork(entry: unknown): CreativeWorkModel {
     ...(filename === undefined ? {} : { filename }),
     ...(reservedTokens === undefined ? {} : { reservedTokens }),
     ...(tokenBudget === undefined ? {} : { tokenBudget }),
+  }
+}
+
+const watchQueueStatus = (value: unknown): WatchQueueStatus =>
+  value === 'queued' || value === 'scheduled' || value === 'watching' || value === 'watched' || value === 'failed'
+    ? value
+    : 'queued'
+
+function parseWatchQueueView(rawValue: unknown): WatchQueueViewModel {
+  const raw = asRecord(rawValue)
+  const items: WatchQueueItemModel[] = asArray(raw.items).flatMap((entry) => {
+    const item = asRecord(entry)
+    const queueId = str(item.queueId)
+    const url = str(item.url)
+    if (!queueId || !url) return []
+    const titleHint = str(item.titleHint)
+    const senderNote = str(item.senderNote)
+    const scheduledBlockId = str(item.scheduledBlockId)
+    const scheduledForIso = str(item.scheduledForIso)
+    const watchedAt = str(item.watchedAt)
+    const resolvedTitle = str(item.resolvedTitle)
+    const summary = str(item.summary)
+    const errorReason = str(item.errorReason)
+    return [{
+      queueId,
+      platform: str(item.platform) ?? 'web',
+      url,
+      ...(titleHint === undefined ? {} : { titleHint }),
+      ...(senderNote === undefined ? {} : { senderNote }),
+      source: str(item.source) ?? 'panel-drop',
+      status: watchQueueStatus(item.status),
+      ...(scheduledBlockId === undefined ? {} : { scheduledBlockId }),
+      ...(scheduledForIso === undefined ? {} : { scheduledForIso }),
+      createdAt: str(item.createdAt) ?? '',
+      ...(watchedAt === undefined ? {} : { watchedAt }),
+      ...(resolvedTitle === undefined ? {} : { resolvedTitle }),
+      ...(summary === undefined ? {} : { summary }),
+      ...(errorReason === undefined ? {} : { errorReason }),
+    }]
+  })
+  const rawStats = asRecord(raw.stats)
+  const stats: WatchQueueStatsModel = {
+    queued: num(rawStats.queued) ?? items.filter((i) => i.status === 'queued').length,
+    scheduled: num(rawStats.scheduled) ?? items.filter((i) => i.status === 'scheduled').length,
+    watching: num(rawStats.watching) ?? items.filter((i) => i.status === 'watching').length,
+    watched: num(rawStats.watched) ?? items.filter((i) => i.status === 'watched').length,
+    failed: num(rawStats.failed) ?? items.filter((i) => i.status === 'failed').length,
+  }
+  const reason = str(raw.reason)
+  return {
+    items,
+    stats,
+    ...(reason === undefined ? {} : { reason }),
   }
 }
 
@@ -835,6 +941,19 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
             /^https:\/\/(?:www\.|api\.)?xiaoheihe\.cn\/[^\s"'<>]+$/iu.test(url))
             ? [{ title, url }] : []
         })
+        const rawPhase = str(block.phase)
+        const phase: LifeBlockPhase | undefined =
+          rawPhase === 'planned' || rawPhase === 'in-progress' || rawPhase === 'completed' ||
+          rawPhase === 'replanned' || rawPhase === 'skipped'
+            ? rawPhase : undefined
+        const rawTrigger = str(block.replanTrigger)
+        const replanTrigger: LifeReplanTrigger | undefined =
+          rawTrigger === 'owner-chat' || rawTrigger === 'shared-link' ||
+          rawTrigger === 'disruption' || rawTrigger === 'whim'
+            ? rawTrigger : undefined
+        const plannedTitle = str(block.plannedTitle)
+        const actualSummary = str(block.actualSummary)
+        const replanReason = str(block.replanReason)
         return {
           blockId: str(block.blockId) ?? str(block.id) ?? str(block.activityId) ?? '—',
           title: str(block.title) ?? str(block.activityKind) ?? str(block.kind) ?? '（未命名活动）',
@@ -844,6 +963,11 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
           dateKey: str(block.dateKey) ?? str(block.dateIso),
           state: str(block.state) ?? str(asRecord(block.activity).state),
           status: str(block.status),
+          ...(phase === undefined ? {} : { phase }),
+          ...(plannedTitle === undefined ? {} : { plannedTitle }),
+          ...(actualSummary === undefined ? {} : { actualSummary }),
+          ...(replanReason === undefined ? {} : { replanReason }),
+          ...(replanTrigger === undefined ? {} : { replanTrigger }),
           startIso: startedAt,
           endIso: endedAt,
           startedAt,
@@ -1077,6 +1201,13 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
         reason: str(raw.reason),
       }
     },
+
+    sharingWatchQueue: async () => parseWatchQueueView(await call(transport, 'sharingWatchQueue')),
+
+    addSharingWatchLink: async (input) => parseWatchQueueView(await call(transport, 'sharingWatchQueueAdd', input)),
+
+    removeSharingWatchLink: async (queueId) =>
+      parseWatchQueueView(await call(transport, 'sharingWatchQueueRemove', { queueId })),
   }
 }
 

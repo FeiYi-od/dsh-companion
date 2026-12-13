@@ -60,7 +60,8 @@ import {
   setMilestone,
   type ProjectState,
 } from './projects.ts'
-import { checkSuccess } from './random.ts'
+import { checkSuccess, makeRng } from './random.ts'
+import { realizeBlockOutcome } from './dynamic-replanner.ts'
 import {
   findUndeclaredOverlaps,
   nextBlockAfter,
@@ -1176,9 +1177,24 @@ export class LifeEngine {
     )
     if (verdict.success) {
       const ratio = this.bodyState.energy < 30 ? 0.6 : 1
+      const realized = realizeBlockOutcome({
+        block,
+        energy: this.bodyState.energy,
+        sleepDebtMin: this.bodyState.sleepDebtMin,
+        mood: this.bodyState.mood,
+        stress: this.bodyState.stress,
+        placeName: this.model.places.get(block.placeId)?.name,
+        progressRatio: ratio,
+        ...(options.weather === undefined ? {} : { weather: options.weather }),
+        ...(options.recentOwnerTopic === undefined ? {} : { recentOwnerTopic: options.recentOwnerTopic }),
+        ...(options.pendingSharedLinkTitle === undefined ? {} : { pendingSharedLinkTitle: options.pendingSharedLinkTitle }),
+        ...(options.recentHighlights === undefined ? {} : { recentHighlights: options.recentHighlights }),
+        random: makeRng(`${this.model.worldId}|${block.blockId}|${block.dateIso}|${Math.round(verdict.roll * 10_000)}`),
+      })
       const done = this.completeActivity(block.blockId, {
         progressRatio: ratio,
-        summary: ratio === 1 ? block.description ?? block.expectedOutput : block.expectedOutput,
+        summary: realized.summary,
+        ...(realized.followUps === undefined ? {} : { followUps: realized.followUps }),
       }, settleOptions)
       if (!done.ok) return done
       return { ok: true, value: done.value }
@@ -1190,11 +1206,27 @@ export class LifeEngine {
     const hardFail = block.effort >= 4 && this.bodyState.energy < 20
     if (!hardFail) {
       const partialRatio = 0.2 + (verdict.roll % 0.4)
+      const realized = realizeBlockOutcome({
+        block,
+        energy: this.bodyState.energy,
+        sleepDebtMin: this.bodyState.sleepDebtMin,
+        mood: this.bodyState.mood,
+        stress: this.bodyState.stress,
+        placeName: this.model.places.get(block.placeId)?.name,
+        progressRatio: partialRatio,
+        ...(options.weather === undefined ? {} : { weather: options.weather }),
+        ...(options.recentOwnerTopic === undefined ? {} : { recentOwnerTopic: options.recentOwnerTopic }),
+        ...(options.pendingSharedLinkTitle === undefined ? {} : { pendingSharedLinkTitle: options.pendingSharedLinkTitle }),
+        ...(options.recentHighlights === undefined ? {} : { recentHighlights: options.recentHighlights }),
+        random: makeRng(`${this.model.worldId}|${block.blockId}|${block.dateIso}|partial|${Math.round(verdict.roll * 10_000)}`),
+      })
+      const summary = formattedFailMode
+        ? `${realized.summary.replace(/。$/u, '')}（中途${formattedFailMode}）。`
+        : realized.summary
       const partial = this.completeActivity(block.blockId, {
         progressRatio: partialRatio,
-        summary: formattedFailMode
-          ? `${block.expectedOutput}（只做了一部分：${formattedFailMode}）`
-          : `${block.expectedOutput}（中途被打断，只推进了一部分）`,
+        summary,
+        ...(realized.followUps === undefined ? {} : { followUps: realized.followUps }),
       }, settleOptions)
       if (!partial.ok) return partial
       return { ok: true, value: partial.value }
@@ -1234,7 +1266,7 @@ export class LifeEngine {
   private successProbability(block: ScheduleBlock): number {
     // 她是个认真手艺人：常态下大部分事是做完的。所以基线高，惩罚线性且不叠加。
     // 旧公式在低精力时 `<40` 与 `<25` 两档各扣 0.15（-0.30），叠上卡点与逾期能压到 0.25——
-    // 于是"一天 5/6 失败"，那不是示例角色，是个失控的人。
+    // 于是"一天 5/6 失败"，那不是林栖，是个失控的人。
     let probability = 0.93 - block.effort * 0.03
     // 低负荷的日常块（吃饭、休息）几乎不会"失败"，否则生活迹近随机噪声
     if (block.effort <= 1) probability = Math.max(probability, 0.97)
@@ -1255,6 +1287,7 @@ export class LifeEngine {
       p.milestones.some((m) => block.blockId.includes(m.id.replace(/^ms-/, '')))
     )
     if (byMilestone) return byMilestone
+    // 动态合成块（如 `推进「...」` / `记挂着「...」`）按标题与描述片段匹配对应未闭合线头或目标
     const haystack = `${block.expectedOutput ?? ''} ${block.description ?? ''}`.trim()
     if (haystack.length >= 4) {
       const quoted = /「([^」]{4,36})」/u.exec(haystack)?.[1]?.replace(/[…\.]+$/u, '').trim()
@@ -1419,6 +1452,11 @@ export interface WriteLimit {
   readonly untilMs?: number
   /** 结算正在进行中的日程块时传入，用于按完整块时长与结束时刻收尾。 */
   readonly blockEndMs?: number
+  /** 实时推演上下文（天气、刚和主人聊的话题、待看外链、近期高光防重）。 */
+  readonly weather?: string
+  readonly recentOwnerTopic?: string
+  readonly pendingSharedLinkTitle?: string
+  readonly recentHighlights?: readonly string[]
 }
 
 /**

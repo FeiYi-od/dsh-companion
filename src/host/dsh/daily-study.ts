@@ -28,6 +28,7 @@ interface StudyReceipt {
   readonly courseId: string
   readonly chapter: number
   readonly discovery?: StudyDiscovery
+  readonly needsRefresh?: boolean
 }
 
 interface DatedStudyReceipt {
@@ -161,8 +162,7 @@ export function createDailyStudy(
           category: 'note' },
         (chunkInput) => chunkDocument(chunkInput))
       }
-      await refresh()
-      return { title, sourceLabel, docId, courseId: course.courseId, chapter: log.chapterOrder }
+      return { title, sourceLabel, docId, courseId: course.courseId, chapter: log.chapterOrder, needsRefresh: true }
     }
     return undefined
   }
@@ -212,9 +212,8 @@ export function createDailyStudy(
       } catch {
         continue
       }
-      await refresh()
       const query = typeof raw.observationQuery === 'string' ? raw.observationQuery.trim().slice(0, 120) : ''
-      return { title: page.title, sourceLabel: page.url, docId, courseId: '', chapter: 0,
+      return { title: page.title, sourceLabel: page.url, docId, courseId: '', chapter: 0, needsRefresh: true,
         ...(query ? { discovery: { query, excerpt: excerptsOf(page.text).join(' ') } } : {}) }
     }
     return undefined
@@ -261,6 +260,7 @@ export function createDailyStudy(
         const { title, docId, sourceLabel, courseId, chapter, discovery } = note
         const saved = save.run(input.identity, input.dateKey, title, docId, sourceLabel, input.atIso, courseId, chapter,
           discovery === undefined ? null : JSON.stringify(discovery))
+        if ('needsRefresh' in note && note.needsRefresh) await refresh()
         return saved.changes > 0 ? { state: 'learned' as const, title, docId, sourceLabel } : { state: 'already' as const }
       } finally {
         running.delete(key)

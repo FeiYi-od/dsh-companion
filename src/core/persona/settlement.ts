@@ -76,6 +76,8 @@ export interface StateChange {
   readonly to: number | string
   /** 人能看懂的一句话。 */
   readonly because: string
+  /** 供日记等叙事场景使用的拟人化感受线索（不含内部数值或系统指标词）。 */
+  readonly narrativeNote?: string
 }
 
 /** 空状态：所有值等于基座里的初始值。 */
@@ -263,15 +265,22 @@ export function settleDay(input: SettleInput): SettleResult {
     let nextHeat: number
     let nextSkill: number
     let because: string
+    let heatNarrativeNote: string
+    const interestLabel = slot.name.trim() ? `「${slot.name.trim()}」` : '这件事'
 
     if (minutes > 0) {
       nextHeat = clamp(currentHeat + HEAT_BOOST, 0, 100)
       nextSkill = clamp(currentSkill + SKILL_PER_HALF_HOUR * (minutes / 30), 0, 100)
       because = `这天做了 ${String(Math.round(minutes))} 分钟`
+      heatNarrativeNote = `今天抽空碰了碰${interestLabel}，越做越投入`
     } else {
       nextHeat = clamp(currentHeat - slot.decayPerDay, 0, 100)
       nextSkill = currentSkill
       because = slot.decayPerDay > 0 ? `没碰，热度 -${String(slot.decayPerDay)}` : '没碰，但这个不会降温'
+      heatNarrativeNote =
+        slot.decayPerDay > 0
+          ? `今天一直没顾上碰${interestLabel}，手生了点，也没前阵子那么上头了`
+          : `今天没顾上碰${interestLabel}，不过心里还惦记着`
     }
 
     if (Math.abs(nextHeat - currentHeat) > 0.01) {
@@ -282,6 +291,7 @@ export function settleDay(input: SettleInput): SettleResult {
         from: Math.round(currentHeat * 10) / 10,
         to: Math.round(nextHeat * 10) / 10,
         because,
+        narrativeNote: heatNarrativeNote,
       })
     }
     if (Math.abs(nextSkill - currentSkill) > 0.01) {
@@ -294,6 +304,10 @@ export function settleDay(input: SettleInput): SettleResult {
         from: Math.round(currentSkill * 10) / 10,
         to: Math.round(nextSkill * 10) / 10,
         because: before === after ? because : `熟练度跨档：${before} → ${after}`,
+        narrativeNote:
+          before === after
+            ? `练了一会儿${interestLabel}，手感比之前顺了些`
+            : `练着${interestLabel}突然摸出了点新门道，比以前顺手多了`,
       })
     }
     interests[slot.interestId] = { heat: nextHeat, skill: nextSkill }
@@ -320,6 +334,7 @@ export function settleDay(input: SettleInput): SettleResult {
       from: Math.round(current * 10) / 10,
       to: Math.round(next * 10) / 10,
       because: '这天上了班',
+      narrativeNote: '今天照常去上了班',
     })
   }
 
@@ -368,6 +383,7 @@ export function settleDay(input: SettleInput): SettleResult {
       from: Math.round(current * 10) / 10,
       to: Math.round(next * 10) / 10,
       because: reached ? '做完了，归档' : '这天推进了一点',
+      narrativeNote: reached ? '手头惦记的那件事总算收尾做完了' : '手头惦记的事今天往前挪了一点',
     })
   }
 
@@ -399,6 +415,7 @@ export function settleDay(input: SettleInput): SettleResult {
         from: before,
         to: after,
         because: `触发条件满足（${transition.when}）`,
+        narrativeNote: after !== before ? `近来的状态有了些变化，现在是${after}了` : '近来的步调稍微换了个阶段',
       })
       break
     }
@@ -447,6 +464,14 @@ export function settleDay(input: SettleInput): SettleResult {
         from: Math.round(current.closeness * 10) / 10,
         to: Math.round(settled.next.closeness * 10) / 10,
         because: settled.because,
+        narrativeNote:
+          contact && contact.minutes > 0
+            ? contact.friction === true
+              ? '今天跟熟人碰了面，中间有点别扭没完全聊开'
+              : '今天跟熟人待了一会儿，比之前熟络了些'
+            : contact?.friction === true
+              ? '今天没怎么碰面，心里的疙瘩还没散'
+              : '这阵子没怎么碰面，联系稍微淡了些',
       })
     }
   }

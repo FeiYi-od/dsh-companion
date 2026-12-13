@@ -12,6 +12,10 @@ export interface DiscoveryShare {
   readonly source: string
   readonly kind?: Exclude<ShareKind, 'life' | 'greeting'>
   readonly summary?: string | undefined
+  readonly fromOwnerLink?: boolean | undefined
+  readonly ownerNote?: string | undefined
+  readonly keyPoints?: readonly string[] | undefined
+  readonly relatedKnowledge?: readonly string[] | undefined
 }
 
 type Target = Required<Pick<ProactiveCandidate, 'contactId' | 'conversationId' | 'platform'>>
@@ -36,7 +40,35 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
   const itemKey = createHash('sha256').update(url.hostname.replace(/^www\./u, '') +
     url.pathname.replace(/\/$/u, '') + url.search).digest('hex').slice(0, 24)
   const materialId = 'discovery:' + discovery.dateKey + ':' + itemKey
+  const source = line(discovery.source, 70)
   const summary = line(discovery.summary ?? '', 280)
+  const ownerNote = line(discovery.ownerNote ?? '', 180)
+  const keyPoints = (discovery.keyPoints ?? [])
+    .map((item) => line(item, 120))
+    .filter((item) => item.length > 0)
+    .slice(0, 5)
+  const relatedKnowledge = (discovery.relatedKnowledge ?? [])
+    .map((item) => line(item, 140))
+    .filter((item) => item.length > 0)
+    .slice(0, 4)
+
+  const summaryForScore = summary || keyPoints.join('；').slice(0, 280)
+  const lead = discovery.fromOwnerLink === true
+    ? '刚看完你之前发我的《' + title + '》' + (source ? '（' + source + '）' : '')
+    : '刚从' + source + '看到《' + title + '》'
+  const extraParts = [
+    lead + (summary ? '。' + summary : ''),
+    ownerNote ? '你当时附言：' + ownerNote : '',
+    keyPoints.length > 0 ? '细节：' + keyPoints.join('；') : '',
+    relatedKnowledge.length > 0 ? '关联背景：' + relatedKnowledge.join('；') : '',
+  ].filter(Boolean)
+
+  const hasExtendedMeta =
+    discovery.fromOwnerLink === true ||
+    ownerNote.length > 0 ||
+    keyPoints.length > 0 ||
+    relatedKnowledge.length > 0
+
   return {
     ...target,
     intentKey: 'share:' + target.contactId + ':' + materialId,
@@ -45,10 +77,22 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
     importance: 0.65,
     relevance: 0.68,
     sharingDesire,
-    shareValue: contentShareValue({ kind: discovery.kind ?? 'news', title, summary, importance: 0.65, novelty: 0.70 }),
+    shareValue: contentShareValue({ kind: discovery.kind ?? 'news', title, summary: summaryForScore, importance: 0.65, novelty: 0.70 }),
     createdAtMs,
     expiresAtMs,
-    discoveryText: '刚从' + line(discovery.source, 70) + '看到《' + title + '》' + (summary ? '。' + summary : ''),
+    discoveryText: extraParts.join('。'),
+    ...(hasExtendedMeta || source || title
+      ? {
+          shareMeta: {
+            title,
+            ...(source ? { source } : {}),
+            ...(discovery.fromOwnerLink === true ? { fromOwnerLink: true } : {}),
+            ...(ownerNote ? { ownerNote } : {}),
+            ...(keyPoints.length > 0 ? { keyPoints } : {}),
+            ...(relatedKnowledge.length > 0 ? { relatedKnowledge } : {}),
+          },
+        }
+      : {}),
   }
 }
 

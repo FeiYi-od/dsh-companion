@@ -591,6 +591,9 @@ export function buildRotatingWeek(input: {
   readonly creativePlan?: CreativePlan
   readonly generation?: Partial<LifeScheduleSettings> & Pick<LifeScheduleSettings, 'rhythm' | 'sensoryDetails'>
   readonly generatedFromMs?: number
+  readonly skeletonOnly?: boolean
+  readonly recentActivityTitles?: readonly string[]
+  readonly dynamicEntropy?: number
 }): WeekSchedule | undefined {
   const period = periodFor(input.date, input.template)
   if (period === undefined) return undefined
@@ -611,6 +614,9 @@ export function buildRotatingWeek(input: {
   const generated = synthesizeWeek({
     model: input.model, character: input.character, weekStart: start, seed,
     ...(input.generation === undefined ? {} : { generation: input.generation }),
+    ...(input.skeletonOnly === undefined ? {} : { skeletonOnly: input.skeletonOnly }),
+    ...(input.recentActivityTitles === undefined ? {} : { recentActivityTitles: input.recentActivityTitles }),
+    ...(input.dynamicEntropy === undefined ? {} : { dynamicEntropy: input.dynamicEntropy }),
   })
   const blocks: ScheduleBlock[] = generated.ok ? generated.value.days.flatMap((day) => day.blocks).map((block) => {
     const overnight = block.end < block.start
@@ -624,6 +630,7 @@ export function buildRotatingWeek(input: {
       endIso: `${endDate}T${block.end}:00${input.offset}`,
       activityKind: block.activityKind, placeId: block.placeId, effort: block.effort, socialLoad: block.socialLoad,
       preconditions: [], expectedOutput: block.title, failMode: 'none', conflictIds: [],
+      ...(block.plannedTitle === undefined ? {} : { plannedTitle: block.plannedTitle }),
       ...(block.description === undefined ? {} : { description: block.description }),
     }
   }) : []

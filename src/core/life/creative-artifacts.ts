@@ -9,8 +9,8 @@ const DEFAULT_BYTES: Readonly<Record<CreativeArtifactKind, number>> = {
   fiction: 12 * 1024,
   essay: 12 * 1024,
   cultivation: 12 * 1024,
-  script: 16 * 1024,
-  game: 32 * 1024,
+  script: 32 * 1024,
+  game: 64 * 1024,
 }
 
 export function creativeKindOf(project: CreativeProject): CreativeArtifactKind {
@@ -24,12 +24,18 @@ export function creativeKindOf(project: CreativeProject): CreativeArtifactKind {
 }
 
 function byteLimit(kind: CreativeArtifactKind, requested?: number): number {
-  return requested !== undefined && Number.isSafeInteger(requested) && requested > 0
-    ? Math.min(requested, MAX_CREATIVE_ARTIFACT_BYTES) : DEFAULT_BYTES[kind]
+  const bytes = requested !== undefined && Number.isSafeInteger(requested) && requested > 0 ? requested : DEFAULT_BYTES[kind]
+  return Math.min(bytes, MAX_CREATIVE_ARTIFACT_BYTES)
 }
 
-export function creativeArtifactByteLimit(project: CreativeProject): number {
-  return byteLimit(creativeKindOf(project), project.maxArtifactBytes)
+/** Keep the plan reader's historical defaults. New drafts and their validation use the larger generation limits. */
+export function creativeArtifactByteLimit(project: CreativeProject, use: 'plan' | 'generation' = 'plan'): number {
+  const kind = creativeKindOf(project)
+  if (use === 'plan' && project.maxArtifactBytes === undefined) {
+    if (kind === 'script') return 16 * 1024
+    if (kind === 'game') return 32 * 1024
+  }
+  return byteLimit(kind, project.maxArtifactBytes)
 }
 
 const PROMPTS: Readonly<Record<CreativeArtifactKind, string>> = {
@@ -43,9 +49,10 @@ const PROMPTS: Readonly<Record<CreativeArtifactKind, string>> = {
 export function creativeArtifactPrompt(project: CreativeProject): string {
   const kind = creativeKindOf(project)
   const jsRules = kind === 'script' || kind === 'game'
-    ? '请使用直白的 JavaScript。字符串用单引号或双引号，避免转义和反引号。索引用数值或 [+i]，也可以用 .at()、.splice()。'
+    ? '请使用直白的 JavaScript。数据只保存在内存中。可以用正则、模板字符串和普通数组或字典。不要读写浏览器存储、访问全局对象的动态属性、修改原型或执行字符串。'
+      + (kind === 'game' ? '用 textContent 更新文字，用 addEventListener 绑定事件，不要写入 HTML、设置资源地址或跳转页面。' : '')
     : ''
-  return [PROMPTS[kind], jsRules, `正文按 UTF-8 不超过 ${creativeArtifactByteLimit(project)} 字节。`].filter(Boolean).join('\n')
+  return [PROMPTS[kind], jsRules, `正文按 UTF-8 不超过 ${creativeArtifactByteLimit(project, 'generation')} 字节。`].filter(Boolean).join('\n')
 }
 
 const BYTE_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u
@@ -56,178 +63,257 @@ const JS_RESTRICTED = new Set([
   'getownpropertydescriptor', 'getownpropertydescriptors', 'getownpropertynames', 'getownpropertysymbols',
   'defineproperty', 'defineproperties', '__definegetter__', '__definesetter__', '__lookupgetter__', '__lookupsetter__',
   'fetch', 'xmlhttprequest', 'websocket', 'eventsource', 'worker', 'sharedworker', 'serviceworker', 'navigator',
-  'location', 'history', 'postmessage', 'caches', 'indexeddb', 'localstorage', 'sessionstorage', 'cookie',
-  'opendatabase', 'webtransport', 'rtcpeerconnection', 'sendbeacon', 'request', 'open', 'filereader', 'deno', 'bun', 'webassembly',
+  'postmessage', 'caches', 'indexeddb', 'localstorage', 'sessionstorage', 'cookie',
+  'opendatabase', 'webtransport', 'rtcpeerconnection', 'sendbeacon', 'filereader', 'deno', 'bun', 'webassembly',
   'defaultview', 'contentwindow', 'contentdocument', 'ownerdocument', 'createelementns',
   'createcontextualfragment', 'parsefromstring', 'domparser', 'innerhtml', 'outerhtml', 'insertadjacenthtml',
-  'setattribute', 'setattributens', 'write', 'writeln', 'insertrule', 'replacesync',
-  'iframe', 'embed', 'href', 'src', 'srcset', 'srcdoc', 'action', 'formaction', 'atob', 'btoa', 'fromcharcode', 'fromcodepoint',
+  'setattribute', 'setattributens', 'insertrule', 'replacesync', 'sethtmlunsafe', 'execcommand',
+  'iframe', 'embed', 'srcdoc', 'atob', 'btoa', 'fromcharcode', 'fromcodepoint', 'pushstate', 'replacestate',
 ])
-const NON_EXPRESSION_WORDS = new Set([
-  'return', 'throw', 'yield', 'case', 'void', 'typeof', 'delete', 'in', 'of', 'new', 'let', 'const', 'var',
-])
-const IDENTIFIER = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u
-const SAFE_STRING_ESCAPES = /\\[nrtbfv'"`\\$]/gu
-const JS_TOKEN = /\/\/[^\n\u2028\u2029]*|\/\*[\s\S]*?\*\/|"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|[$_\p{ID_Start}][$\p{ID_Continue}]*|\d+(?:\.\d+)?|\?\.|\+\+|--|<=|>=|=>|[^\s]/guy
-const TEMPLATE_TEXT = /(?:\\[^\n]|[^\\`$]|\$(?!\{))*/guy
-const NUMERIC_LITERAL = /^\d+(?:\.\d+)?$/u
 const SAFE_WINDOW_MEMBERS = new Set([
   'addEventListener', 'removeEventListener', 'requestAnimationFrame', 'cancelAnimationFrame',
   'devicePixelRatio', 'innerWidth', 'innerHeight',
 ])
+const SAFE_DOCUMENT_MEMBERS = new Set([
+  'getElementById', 'querySelector', 'querySelectorAll', 'getElementsByTagName', 'getElementsByClassName',
+  'body', 'documentElement', 'activeElement', 'addEventListener', 'removeEventListener', 'readyState',
+  'createElement', 'createTextNode', 'createDocumentFragment', 'hidden', 'visibilityState', 'fonts',
+])
+const RESOURCE_PROPERTIES = new Set(['src', 'href', 'srcset', 'action', 'formaction'])
+const HOST_GLOBALS = new Set(['open', 'location', 'history', 'top', 'parent', 'frames'])
+const EXPRESSION_PREFIX = new Set([
+  'return', 'throw', 'yield', 'case', 'void', 'typeof', 'delete', 'in', 'new', 'instanceof', 'else', 'do', 'await',
+  'const', 'let', 'var',
+])
+const IDENTIFIER = /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u
+const TOKEN = /[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*|(?:0[xob][\da-f_]+|[\d_]+(?:\.[\d_]*)?(?:e[+-]?[\d_]+)?)n?|\?\.|\+\+|--|=>|={2,3}|!==?|[<>]=|(?:\?\?|&&|\|\||\*\*|[-+*/%&^|])=|[^\s]/iuy
+const ASSIGNMENT = /^(?:=|(?:\?\?|&&|\|\||\*\*|[-+*/%&^|])=|\+\+|--)$/u
+const isDot = (token?: string) => token === '.' || token === '?.'
+
+function canEndExpression(tokens: readonly string[], end: number): boolean {
+  const last = tokens[end] ?? ''
+  return /^[\d"'`]/u.test(last) || [')', ']', '}', '++', '--'].includes(last) || last.startsWith('/') && last.length > 1 && last !== '/=' ||
+    IDENTIFIER.test(last) && (!EXPRESSION_PREFIX.has(last) || isDot(tokens[end - 1]))
+}
+
+// The strict Script parser checks the pattern and flags. Only scan its boundaries here.
+function regexpEnd(code: string, start: number): number | undefined {
+  let inClass = false
+  for (let i = start + 1; i < code.length; i++) {
+    const c = code[i]!
+    if (/[\n\r\u2028\u2029]/u.test(c)) return undefined
+    if (c === '\\') i++
+    else if (c === '[') inClass = true
+    else if (c === ']') inClass = false
+    else if (c === '/' && !inClass) {
+      while (/[a-z]/iu.test(code[i + 1] ?? '')) i++
+      return i + 1
+    }
+  }
+  return undefined
+}
+
+// Normalize escapes for property checks only. Never evaluate the model's text.
+function literalValue(raw: string): string | undefined {
+  let valid = true
+  const text = raw.replace(/\\(u\{[\da-f]+\}|u[\da-f]{4}|x[\da-f]{2}|[\s\S])/giu, (_, escape: string) => {
+    if (escape.startsWith('u') || escape.startsWith('x')) {
+      const point = Number.parseInt(escape.slice(1).replace(/[{}]/gu, ''), 16)
+      // Preserve the existing rejection of Unicode-obfuscated ASCII identifiers.
+      if (!Number.isInteger(point) || point > 0x10ffff || escape.startsWith('u') && point < 128) {
+        valid = false
+        return ''
+      }
+      return String.fromCodePoint(point)
+    }
+    if (/[\n\r\u2028\u2029]/u.test(escape)) return ''
+    return /[nrtbfv0]/u.test(escape) ? '\\' + escape : escape
+  })
+  return valid ? text : undefined
+}
 
 function javascriptTokens(code: string): { tokens: string[]; positions: number[] } | undefined {
   const positions: number[] = []
   const tokens: string[] = []
   const substitutions: number[] = []
+  const controlParens: boolean[] = []
+  let afterControl = false
   let cursor = 0
-  let template = false
   while (cursor < code.length) {
-    if (template) {
-      TEMPLATE_TEXT.lastIndex = cursor
-      const text = TEMPLATE_TEXT.exec(code)?.[0] ?? ''
-      if (text.replace(SAFE_STRING_ESCAPES, '').includes('\\')) return undefined
-      cursor += text.length
-      if (code[cursor] === '`') {
-        tokens.push('`')
-        positions.push(cursor)
-        cursor++
-      } else if (code.startsWith('${', cursor)) {
-        tokens.push('${')
-        positions.push(cursor)
-        substitutions.push(0)
-        cursor += 2
-      } else {
-        return undefined
-      }
-      template = false
-      continue
-    }
-    if (/\s/u.test(code[cursor] ?? '')) {
+    const start = cursor
+    const c = code[cursor]!
+    if (/\s/u.test(c)) {
       cursor++
       continue
     }
-    const start = cursor
-    JS_TOKEN.lastIndex = start
-    const token = JS_TOKEN.exec(code)?.[0]
-    if (token === undefined) return undefined
-    cursor += token.length
-    if (token.startsWith('//') || token.startsWith('/*')) continue
-    if (token.startsWith('"') || token.startsWith("'")) {
-      if (token.replace(SAFE_STRING_ESCAPES, '').includes('\\')) return undefined
-    } else if (token === '\\') {
-      return undefined
-    } else if (token === '/') {
-      // At an ambiguous slash, fail closed so a regular expression cannot hide structural tokens.
-      const previous = tokens.at(-1) ?? ''
-      const previousEnd = (positions.at(-1) ?? 0) + previous.length
-      if (/[\n\u2028\u2029]/u.test(code.slice(previousEnd, start)) ||
-        !(NUMERIC_LITERAL.test(previous) || previous === ']' || previous === '`' ||
-        previous.startsWith('"') || previous.startsWith("'") ||
-        IDENTIFIER.test(previous) && !NON_EXPRESSION_WORDS.has(previous) &&
-        !['else', 'do', 'instanceof', 'await'].includes(previous))) return undefined
+    if (code.startsWith('//', cursor)) {
+      while (cursor < code.length && !/[\n\r\u2028\u2029]/u.test(code[cursor]!)) cursor++
+      continue
     }
+    if (code.startsWith('/*', cursor)) {
+      const end = code.indexOf('*/', cursor + 2)
+      if (end < 0) return undefined
+      cursor = end + 2
+      continue
+    }
+
+    const resumeTemplate = c === '}' && substitutions.at(-1) === 0
+    let token: string
+    if (c === '"' || c === "'" || c === '`' || resumeTemplate) {
+      const quote = resumeTemplate ? '`' : c
+      if (resumeTemplate) {
+        substitutions.pop()
+        tokens.push('}')
+        positions.push(start)
+      }
+      cursor++
+      while (cursor < code.length && code[cursor] !== quote && !(quote === '`' && code.startsWith('${', cursor))) {
+        if (code[cursor] === '\\') cursor++
+        cursor++
+      }
+      if (cursor >= code.length) return undefined
+      const value = literalValue(code.slice(start + 1, cursor))
+      if (value === undefined) return undefined
+      token = '"' + value + '"'
+      if (code[cursor] === '$') {
+        tokens.push(token)
+        positions.push(start)
+        token = '${'
+        substitutions.push(0)
+        cursor += 2
+      } else {
+        cursor++
+      }
+    } else if (c === '/' && (afterControl || !canEndExpression(tokens, tokens.length - 1))) {
+      const end = regexpEnd(code, cursor)
+      if (end === undefined) return undefined
+      token = code.slice(cursor, end)
+      cursor = end
+    } else {
+      TOKEN.lastIndex = cursor
+      const match = TOKEN.exec(code)
+      if (match === null || c === '\\') return undefined
+      token = match[0]
+      cursor = TOKEN.lastIndex
+      const depth = substitutions.at(-1)
+      if (depth !== undefined && (c === '{' || c === '}')) substitutions[substitutions.length - 1] = depth + (c === '{' ? 1 : -1)
+    }
+    if (token === '(') controlParens.push(!isDot(tokens.at(-2)) && /^(?:if|while|for|with)$/u.test(tokens.at(-1) ?? ''))
+    afterControl = token === ')' && controlParens.pop() === true
     tokens.push(token)
     positions.push(start)
-    if (token === '`') template = true
-    const depth = substitutions.at(-1)
-    if (depth !== undefined && token === '{') substitutions[substitutions.length - 1] = depth + 1
-    if (depth !== undefined && token === '}') {
-      if (depth === 0) {
-        substitutions.pop()
-        template = true
-      } else {
-        substitutions[substitutions.length - 1] = depth - 1
-      }
-    }
   }
-  return template || substitutions.length > 0 ? undefined : { tokens, positions }
+  return substitutions.length === 0 ? { tokens, positions } : undefined
 }
 
-function memberIndex(tokens: readonly string[], index: number): boolean {
-  const previous = tokens[index - 1]
-  return previous !== undefined && !NON_EXPRESSION_WORDS.has(previous) &&
-    /^(?:[$_\p{ID_Start}\d'"`]|[)\]]|\?\.)/u.test(previous)
+function restricted(name: string): boolean {
+  return JS_RESTRICTED.has(name.toLowerCase()) ||
+    /^(?:Function|AsyncFunction|GeneratorFunction|AsyncGeneratorFunction)$/u.test(name)
 }
 
-function numericIndexName(code: string, { tokens, positions }: NonNullable<ReturnType<typeof javascriptTokens>>, name: string): boolean {
-  let declaration = false
-  for (const [index, token] of tokens.entries()) {
-    if (token !== name) continue
-    const previous = tokens[index - 1] ?? ''
-    const next = tokens[index + 1] ?? ''
-    if (['let', 'const', 'var'].includes(previous) && next === '=') {
-      const initialValue = tokens[index + 2] ?? ''
-      const afterInitializer = tokens[index + 3]
-      const valueEnd = (positions[index + 2] ?? 0) + initialValue.length
-      const nextStart = positions[index + 3] ?? code.length
-      const endsAtLineBreak = afterInitializer !== undefined && IDENTIFIER.test(afterInitializer) &&
-        !['in', 'instanceof'].includes(afterInitializer) && /[\n\u2028\u2029]/u.test(code.slice(valueEnd, nextStart))
-      if (declaration || !NUMERIC_LITERAL.test(initialValue) ||
-        !(afterInitializer === undefined || [';', ',', '}'].includes(afterInitializer) || endsAtLineBreak)) return false
-      declaration = true
-    } else if (previous === '[' && next === ']' && memberIndex(tokens, index - 1)) {
-      continue
-    } else if (['++', '--'].includes(previous) || ['++', '--'].includes(next) ||
-      ['<', '<=', '>', '>='].includes(next) || previous === '${' && next === '}') {
-      continue
-    } else {
-      return false
-    }
-  }
-  return declaration
+function stringValue(token?: string): string | undefined {
+  return token?.startsWith('"') ? token.slice(1, -1) : undefined
 }
 
 function diagnoseJavaScript(code: string, allowExports = false): string | undefined {
   if (code.trim() === '') return 'empty: JavaScript 正文为空'
   if (REMOTE_RESOURCE.test(code)) return 'remote-resource: JavaScript 包含外部资源地址'
-  for (const match of code.matchAll(/[$_\p{ID_Start}][$\p{ID_Continue}]*/gu)) {
-    const name = match[0]
-    if (JS_RESTRICTED.has(name.toLowerCase()) ||
-      /^(?:Function|AsyncFunction|GeneratorFunction|AsyncGeneratorFunction)$/u.test(name)) {
-      return 'restricted-api: JavaScript 含受限名称 ' + name
-    }
-  }
   const tokenized = javascriptTokens(code)
-  if (tokenized === undefined) return 'javascript-token: JavaScript 字符串、转义或斜杠写法不受支持'
+  if (tokenized === undefined) return 'javascript-token: JavaScript 含不完整的字面量或受限转义'
   const { tokens, positions } = tokenized
-  const numericNames = new Map<string, boolean>()
   const bracketStarts: number[] = []
   const bracketEnds = new Map<number, number>()
+  const arrayEnds = new Set<number>()
+  const arrays = new Set<string>()
   for (const [index, token] of tokens.entries()) {
     if (token === '[') bracketStarts.push(index)
     if (token === ']') {
       const start = bracketStarts.pop()
-      if (start !== undefined) bracketEnds.set(start, index)
+      if (start === undefined) continue
+      bracketEnds.set(start, index)
+      if (!canEndExpression(tokens, start - 1) && tokens[start - 1] !== '?.') {
+        arrayEnds.add(index)
+        if (tokens[start - 1] === '=' && tokens[index + 1] !== '[') arrays.add(tokens[start - 2] ?? '')
+      }
     }
   }
+
+  const hostBindings: Set<string>[] = [new Set()]
+  const strings = new Map<string, string>()
   for (const [index, token] of tokens.entries()) {
-    if (token === 'window' && (tokens[index + 1] !== '.' || !SAFE_WINDOW_MEMBERS.has(tokens[index + 2] ?? ''))) {
-      return 'restricted-api: window 仅允许离线事件和画布相关成员'
+    const prev = tokens[index - 1]
+    const next = tokens[index + 1] ?? ''
+    if (token === '{' || token === '${') hostBindings.push(new Set())
+    if (token === '}' && hostBindings.length > 1) hostBindings.pop()
+    const member = isDot(prev)
+    const declaration = prev === 'const' || prev === 'let' || prev === 'var'
+    const literal = stringValue(token)
+    if (literal !== undefined && REMOTE_RESOURCE.test(literal)) return 'remote-resource: JavaScript 包含外部资源地址'
+    if (restricted(token) || literal !== undefined && next === ':' && restricted(literal)) {
+      return 'restricted-api: JavaScript 含受限名称 ' + token
+    }
+    if (token === 'window' || token === 'document') {
+      const allowed = token === 'window' ? SAFE_WINDOW_MEMBERS : SAFE_DOCUMENT_MEMBERS
+      if (!isDot(next) || !allowed.has(tokens[index + 2] ?? '') || ASSIGNMENT.test(tokens[index + 3] ?? '')) {
+        return 'restricted-api: ' + token + ' 仅允许直接访问离线成员'
+      }
+    }
+    if (HOST_GLOBALS.has(token) && !member) {
+      if (declaration) hostBindings.at(-1)!.add(token)
+      const field = next === ':' && (prev === '{' || prev === ',')
+      if (!field && !hostBindings.some((names) => names.has(token))) {
+        return 'restricted-api: 禁止访问宿主全局 ' + token
+      }
+    }
+    if (member && RESOURCE_PROPERTIES.has(token.toLowerCase()) && ASSIGNMENT.test(next)) {
+      return 'restricted-api: 禁止写入资源或导航属性 ' + token
     }
     if (token === 'createElement') {
-      const tag = tokens[index + 2] ?? ''
-      if (tokens[index - 2] !== 'document' || tokens[index - 1] !== '.' || tokens[index + 1] !== '(' ||
-        !/^(['"])[a-z][a-z0-9]*\1$/u.test(tag) || !ALLOWED_TAGS.has(tag.slice(1, -1)) ||
-        ['html', 'head', 'body', 'meta', 'style', 'script'].includes(tag.slice(1, -1)) ||
+      const tag = stringValue(tokens[index + 2]) ?? ''
+      if (tokens[index - 2] !== 'document' || !member || next !== '(' ||
+        !ALLOWED_TAGS.has(tag) || ['html', 'head', 'body', 'meta', 'style', 'script'].includes(tag) ||
         tokens[index + 3] !== ')') return 'restricted-api: createElement 仅允许创建安全的静态标签'
     }
+    if (declaration && next === '=') {
+      const value = stringValue(tokens[index + 2])
+      if (value !== undefined) strings.set(token, value)
+    }
+    if ((token === 'setTimeout' || token === 'setInterval') &&
+      (next !== '(' || stringValue(tokens[index + 2]) !== undefined || strings.has(tokens[index + 2] ?? ''))) {
+      return 'restricted-api: 定时器必须使用函数'
+    }
+
     if (token !== '[') continue
-    const next = tokens[index + 1] ?? ''
-    if (!memberIndex(tokens, index)) {
-      // Computed object keys can be used to recover a forbidden capability through destructuring.
-      if (['{', ','].includes(tokens[index - 1] ?? '') && [':', '('].includes(tokens[(bracketEnds.get(index) ?? index) + 1] ?? '')) {
-        return 'computed-member: 禁止动态对象属性'
+    const end = bracketEnds.get(index)
+    if (end === undefined) continue // Script reports unbalanced brackets.
+    if (arrayEnds.has(end)) {
+      // Computed destructuring keys can capture a forbidden capability.
+      if ((prev === '{' || prev === ',') && [':', '('].includes(tokens[end + 1] ?? '')) {
+        return 'computed-member: 禁止动态解构或对象属性'
       }
       continue
     }
-    if (NUMERIC_LITERAL.test(next) && tokens[index + 2] === ']') continue
-    if (next === '+' && IDENTIFIER.test(tokens[index + 2] ?? '') && tokens[index + 3] === ']') continue
-    if (IDENTIFIER.test(next) && tokens[index + 2] === ']') {
-      if (!numericNames.has(next)) numericNames.set(next, numericIndexName(code, tokenized, next))
-      if (numericNames.get(next)) continue
+    const key = stringValue(next) ?? strings.get(next)
+    if (end === index + 2) {
+      if (key !== undefined && (restricted(key) || key === 'createElement' ||
+        RESOURCE_PROPERTIES.has(key.toLowerCase()) && ASSIGNMENT.test(tokens[end + 1] ?? ''))) {
+        return 'computed-member: 禁止访问受限属性 ' + key
+      }
+      // An array indexed with a known non-index string is a property lookup, not a dictionary.
+      if (arrays.has(prev ?? '') && key !== undefined && !/^\d+$/u.test(key) ||
+        arrayEnds.has(index - 1) && IDENTIFIER.test(next)) {
+        return 'computed-member: 数组字面量的下标不明确'
+      }
+    } else {
+      // Keep arithmetic and nested lookups. Don't accept dynamically constructed names.
+      for (let i = index + 1; i < end; i++) {
+        if (tokens[i] === '[') {
+          i = bracketEnds.get(i) ?? i
+        } else if (stringValue(tokens[i]) !== undefined || tokens[i] === '${' || strings.has(tokens[i] ?? '')) {
+          return 'computed-member: 禁止拼接受限属性名'
+        }
+      }
     }
-    return 'computed-member: 下标必须为可确认的数值'
   }
   if (!tokens.some((token) => token === '=' || token === '(' || token === '=>')) return 'javascript-content: 未找到可保存的 JavaScript 代码'
   try {

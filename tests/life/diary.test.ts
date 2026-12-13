@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { diaryBudgetOf, entryOf, writeDiary } from '../../src/host/dsh/diary-writer.ts'
+import { diaryBudgetOf, entryOf, eventsOf, writeDiary } from '../../src/host/dsh/diary-writer.ts'
+import { emptyState, settleDay } from '../../src/core/persona/settlement.ts'
 
 import {
   DIARY_MAX_CHARS,
@@ -12,11 +13,15 @@ import {
   dayNumberSince,
   daysBetween,
   formatWrittenTime,
+  hasDiaryTelemetryLeak,
   isWrittenAt,
   ownerMomentsOf,
   parseDiaryHead,
   renderDiary,
+  sanitizeDiaryEvent,
+  sanitizeDiaryEvents,
   seasonOf,
+  stripDiaryTelemetryLeaks,
   truncateDiary,
   weatherOf,
   weekdayOf,
@@ -272,9 +277,9 @@ const promptInput = {
   dayNumber: 37,
   weather: '阴',
   events: ['上午在铺子里修一本道光年的账册', '午后下了会儿雨，把窗关上', '傍晚去河埠头走了走'],
-  name: '林晚',
+  name: '林栖',
   style: '话不多，句子短，不太用感叹号',
-  identity: '在清溪老城开了一间修复铺子',
+  identity: '在河畔小城老城开了一间修复铺子',
   ownerName: '你',
 }
 
@@ -533,4 +538,203 @@ test('writeDiary：宿主流不响应取消时也会超时返回', async () => {
   }
   const result = await writeDiary(stalled, { provider: 'host-provider', model: 'stalled', maxAttempts: 1, timeoutMs: 15 }, promptInput)
   assert.deepEqual(result, { ok: false, reason: 'timeout' })
+})
+
+/* ── 去数值化清洗与防泄漏 ───────────────────────────────────────────────── */
+
+test('sanitizeDiaryEvent / sanitizeDiaryEvents：自然化冷却条并过滤全部内部指标', () => {
+  const cooling = sanitizeDiaryEvent('没碰，热度 -0.3')
+  assert.ok(cooling !== undefined && cooling.length > 0)
+  assert.doesNotMatch(cooling, /\d|热度|熟练度|精力值|体力值|睡眠债|好感度/u)
+
+  const topicCooling = sanitizeDiaryEvent('古籍修补：没碰，热度 -0.5')
+  assert.ok(topicCooling?.includes('古籍修补'))
+  assert.doesNotMatch(topicCooling ?? '', /\d|热度/u)
+
+  const tierUp = sanitizeDiaryEvent('熟练度跨档：入门 → 熟练')
+  assert.ok(tierUp !== undefined)
+  assert.doesNotMatch(tierUp, /熟练度|入门|→|\d/u)
+
+  const strippedInline = sanitizeDiaryEvent('整理旧账本（effort:0.5 social:0.2）')
+  assert.equal(strippedInline, '整理旧账本')
+
+  for (const noise of [
+    '体力 79/100',
+    '精力 80/100',
+    '睡眠债 155 分钟',
+    '好感度 +2',
+    'stress: 0.4',
+    'effort: 0.8',
+    'social: 0.1',
+    'decayPerDay',
+    'p-owner',
+    'npc-lin',
+  ]) {
+    assert.equal(sanitizeDiaryEvent(noise), undefined, `应该过滤掉：${noise}`)
+  }
+
+  const dailyNormal = [
+    '下午三点去巷口买了两杯咖啡',
+    '沿着河边走了 3 公里，风挺凉快的',
+    '第 12 天记账还是老样子',
+  ]
+  assert.deepEqual(sanitizeDiaryEvents(dailyNormal), dailyNormal)
+})
+
+test('hasDiaryTelemetryLeak：精准拦截内部数值，不误伤日常数字', () => {
+  for (const leak of [
+    '热度掉了0.3。我没去碰，它就自己掉了，掉了0.3。',
+    '今天热度 -0.3，整个人提不起劲。',
+    '感觉热度降了不少。',
+    '体力 79/100，精力 80/100，还是挺困的。',
+    '睡眠债 155 分钟，晚上早点睡吧。',
+    '好感度 +2 了。',
+    '熟练度 +1.5，越来越顺了。',
+    '今天的状态 effort: 0.6, social: 0.2。',
+    'p-owner 说晚上见。',
+    '和 npc-lin 一起吃晚饭。',
+  ]) {
+    assert.ok(hasDiaryTelemetryLeak(leak) !== undefined, `应该拦截：${leak}`)
+  }
+
+  for (const clean of [
+    '下午三点半我关上铺子的木门，去街角买了两杯咖啡。',
+    '沿长堤慢慢走了 3 公里，鞋底沾了点湿泥。',
+    '今天是遇见你的第 12 天，窗外有点阴。',
+    '22:18 坐在灯下翻完了最后一页，花了 25 块钱买的镇纸很好用。',
+  ]) {
+    assert.equal(hasDiaryTelemetryLeak(clean), undefined, `不应该误伤：${clean}`)
+  }
+})
+
+test('buildDiaryPrompt：自动清洗事件并写入严禁数值规则，且不出现"主人"', () => {
+  const prompt = buildDiaryPrompt({
+    ...promptInput,
+    events: [
+      '下午三点买了两杯咖啡',
+      '没碰，热度 -0.3',
+      '体力 79/100',
+      'p-owner',
+      'npc-a',
+      '修旧书（effort:0.5 social:0.1）',
+    ],
+  })
+  assert.ok(prompt.includes('下午三点买了两杯咖啡'))
+  assert.ok(prompt.includes('修旧书'))
+  assert.ok(!prompt.includes('热度 -0.3'))
+  assert.ok(!prompt.includes('79/100'))
+  assert.ok(!prompt.includes('p-owner'))
+  assert.ok(!prompt.includes('npc-a'))
+  assert.ok(!prompt.includes('effort:'))
+  assert.ok(!prompt.includes('主人'))
+  assert.match(prompt, /严禁.*系统内部数值/u)
+})
+
+test('eventsOf + settlement：优先使用 narrativeNote，且彻底不带数值与系统词', () => {
+  const settled = settleDay({
+    base: {
+      interests: [
+        {
+          interestId: 'int-repair',
+          name: '古籍修补',
+          heat: 60,
+          skill: 30,
+          practice: '每天两小时',
+          cost: { time: 'half-day', money: 0, space: 'indoor' },
+          decayPerDay: 0.3,
+          sharingPolicy: 'by-topic',
+          artifacts: [],
+        },
+      ],
+      identities: [],
+      goals: [],
+    },
+    state: emptyState(''),
+    date: '2026-11-09',
+    dayType: 'workday',
+    activities: [],
+    nowIso: '2026-11-09T20:00:00Z',
+  })
+
+  assert.equal(settled.changes[0]?.because, '没碰，热度 -0.3')
+  assert.ok(settled.changes[0]?.narrativeNote)
+  assert.equal(hasDiaryTelemetryLeak(settled.changes[0]?.narrativeNote ?? ''), undefined)
+
+  const events = eventsOf({
+    date: '2026-11-09',
+    nowMs: Date.parse('2026-11-09T22:00:00+08:00'),
+    offsetMinutes: 480,
+    facts: [],
+    settlements: settled.next.history,
+  })
+  assert.ok(events.length > 0)
+  for (const ev of events) {
+    assert.equal(hasDiaryTelemetryLeak(ev), undefined, `eventsOf 不该带出数值：${ev}`)
+    assert.ok(!ev.includes('0.3'))
+    assert.ok(!ev.includes('热度'))
+  }
+})
+
+test('writeDiary：命中数值泄漏时在原预算内纠偏重试 1 次，仍命中则清理后再返回', async (context) => {
+  let calls = 0
+  const prompts: string[] = []
+  context.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
+    calls += 1
+    const req = JSON.parse(options.body as string)
+    assert.match(req.messages[0].content, /严禁写任何系统内部数值/u)
+    prompts.push(req.messages[1].content)
+    if (calls === 1) {
+      return Response.json({
+        choices: [{ message: { content: '今天没碰修补，热度掉了0.3。我没去碰，它就自己掉了，掉了0.3。晚上喝了杯热茶。' } }],
+      })
+    }
+    return Response.json({
+      choices: [{ message: { content: '今天一直没顾上碰手头的修补活，心里空落落的。晚上自己煮了杯热茶，坐窗边听了会儿风。' } }],
+    })
+  })
+
+  const retriedClean = await writeDiary(undefined, {
+    provider: 'custom-openai', model: 'diary-model', baseUrl: 'http://127.0.0.1:11434', maxAttempts: 1,
+  }, promptInput)
+  assert.equal(calls, 2)
+  assert.match(prompts[1] ?? '', /纠偏重写要求/u)
+  assert.equal(retriedClean.ok, true)
+  if (retriedClean.ok) {
+    assert.equal(hasDiaryTelemetryLeak(retriedClean.body), undefined)
+    assert.ok(!retriedClean.body.includes('0.3'))
+  }
+
+  /* 第二次仍然泄漏 → 自动清理数值句，绝不放行「热度掉了0.3」 */
+  calls = 0
+  context.mock.method(globalThis, 'fetch', async () => {
+    calls += 1
+    return Response.json({
+      choices: [{
+        message: {
+          content: '午后雨下得挺细，我把窗半掩着。热度掉了0.3。我没去碰，它就自己掉了，掉了0.3。晚上切了点姜丝煮热汤，暖和多了。',
+        },
+      }],
+    })
+  })
+  const fallbackStripped = await writeDiary(undefined, {
+    provider: 'custom-openai', model: 'diary-model', baseUrl: 'http://127.0.0.1:11434', maxAttempts: 1,
+  }, promptInput)
+  assert.equal(calls, 2)
+  assert.equal(fallbackStripped.ok, true)
+  if (fallbackStripped.ok) {
+    assert.equal(hasDiaryTelemetryLeak(fallbackStripped.body), undefined)
+    assert.ok(!fallbackStripped.body.includes('热度'))
+    assert.ok(!fallbackStripped.body.includes('0.3'))
+    assert.ok(fallbackStripped.body.includes('午后雨下得挺细'))
+    assert.ok(fallbackStripped.body.includes('煮热汤'))
+  }
+})
+
+test('stripDiaryTelemetryLeaks：保留干净段落，清空纯泄漏文本', () => {
+  const mixed = '今天去了菜市场买了两把青菜。体力 79/100。回家把汤熬上了。'
+  const cleaned = stripDiaryTelemetryLeaks(mixed)
+  assert.equal(hasDiaryTelemetryLeak(cleaned), undefined)
+  assert.ok(cleaned.includes('两把青菜'))
+  assert.ok(cleaned.includes('汤熬上了'))
+  assert.equal(stripDiaryTelemetryLeaks('热度掉了0.3。'), '')
 })

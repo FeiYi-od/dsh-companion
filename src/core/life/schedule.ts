@@ -13,6 +13,7 @@
  * 超时行为：纯计算。
  */
 import type { Result } from '../../contracts/common.ts'
+import type { ScheduleDisruptionTrigger } from './dynamic-replanner.ts'
 import { parseIso, toIso } from './time.ts'
 
 /** 日程块。 */
@@ -31,6 +32,18 @@ export interface ScheduleBlock {
   readonly failMode: string
   /** 该块参与的已声明冲突 ID。 */
   readonly conflictIds: readonly string[]
+  /** 计划阶段的自然打算标题（如「打算整理下工具箱」）。 */
+  readonly plannedTitle?: string
+  /** 到点结算后生成的实际经历摘要（未来块不提前填充）。 */
+  readonly actualSummary?: string
+  /** 动态重排触发类型。 */
+  readonly replanTrigger?: ScheduleDisruptionTrigger
+  /** 动态重排的自然语言原因。 */
+  readonly replanReason?: string
+  /** 分享外链队列 ID（`watch-shared-link` 块保留元信息）。 */
+  readonly queueId?: string
+  /** 分享外链平台名。 */
+  readonly platform?: string
 }
 
 /** 已声明的冲突。 */
