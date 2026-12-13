@@ -103,6 +103,7 @@ import {
 } from './core/memory/person-directory.ts'
 import { createOwnerBindings, isActiveOwnerLink } from './host/dsh/owner-bindings.ts'
 import { createVersionUpdate } from './host/dsh/version-update.ts'
+import { createPluginInstaller, probeDouyin } from './host/dsh/plugin-installer.ts'
 import { createPluginCatalog, type InstalledPlugin } from './host/dsh/plugin-catalog.ts'
 import { createResourceMonitor } from './host/dsh/resource-monitor.ts'
 
@@ -8312,9 +8313,11 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     disposers.push(resources.dispose)
     const pluginCatalog = createPluginCatalog({
       dataDir,
+      installer: createPluginInstaller({ dataDir, packageRoot, installHome: process.env['DSH_COMPANION_INSTALL_HOME'] }),
       onError: (error) => log('warn', '[companion] 插件源配置读取失败：' + (error instanceof Error ? error.message : String(error))),
       status: async () => {
         const channels = {
+          douyin: await probeDouyin(),
           bilibili: bilibiliClientRef.current?.status(),
           wechat: wechatClientRef.current?.status(),
           zhihu: zhihuClientRef.current?.status(),
@@ -10760,7 +10763,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           }
 
     return {
-      items: buildPlatformStatuses(probe, bilibiliProbe, zhihuProbe, wechatProbe, xiaoheiheProbe, tiebaClientRef.current?.status()),
+      items: buildPlatformStatuses(probe, bilibiliProbe, zhihuProbe, wechatProbe, xiaoheiheProbe, tiebaClientRef.current?.status(), await probeDouyin()),
       ...(init.deferredStatus === undefined ? {} : { delivery: init.deferredStatus() }),
     }
 

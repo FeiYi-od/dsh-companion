@@ -129,7 +129,7 @@ export function createVersionUpdate(options: {
 
   function apply(input: unknown): VersionStatus | undefined {
     if (!ready || status.phase !== 'ready' || !status.canApply || record(input)['version'] !== ready.version ||
-      existsSync(ticket) || now() >= nextCheck) return
+      existsSync(ticket) || existsSync(join(options.dataDir, 'channel-installs/request.json')) || now() >= nextCheck) return
     // Only a local, preconfigured service can consume this fixed-path request.
     try {
       requestedAt = now()

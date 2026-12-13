@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { supportedPackage, type createPluginInstaller } from './plugin-installer.ts'
 import { isPlatformId, type PlatformId } from '../../core/platform/registry.ts'
 
 export interface PluginSource {
@@ -158,6 +159,7 @@ export function githubRequest(network: typeof fetch = fetch) {
 
 export function createPluginCatalog(options: {
   readonly dataDir: string
+  readonly installer?: ReturnType<typeof createPluginInstaller>
   readonly fetch?: typeof fetch
   readonly now?: () => number
   readonly status?: () => Promise<ReadonlyMap<PlatformId, InstalledPlugin>>
@@ -248,7 +250,28 @@ export function createPluginCatalog(options: {
     return pending
   }
 
+  let submitting = false
   return {
+    installation: () => options.installer?.status() ?? { enabled: false, pending: false, phase: 'idle' },
+    async install(input: unknown) {
+      const installer = options.installer
+      if (!installer?.enabled) throw unavailable('宿主尚未启用插件安装服务')
+      if (submitting || installer.status().pending) throw unavailable('已有安装任务，请稍后再试')
+      submitting = true
+      try {
+        const request = record(input)
+        const catalog = await load()
+        const plugin = catalog.plugins.find(p => p.id === request['id'])
+        if (!plugin || !supportedPackage(plugin, catalog.source) || catalog.source !== source ||
+            plugin.version !== request['version'] || plugin.sha256 !== request['sha256']) {
+          throw invalid('仅支持官方通道的当前版本，请刷新清单')
+        }
+        const { bytes } = await this.download(plugin.id)
+        if (catalog.source !== source) throw unavailable('插件源已变更，请刷新清单')
+        try { return installer.submit(plugin, source, bytes) }
+        catch (e) { throw unavailable(e instanceof Error ? e.message : '提交安装失败') }
+      } finally { submitting = false }
+    },
     setSource(input: unknown): PluginSource {
       const next = parsePluginSource(input)
       const temp = `${file}.${randomUUID()}.tmp`
@@ -274,6 +297,8 @@ export function createPluginCatalog(options: {
         source: catalog.source, collectedAt: catalog.collectedAt,
         plugins: catalog.plugins.map((plugin) => ({
           ...plugin, downloaded: downloaded.has(plugin.id),
+          installable: !!options.installer?.enabled && supportedPackage(plugin, catalog.source),
+          configured: options.installer?.inspect(plugin.id)?.configured,
           ...((plugin.platform === undefined ? undefined : statuses?.get(plugin.platform)) ??
             { installed: null, running: false, installedVersion: null }),
         })),

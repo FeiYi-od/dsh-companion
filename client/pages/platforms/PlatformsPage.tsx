@@ -36,7 +36,8 @@ import {
 } from '../../api/platforms.ts'
 import {
   createPanelApi,
-  pluginDownloadUrl,
+  type CatalogPluginItem,
+  type PluginInstallation,
   type PluginCatalogResponse,
   type PluginSourceModel,
 } from '../../api/companion.ts'
@@ -141,7 +142,9 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
   const [editingSource, setEditingSource] = useState(false)
   const [sourceDraft, setSourceDraft] = useState<PluginSourceModel>({ owner: 'FeiYi-od', repo: 'dsh-channel-plugins', branch: 'main' })
   const [savingSource, setSavingSource] = useState(false)
-  const [downloadingId, setDownloadingId] = useState<string | undefined>(undefined)
+  const [submitting, setSubmitting] = useState<string | undefined>(undefined)
+  const [installation, setInstallation] = useState<PluginInstallation | undefined>(undefined)
+  const installingId = submitting ?? (installation?.pending ? installation.id : undefined)
   const [catalogNotice, setCatalogNotice] = useState<string | undefined>(undefined)
 
   /*
@@ -220,44 +223,51 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
     }
   }
 
-  const downloadPlugin = async (id: string, filenameFallback: string) => {
-    setDownloadingId(id)
+  useEffect(() => {
+    if (!panelApi?.pluginInstallation || submitting) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waiting = !!installation?.pending
+    const start = Date.now()
+    async function follow() {
+      try {
+        const state = await panelApi!.pluginInstallation!()
+        if (!active) return
+        setInstallation(state)
+        if (!state.pending) {
+          if (waiting) {
+            setReloadSeed(seed => seed + 1)
+            await loadPluginCatalog(false)
+          }
+          return
+        }
+        if (state.phase === 'timeout') return
+      } catch {
+        if (!active || !waiting) return
+        if (Date.now() - start > 420_000) {
+          setCatalogError('暂时无法连接宿主，请刷新页面核对安装结果。')
+          return
+        }
+        setInstallation(last => last && { ...last, message: '正在等待宿主重连，请稍候…' })
+      }
+      if (active) timer = setTimeout(() => void follow(), 2000)
+    }
+    void follow()
+    return () => { active = false; clearTimeout(timer) }
+  }, [panelApi, submitting, installation?.pending])
+
+  const install = async (plugin: CatalogPluginItem) => {
+    if (!panelApi?.installPlugin || installingId || !plugin.installable) return
+    setSubmitting(plugin.id)
     setCatalogError(undefined)
     setCatalogNotice(undefined)
     try {
-      const url = pluginDownloadUrl(id)
-      const response = await fetch(url, { credentials: 'include' })
-      if (!response.ok) {
-        const text = await response.text().catch(() => '')
-        let reason = `下载失败（HTTP ${response.status}）`
-        try {
-          const parsed = JSON.parse(text) as { message?: string }
-          if (parsed.message) reason = parsed.message
-        } catch {
-          // ignore
-        }
-        throw new Error(reason)
-      }
-      const blob = await response.blob()
-      const objectUrl = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = objectUrl
-      link.download = filenameFallback
-      try {
-        document.body.append(link)
-        link.click()
-      } finally {
-        link.remove()
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 1500)
-      }
-      setCatalog(current => !current || current !== catalog ? current : { ...current,
-        plugins: current.plugins.map(p => p.id === id ? { ...p, downloaded: true } : p) })
-      setCatalogNotice(`服务端已保存 ${filenameFallback}，浏览器已开始下载。`)
+      const state = await panelApi.installPlugin(plugin)
+      setInstallation(state)
+      if (!state.pending) await loadPluginCatalog(false)
     } catch (err) {
-      setCatalogError(err instanceof Error ? err.message : '下载插件包失败。')
-    } finally {
-      setDownloadingId(undefined)
-    }
+      setCatalogError(err instanceof Error ? err.message : '未能提交安装任务。')
+    } finally { setSubmitting(undefined) }
   }
 
   const stateOf = (id: PlatformId): PlatformState =>
@@ -656,17 +666,17 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
       ) : null}
 
       {panelApi?.platformsPluginsCatalog ? (
-        <section className="dshc-plugin-store" aria-label="接入插件下载源">
+        <section className="dshc-plugin-store" aria-label="接入插件商店">
           <div className="dshc-plugin-store__head">
             <div>
               <h3>接入插件商店（GitHub 源）</h3>
               <p className="dshc-read__meta" style={{ margin: '4px 0 0' }}>
                 当前源：{catalog ? `${catalog.source.owner}/${catalog.source.repo} @ ${catalog.source.branch}` : `${sourceDraft.owner}/${sourceDraft.repo} @ ${sourceDraft.branch}`}
-                {' · '}经服务端域名白名单与 SHA-256 校验后一键下载 `.tgz` 安装包
+                {' · '}由宿主校验、安装并启用通道。安装时服务会短暂重启，已有账号和数据保留。
               </p>
             </div>
             <div className="dshc-row" style={{ flexWrap: 'wrap' }}>
-              <Button variant="ghost" size="sm" onClick={() => setEditingSource((v) => !v)}>
+              <Button variant="ghost" size="sm" disabled={!!installingId} onClick={() => setEditingSource((v) => !v)}>
                 {editingSource ? '收起源设置' : '切换 GitHub 源'}
               </Button>
               <Button variant="secondary" size="sm" loading={catalogLoading} onClick={() => void loadPluginCatalog(true)}>
@@ -707,14 +717,21 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                   placeholder="main"
                 />
               </label>
-              <Button type="submit" variant="primary" size="sm" loading={savingSource}>
+              <Button type="submit" variant="primary" size="sm" loading={savingSource} disabled={!!installingId}>
                 保存并拉取
               </Button>
             </form>
           ) : null}
 
+          {submitting ? <Notice kind="info" variant="inline">正在获取并校验安装包…</Notice>
+            : installation?.message && (installation.pending || Date.now() - (installation.timestamp ?? 0) < 600_000) ? (
+              <Notice kind={installation.phase === 'timeout' ? 'warn' : installation.pending || installation.phase === 'installed' ? 'info' : 'danger'}
+                variant="inline" title={catalog?.plugins.find(p => p.id === installation.id)?.name ?? '接入插件'}>
+                {installation.message}
+              </Notice>
+            ) : installation?.enabled === false ? <Notice kind="warn" variant="inline">宿主尚未启用插件安装服务。</Notice> : null}
           {catalogNotice ? <Notice kind="info" variant="inline" title="插件源">{catalogNotice}</Notice> : null}
-          {catalogError ? <Notice kind="danger" variant="inline" title="拉取或下载失败">{catalogError}</Notice> : null}
+          {catalogError ? <Notice kind="danger" variant="inline" title="插件商店">{catalogError}</Notice> : null}
 
           {catalogLoading && !catalog ? (
             <div className="dshc-skeleton" data-dshc-size="block" />
@@ -722,7 +739,9 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
             <div className="dshc-plugin-store__grid">
               {catalog.plugins.map((plugin) => {
                 const newer = plugin.installedVersion && plugin.version && compareVersions(plugin.version, plugin.installedVersion) === 1
-                const installed = plugin.installed && !newer
+                const repair = plugin.installedVersion === plugin.version && plugin.installed && plugin.configured === false && !newer
+                const installed = plugin.installed && !newer && !repair
+                const busy = installingId === plugin.id
                 const brand = plugin.platform ? toBrand(plugin.platform) : undefined
                 return (
                   <article key={plugin.id} className="dshc-plugin-card">
@@ -732,35 +751,33 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                         <span>{plugin.name}</span>
                       </span>
                       <span className={`dshc-badge dshc-badge--${plugin.running ? 'ready' : 'empty'}`}>
-                        {plugin.running ? '运行中' : plugin.installed ? '已安装' : plugin.downloaded ? '已下载' : '未接入'}
+                        {busy ? '安装中' : newer ? '有更新' : repair ? '待配置' : plugin.running ? '运行中' : plugin.installed ? '已安装' : '未接入'}
                       </span>
                     </div>
                     <p className="dshc-plugin-card__desc">{plugin.description ?? '独立通道接入插件（遵循 DSH 通道协议 v1）。'}</p>
                     <div className="dshc-plugin-card__foot">
                       <span className="dshc-read__meta">
                         {plugin.version ? `v${plugin.version.replace(/^v/i, '')}` : '最新'}
-                        {plugin.sha256 ? ` · sha256 ${plugin.sha256.slice(0, 8)}` : ''}
+                        {newer ? ` · 当前 v${plugin.installedVersion}` : plugin.sha256 ? ` · SHA-256 ${plugin.sha256.slice(0, 8)}` : ''}
                       </span>
-                      {plugin.downloaded ? (
-                        <span className="dshc-read__meta">已下载 · <a href={pluginDownloadUrl(plugin.id)} download>另存副本</a></span>
-                      ) : (
                       <Button
                         variant={installed ? 'ghost' : 'primary'}
                         size="sm"
-                        disabled={!!installed || !!downloadingId}
-                        loading={downloadingId === plugin.id}
-                        onClick={() => void downloadPlugin(plugin.id, `${plugin.id}${plugin.version ? `-${plugin.version.replace(/^v/i, '')}` : ''}.tgz`)}
+                        disabled={!!installed || !!installingId || !plugin.installable || !panelApi.installPlugin}
+                        loading={busy}
+                        title={plugin.installable ? '安装后将自动重启宿主并检查通道' : '需要启用宿主安装服务并选择支持的官方插件'}
+                        onClick={() => void install(plugin)}
                       >
-                        {installed ? '已安装' : newer ? '下载新版' : '一键下载 (.tgz)'}
+                        {busy ? '安装中' : installed ? '已安装' : !plugin.installable ? '暂不支持安装' :
+                          newer ? '一键升级' : repair ? '修复接入' : '一键安装'}
                       </Button>
-                      )}
                     </div>
                   </article>
                 )
               })}
             </div>
           ) : !catalogLoading && !catalogError ? (
-            <p className="dshc-read__meta" style={{ margin: 0 }}>当前插件源中暂无可下载的通道插件包。</p>
+            <p className="dshc-read__meta" style={{ margin: 0 }}>当前插件源中暂无通道插件。</p>
           ) : null}
         </section>
       ) : null}

@@ -74,7 +74,7 @@ export const NOT_IMPLEMENTED_REASONS: Readonly<
   bilibili: '需要一个独立的 B 站接入插件（负责登录、连接、收发），本插件只显示状态',
   wechat: '需要在 NAS 上部署微信登录组件（计划 P2；微信无公开机器人协议，需协议端）',
   xiaohongshu: '需要在 NAS 上部署小红书登录组件（计划 P2；无公开开放接口）',
-  douyin: '需要在 NAS 上部署抖音登录组件（计划 P2；无公开开放接口）',
+  douyin: '请在下方插件商店安装抖音接入通道',
   xiaoheihe: '需要在 NAS 上部署小黑盒登录组件（计划 P3；无公开开放接口）',
   tieba: '请安装并启动 dsh-channel-tieba，在管理面板验证本人账号',
 }
@@ -174,6 +174,7 @@ export function buildPlatformStatuses(
   wechatProbe?: WechatProbe,
   xiaoheiheProbe?: XiaoheiheProbe,
   tieba?: { channelOnline: boolean; loggedIn: boolean; uname?: string; uid?: string },
+  douyin?: { channelOnline: boolean; loggedIn: boolean },
 ): readonly PlatformStatus[] {
   const qqLabel = PLATFORM_LABELS.qq
   const qq: PlatformStatus =
@@ -339,6 +340,11 @@ export function buildPlatformStatuses(
 
   const statuses = [qq, bili, wechat, zhihu, xiaoheihe, ...rest]
   return statuses.map<PlatformStatus>(item => {
+    if (item.id === 'douyin' && douyin?.channelOnline) {
+      return douyin.loggedIn
+        ? { id: 'douyin', label: '抖音', kind: 'connected', account: '抖音账号', qrcode: false }
+        : { id: 'douyin', label: '抖音', kind: 'disconnected', reason: '抖音通道已启用，等待登录', qrcode: false }
+    }
     if (item.id !== 'tieba' || !tieba) return item
     if (tieba.channelOnline && tieba.loggedIn) return {
       id: 'tieba', label: '贴吧', kind: 'connected', account: tieba.uname || tieba.uid || '贴吧账号', qrcode: false,

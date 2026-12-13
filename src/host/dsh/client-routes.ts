@@ -178,7 +178,7 @@ const POST_READ_PATHS: ReadonlySet<string> = new Set([
  * 路径 → 是否写操作（GET 一律只读，路径本身也不该是写端点）。 */
 function isOwnerSettingsWrite(path: string): boolean {
   return path === PANEL_ROUTES.tiebaProxy || path === PANEL_ROUTES.versionApply || path === PANEL_ROUTES.languageChange || path === PANEL_ROUTES.identityOwnerBind || path === PANEL_ROUTES.identityOwnerUnbind ||
-    path === PANEL_ROUTES.platformsPluginsSource
+    path === PANEL_ROUTES.platformsPluginsInstall || path === PANEL_ROUTES.platformsPluginsSource
 }
 
 function isWritePath(path: string): boolean {
@@ -1333,6 +1333,8 @@ export const PANEL_ROUTES = {
   systemResources: '/dsh-companion/system/resources',
   platformsPluginsCatalog: '/dsh-companion/platforms/plugins/catalog',
   platformsPluginsSource: '/dsh-companion/platforms/plugins/source',
+  platformsPluginsInstall: '/dsh-companion/platforms/plugins/install',
+  platformsPluginsInstallation: '/dsh-companion/platforms/plugins/installation',
   platformsPluginsDownload: '/dsh-companion/platforms/plugins/download',
   identityOwnerBind: '/dsh-companion/identity/owner/bind',
   identityOwnerUnbind: '/dsh-companion/identity/owner/unbind',
@@ -1628,7 +1630,7 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
   const ownerManagement = request.path === PANEL_ROUTES.relationSetTier
   const ownerOnly = request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||
-    isOwnerSettingsWrite(request.path) || request.path === PANEL_ROUTES.platformsPluginsDownload
+    isOwnerSettingsWrite(request.path) || request.path === PANEL_ROUTES.platformsPluginsInstallation || request.path === PANEL_ROUTES.platformsPluginsDownload
   if (ownerOnly && !(authz.role === 'owner' && (
     request.sessionSource === 'host-verified' ||
     (request.sessionSource === 'session-cookie' && request.sessionId !== undefined &&
@@ -2146,11 +2148,18 @@ async function dispatchPanelRequest(
         const data = request.path === PANEL_ROUTES.identityOwnerBind ? bindings.bind(request.body) : bindings.unbind(request.body)
         return { status: 200, body: { data } }
       }
+      case PANEL_ROUTES.platformsPluginsInstall:
+      case PANEL_ROUTES.platformsPluginsInstallation:
       case PANEL_ROUTES.platformsPluginsCatalog:
       case PANEL_ROUTES.platformsPluginsSource:
       case PANEL_ROUTES.platformsPluginsDownload: {
         const catalog = deps.api.pluginCatalog
         if (catalog === undefined) return errorBody(501, 'UNSUPPORTED_CAPABILITY', '插件清单未装配')
+        if (request.path === PANEL_ROUTES.platformsPluginsInstall || request.path === PANEL_ROUTES.platformsPluginsInstallation) {
+          const data = request.path === PANEL_ROUTES.platformsPluginsInstall
+            ? await catalog.install(request.body) : catalog.installation()
+          return { status: 200, body: { data }, headers: { 'cache-control': 'no-store' } }
+        }
         if (request.path === PANEL_ROUTES.platformsPluginsSource) {
           return { status: 200, body: { data: { source: catalog.setSource(request.body) } } }
         }

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { build } from 'esbuild'
 
-test('version check, verified update, reconnect, current and channel download states', async ({page}) => {
+test('version check, verified update, reconnect, current and one-click server installation', async ({page}) => {
   const bundle = await build({
     stdin: {
       resolveDir: process.cwd(), loader: 'tsx',
@@ -27,10 +27,29 @@ test('version check, verified update, reconnect, current and channel download st
           { id: 'two', name: '可升级通道', installed: true, installedVersion: '0.9.8' },
           { id: 'three', name: '缓存通道', downloaded: true },
           { id: 'four', name: '新通道' },
-        ].map(p => ({ ...p, version: '1.0.1' }))
-        window.fetch = async url => {
-          if (String(url).includes('/plugins/download')) return new Response(new Uint8Array([31,139]))
-          return Response.json({data: { items: [], plugins, source:{ owner:'example', repo:'channels', branch:'main' } }})
+          { id: 'five', name: '缺少配置', installed:true, configured:false, installedVersion:'1.0.1' },
+        ].map(p => ({ ...p, version: '1.0.1', sha256:'a'.repeat(64), installable:true }))
+        let steps = 0
+        const current = { id:'three',enabled:true, timestamp:Date.now() }
+        window.installs = []
+        window.fetch = async (url, opts) => {
+          const reply = data => Response.json({data})
+          if (String(url).endsWith('/plugins/installation')) {
+            if (!steps) return reply({pending:false,phase:'idle',enabled:true})
+            if (steps++===1) throw Error('restarting')
+            plugins[2].installed = true
+            plugins[2].installedVersion = '1.0.1'
+            plugins[2].configured = true
+            plugins[2].running = true
+            return reply({...current,pending:false,phase:'installed',message:'安装完成'})
+          }
+          if (String(url).endsWith('/plugins/install')) {
+            window.installs.push({method:opts.method,body:JSON.parse(opts.body)})
+            steps=1
+            return reply({...current,pending:true,phase:'queued',message:'已提交'})
+          }
+          if (String(url).includes('/plugins/download')) throw Error('unexpected archive download')
+          return reply({ items: [], plugins, source:{owner:'example',repo:'channels',branch:'main'} })
         }
         createRoot(document.getElementById('fixture')).render(
           <div className="dshc-root" data-dshc-glass="full">
@@ -48,9 +67,18 @@ test('version check, verified update, reconnect, current and channel download st
   await expect(page.getByText('已更新至最新版本')).toBeVisible()
   await expect(page.getByRole('button',{name:'一键更新'})).toHaveCount(0)
   await expect(page.locator('.dshc-plugin-card').nth(0).getByRole('button')).toBeDisabled()
-  await expect(page.getByRole('button',{name:'下载新版'})).toBeEnabled()
-  await expect(page.getByText('另存副本')).toHaveCount(1)
-  await page.getByRole('button',{name:/一键下载/}).click()
-  await expect(page.getByText('另存副本')).toHaveCount(2)
-  await expect(page.getByRole('button',{name:/一键下载/})).toHaveCount(0)
+  const cards=page.locator('.dshc-plugin-card')
+  await expect(page.getByRole('button',{name:'一键升级'})).toBeEnabled()
+  await expect(page.getByRole('button',{name:'修复接入'})).toBeEnabled()
+  await expect(page.getByText(/另存副本|一键下载/)).toHaveCount(0)
+  let downloads=0
+  page.on('download',()=>{ downloads++ })
+  await cards.nth(2).getByRole('button',{name:'一键安装'}).click()
+  await expect(cards.nth(3).getByRole('button')).toBeDisabled()
+  await expect(page.getByText(/等待宿主重连/)).toBeVisible()
+  await expect(page.getByText('安装完成')).toBeVisible()
+  await expect(cards.nth(2).getByRole('button',{name:'已安装'})).toBeDisabled()
+  await expect(cards.nth(2).getByText('运行中')).toBeVisible()
+  expect(await page.evaluate(()=>window.installs)).toEqual([{method:'POST',body:{id:'three',version:'1.0.1',sha256:'a'.repeat(64)}}])
+  expect(downloads).toBe(0)
 })

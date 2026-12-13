@@ -2,6 +2,47 @@
 
 DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界观、生活日程、忙碌期间延后收件、日记、记忆图谱、知识库、创作、QQ/微信原生表情包双端联动、Emoji 克制与自定义下载/工作区 GB 配额管理。支持 QQ OneBot v11（NapCat / SnowLuma）以及其他可配置的渠道适配器。
 
+## m134 接入插件自动安装
+
+「连接 → 平台 → 接入插件商店」提供一键安装、升级和修复接入。安装在运行 DSH 的宿主上完成。浏览器显示进度，宿主会短暂重启。面板会自动重连并检查通道是否启动。平台账号仍由本人登录。未启用安装服务时按钮不可用。
+
+- 支持[官方目录](https://github.com/FeiYi-od/dsh-channel-plugins)中的 B 站、微信、知乎、小黑盒、抖音和百度贴吧。自定义源可查看清单。安装仅限已验证的主人，必须通过同源及 CSRF 校验。
+- 安装服务核对官方清单、版本、SHA-256、包名、入口和文件清单。复用已校验的缓存，不运行压缩包内的安装脚本。检测到创作或投递任务时将中止本次安装。通道未通过启动检查时恢复旧插件和宿主清单。
+- 只安装通道本身及必要依赖。贴吧使用独立 Python 环境，抖音安装 douyin-im。微信协议后端、可选浏览器组件及平台账号另行准备。
+
+### Linux 宿主首次配置
+
+此安装服务适用于由 systemd 管理的 DSH web profile。示例使用 /srv/dsh 作为根目录、dsh-web.service 作为宿主服务、1000 和 1001 作为服务账号的数字 UID 和 GID。按实际配置替换。要求 Node.js 24 与 npm 位于根目录下的 node 目录，Python 3.11+ 可用，安装贴吧还需 venv 和支持 --python 的 pip。服务账号应可写入根目录、dsh-home/profiles/web、其 node_modules 及 dsh-companion/data。请先备份配置，避免多实例同时写入同一 profile。
+
+1. 将本仓库 scripts/channel-install.py 安装到 /usr/local/lib/dsh-channel-install.py，脚本和父目录均需 root 持有且普通用户不可写。创建 /srv/dsh/dsh-companion/data/channel-installs，属主为宿主服务账号，权限 0700。
+2. 为 dsh-web.service 添加环境变量 `DSH_COMPANION_INSTALL_HOME=/srv/dsh/dsh-companion`。该目录必须包含 plugin 和 data 子目录。本服务独立于主程序版本更新服务。
+3. 在 /etc/systemd/system 下分别创建以下两个单元。路径含空格时在 ExecStart 中用引号包住整个路径参数。
+
+`dsh-channel-install.path`
+
+```ini
+[Unit]
+After=local-fs.target
+[Path]
+PathExists=/srv/dsh/dsh-companion/data/channel-installs/request.json
+[Install]
+WantedBy=multi-user.target
+```
+
+`dsh-channel-install.service`
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -S /usr/local/lib/dsh-channel-install.py "/srv/dsh/dsh-companion" dsh-web.service 1000 1001
+UMask=0077
+TimeoutStartSec=460
+NoNewPrivileges=yes
+PrivateTmp=yes
+```
+
+4. 执行 `systemctl daemon-reload` 和 `systemctl enable --now dsh-channel-install.path`，再重启宿主加载环境变量。每次成功安装前的清单和原插件保存在 dsh-companion/deploy-backups/channel-任务编号。若安装服务异常，请先核对备份、服务日志和请求状态，避免重复操作。
+
 ## m133 更新
 
 - 总览右上角可检查 GitHub 正式版、查看进度和一键更新。外观只保留完整玻璃和半透明，旧实色设置迁移到半透明。系统减少动态效果和降低透明度偏好仍然生效。
@@ -13,7 +54,6 @@ DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界�
 
 - 总览的水晶鲸使用 WebGL 立体网格。点击可游出、转向、回游，后台暂停。开启减少动画时保留静态图。
 - 打开面板后自动检查 GitHub 正式版，总览右上角可手动重查。发现新版时自动下载并核对大小和 SHA-256。只有经验证的主人点击「一键更新」才会申请安装和重启。
-- 接入插件商店检查宿主已安装的版本和服务端缓存。浏览器无法读取电脑下载目录，取消保存后可点「另存副本」。清除服务端缓存或出现新版后会恢复下载入口。
 
 ### 可选的 Linux 更新服务
 

@@ -190,6 +190,8 @@ import type { VersionStatus } from '../../src/contracts/providers/version.ts'
 
 export interface CatalogPluginItem {
   readonly downloaded?: boolean
+  readonly installable?: boolean
+  readonly configured?: boolean
   readonly id: string
   readonly name: string
   readonly platform?: string
@@ -465,8 +467,14 @@ export const platformLabel = (kind: string): string => {
 export const avatarUrl = (target: AvatarTarget): string =>
   routeUrl('identityAvatar', { platform: target.platform, accountId: target.accountId })
 
-export const pluginDownloadUrl = (pluginId: string): string =>
-  routeUrl('platformsPluginsDownload', { id: pluginId })
+export interface PluginInstallation {
+  readonly enabled: boolean
+  readonly pending: boolean
+  readonly phase: string
+  readonly id?: string
+  readonly message?: string
+  readonly timestamp?: number
+}
 
 // ─────────────────────────── 取数 ───────────────────────────
 
@@ -499,6 +507,8 @@ export interface PanelApi {
   readonly bindOwnerIdentity?: (input: OwnerBindInput) => Promise<OwnerBindResult>
   readonly unbindOwnerIdentity?: (input: { readonly platform: string; readonly accountId?: string }) => Promise<OwnerBindResult>
   readonly systemResources?: () => Promise<SystemResourcesSnapshot>
+  readonly installPlugin?: (plugin: CatalogPluginItem) => Promise<PluginInstallation>
+  readonly pluginInstallation?: () => Promise<PluginInstallation>
   readonly platformsPluginsCatalog?: (refresh?: boolean) => Promise<PluginCatalogResponse>
   readonly savePlatformsPluginsSource?: (source: PluginSourceModel) => Promise<{ readonly source: PluginSourceModel }>
   readonly lifeCalendar: (range?: 'today' | 'week', date?: string) => Promise<LifeCalendarModel>
@@ -940,6 +950,8 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
 
     systemResources: () => call<SystemResourcesSnapshot>(transport, 'systemResources'),
 
+    installPlugin: ({ id, version, sha256 }) => call<PluginInstallation>(transport, 'platformsPluginsInstall', {id, version, sha256}),
+    pluginInstallation: () => call<PluginInstallation>(transport, 'platformsPluginsInstallation'),
     platformsPluginsCatalog: (refresh = false) =>
       call<PluginCatalogResponse>(transport, 'platformsPluginsCatalog', undefined, refresh ? { refresh: '1' } : undefined),
 
