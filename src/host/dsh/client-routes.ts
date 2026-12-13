@@ -37,6 +37,7 @@ import { redactText } from '../../security/index.ts'
 import { proxyToChannel } from './bilibili-proxy.ts'
 import { proxyToZhihuChannel } from './zhihu-proxy.ts'
 import { proxyToWechatChannel } from './wechat-proxy.ts'
+import { proxyToDouyin } from './douyin-proxy.ts'
 import { proxyToTieba } from './tieba-proxy.ts'
 import { proxyToXiaoheiheChannel } from './xiaoheihe-proxy.ts'
 import type { MemoryQueryService } from '../../contracts/providers/memory-panel.ts'
@@ -177,7 +178,7 @@ const POST_READ_PATHS: ReadonlySet<string> = new Set([
 /**
  * 路径 → 是否写操作（GET 一律只读，路径本身也不该是写端点）。 */
 function isOwnerSettingsWrite(path: string): boolean {
-  return path === PANEL_ROUTES.tiebaProxy || path === PANEL_ROUTES.versionApply || path === PANEL_ROUTES.languageChange || path === PANEL_ROUTES.identityOwnerBind || path === PANEL_ROUTES.identityOwnerUnbind ||
+  return path === PANEL_ROUTES.douyinProxy || path === PANEL_ROUTES.tiebaProxy || path === PANEL_ROUTES.versionApply || path === PANEL_ROUTES.languageChange || path === PANEL_ROUTES.identityOwnerBind || path === PANEL_ROUTES.identityOwnerUnbind ||
     path === PANEL_ROUTES.platformsPluginsInstall || path === PANEL_ROUTES.platformsPluginsSource
 }
 
@@ -1385,6 +1386,7 @@ export const PANEL_ROUTES = {
   wechatProxy: '/dsh-companion/wechat/proxy',
   /* 小黑盒通道代理 —— 面板不能直连 6741，见 xiaoheihe-proxy.ts */
   xiaoheiheProxy: '/dsh-companion/xiaoheihe/proxy',
+  douyinProxy: '/dsh-companion/douyin/proxy',
   tiebaProxy: '/dsh-companion/tieba/proxy',
   diagSession: '/dsh-companion/diag/session',
   diagTools: '/dsh-companion/diag/tools',
@@ -1671,7 +1673,10 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
   const capabilityControl = request.path === PANEL_ROUTES.quickCapabilities || request.path === PANEL_ROUTES.saveQuickCapability ||
     request.path === PANEL_ROUTES.inspectRuntime || request.path === PANEL_ROUTES.repairRuntime
   const ownerManagement = request.path === PANEL_ROUTES.relationSetTier
-  const ownerOnly = request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
+  const privateChannelLogin = (request.path === PANEL_ROUTES.zhihuProxy || request.path === PANEL_ROUTES.wechatProxy ||
+    request.path === PANEL_ROUTES.xiaoheiheProxy || request.path === PANEL_ROUTES.bilibiliProxy) &&
+    String((request.body as { path?: unknown } | undefined)?.path ?? '').startsWith('/login/')
+  const ownerOnly = privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||
     isOwnerSettingsWrite(request.path) || request.path === PANEL_ROUTES.platformsPluginsInstallation || request.path === PANEL_ROUTES.platformsPluginsDownload
   if (ownerOnly && !(authz.role === 'owner' && (
@@ -2156,19 +2161,24 @@ async function dispatchPanelRequest(
        * 不是 NAS —— 所以不能直连通道插件的 6721，必须由服务端转发。
        */
       const result = await proxyToChannel(request)
-      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } } }
+      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 
     case PANEL_ROUTES.zhihuProxy: {
       const result = await proxyToZhihuChannel(request)
-      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } } }
+      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 
     case PANEL_ROUTES.wechatProxy: {
       const result = await proxyToWechatChannel(request)
-      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } } }
+      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 
+    case PANEL_ROUTES.douyinProxy: {
+      const result = await proxyToDouyin(request)
+      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } },
+        headers: { 'cache-control': 'no-store' } }
+    }
     case PANEL_ROUTES.tiebaProxy: {
       const result = await proxyToTieba(request)
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } },
@@ -2176,7 +2186,7 @@ async function dispatchPanelRequest(
     }
     case PANEL_ROUTES.xiaoheiheProxy: {
       const result = await proxyToXiaoheiheChannel(request)
-      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } } }
+      return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 
       case PANEL_ROUTES.systemResources: {

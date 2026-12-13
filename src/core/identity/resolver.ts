@@ -136,6 +136,8 @@ export function createIdentityResolver(options: IdentityResolverOptions): Identi
         request.xiaoheiheAccountId === undefined ? undefined : createXiaoheiheIdentityKey(request.xiaoheiheAccountId);
       if (key?.ok) identities.push(key.value);
       else note = '缺少可信小黑盒账号键';
+    } else if (request.platform === 'douyin') {
+      note = '抖音会话仅按访客处理';
     } else if (request.platform === 'tieba') {
       note = '贴吧公开主题仅按访客处理';
     } else {

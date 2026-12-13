@@ -35,7 +35,7 @@ import type { FavorabilityChange, RelationTier } from '../core/identity/relation
  * 作用域：区分**同一平台的不同接入实现**，不是"平台族"。QQ 有 NapCat 与 SnowLuma 两条独立
  * 通道，它们的端点、鉴权、事件字段都不同（§04.4–§04.6），因此必须分开取值。
  */
-export type Platform = 'qq-napcat' | 'qq-snowluma' | 'wechat' | 'bilibili' | 'zhihu' | 'xiaoheihe' | 'tieba'
+export type Platform = 'qq-napcat' | 'qq-snowluma' | 'wechat' | 'bilibili' | 'zhihu' | 'xiaoheihe' | 'tieba' | 'douyin'
 
 /** QQ 平台族（两个接入实现同属 QQ，识别键都是 QQ 号）。 */
 /** QQ 平台族下的两个接入实现。作用域：端点与传输配置；识别键层面统一用 `qq`。失败语义：无。 */

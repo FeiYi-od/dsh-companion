@@ -1,6 +1,7 @@
 import type { BilibiliInbound } from '../../channels/bilibili/channel-client.ts'
 import type { InboundMessage, InboundRecall } from '../../channels/onebot11/inbound.ts'
 import type { WechatInbound } from '../../channels/wechat/channel-client.ts'
+import type { DouyinInbound } from '../../channels/douyin/channel-client.ts'
 import type { TiebaInbound } from '../../channels/tieba/channel-client.ts'
 import type { XiaoheiheInbound } from '../../channels/xiaoheihe/channel-client.ts'
 import type { ZhihuInbound } from '../../channels/zhihu/channel-client.ts'
@@ -8,7 +9,7 @@ import type { ReplyAvailability } from '../../core/life/reply-availability.ts'
 import { createDeferredInboxStore, type DeferredInboxItem } from '../../infrastructure/storage/deferred-inbox.ts'
 import { createSqliteInbox, type DurableInbox } from '../../infrastructure/storage/deferred-sqlite.ts'
 
-export type PlatformInbound = InboundMessage | BilibiliInbound | ZhihuInbound | WechatInbound | XiaoheiheInbound | TiebaInbound
+export type PlatformInbound = InboundMessage | BilibiliInbound | ZhihuInbound | WechatInbound | XiaoheiheInbound | TiebaInbound | DouyinInbound
 export type DeferredReason = DeferredInboxItem<PlatformInbound>['holdReason']
 type ScopedInbound = PlatformInbound & { readonly deferScope?: string }
 type DeferredItem = DeferredInboxItem<ScopedInbound>

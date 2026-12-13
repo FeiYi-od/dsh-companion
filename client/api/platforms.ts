@@ -19,7 +19,7 @@ export const PLATFORMS = [
   { id: 'qq', name: 'QQ', auth: 'qrcode', hint: 'OneBot v11（NapCat / SnowLuma）' },
   { id: 'bilibili', name: 'B站', auth: 'qrcode', hint: '扫码登录' },
   { id: 'wechat', name: '微信', auth: 'qrcode', hint: '扫码登录' },
-  { id: 'xiaohongshu', name: '小红书', auth: 'qrcode', hint: '扫码登录' },
+  { id: 'xiaohongshu', name: '小红书', auth: 'unavailable', hint: '尚无接入通道' },
   { id: 'douyin', name: '抖音', auth: 'qrcode', hint: '扫码登录' },
   { id: 'zhihu', name: '知乎', auth: 'qrcode', hint: '扫码登录' },
   { id: 'xiaoheihe', name: '小黑盒', auth: 'qrcode', hint: '扫码登录' },

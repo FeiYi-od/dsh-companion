@@ -121,7 +121,7 @@ export function createPluginInstaller(options: { dataDir: string; packageRoot: s
   return { enabled, inspect, status, submit }
 }
 
-/** Douyin runs independently and has no long-poll client in the main plugin. */
+/** Report channel login even when the owner has disabled automatic replies. */
 export async function probeDouyin() {
   try {
     const token = process.env['DSH_DOUYIN_TOKEN']

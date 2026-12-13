@@ -17,6 +17,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { BilibiliPanel } from './BilibiliPanel.tsx'
 import { QqPanel } from './QqPanel.tsx'
 import { WechatPanel } from './WechatPanel.tsx'
+import { ChannelLogin, isScanPlatform, type ScanPlatform } from './ChannelLogin.tsx'
 import { TiebaPanel } from './TiebaPanel.tsx'
 import { XiaoheihePanel } from './XiaoheihePanel.tsx'
 import { ZhihuPanel } from './ZhihuPanel.tsx'
@@ -134,6 +135,7 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
   const api = useMemo(() => (transport === undefined ? undefined : createPlatformsApi(transport)), [transport])
   const panelApi = useMemo(() => (transport === undefined ? undefined : createPanelApi(transport)), [transport])
   const [load, setLoad] = useState<PlatformsLoad>({ kind: 'loading' })
+  const [login, setLogin] = useState<ScanPlatform | undefined>(undefined)
   const [tickets, setTickets] = useState<Readonly<Record<string, QrCodeTicket | undefined>>>({})
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
   const [catalog, setCatalog] = useState<PluginCatalogResponse | undefined>(undefined)
@@ -429,7 +431,7 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
     }
   }
 
-  const fetchQr = async (id: PlatformId): Promise<void> => {
+  const fetchQr = async (id: 'qq'): Promise<void> => {
     if (api === undefined) return
     setPending((current) => new Set(current).add(id))
     const result = await api.qrcode(id)
@@ -495,6 +497,8 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
           八个平台都还没接入：先点下面任意一张卡里的「扫码 / 连接」，接入成功后这里显示实时状态。
         </div>
       ) : null}
+      {login && transport ? <ChannelLogin platform={login} transport={transport}
+        onChanged={reload} onClose={() => setLogin(undefined)} /> : null}
       <div className="dshc-platform-list">
         {PLATFORMS.map((platform) => {
           const state = stateOf(platform.id)
@@ -502,6 +506,12 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
           const ticket = tickets[platform.id]
           const loading = pending.has(platform.id)
           const brand = toBrand(platform.id)
+          const scan = isScanPlatform(platform.id) ? platform.id : undefined
+          const canScan = scan && !blocked && transport && state.kind !== 'connected'
+          function showLogin() {
+            setExpanded(null)
+            setLogin(scan)
+          }
           return (
             <article key={platform.id} className="dshc-platform-card dshc-glass--2">
               <div className="dshc-platform-card__main">
@@ -584,6 +594,11 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                       </Button>
                     )
                   ) : null}
+                  {canScan || (scan === 'douyin' && transport && state.kind === 'connected') ? (
+                    <Button size="sm" variant="secondary" onClick={showLogin}>
+                      {state.kind === 'connected' ? '管理' : '扫码登录'}
+                    </Button>
+                  ) : null}
                   {PANEL_FOR.has(platform.id) ? (
                     <Button
                       variant={expanded === platform.id ? 'primary' : 'secondary'}
@@ -603,30 +618,23 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                     >
                       {expanded === platform.id ? '收起管理' : '管理'}
                     </Button>
-                  ) : (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={blocked}
-                      loading={loading}
-                      onClick={() => void fetchQr(platform.id)}
-                      title={blocked ? '该平台尚未接入' : state.kind === 'connected' ? '重新获取二维码（换账号用）' : '显示登录二维码'}
-                    >
-                      {state.kind === 'connected' ? '刷新二维码' : '显示二维码'}
-                    </Button>
-                  )}
+                  ) : null}
                 </div>
 
               </div>
               <div className="dshc-platform-card__side">
                 {platform.id === 'tieba'
                   ? <a className="dshc-read__meta" href="https://tieba.baidu.com/" rel="noreferrer" target="_blank">打开贴吧 ↗</a>
+                  : canScan ? <button type="button" aria-label={'获取' + platform.name + '二维码'}
+                      style={{ border: 0, background: 'transparent', padding: 0, cursor: 'pointer' }} onClick={showLogin}>
+                      <QrBox state={state} ticket={ticket} loading={loading} />
+                    </button>
                   : <QrBox state={state} ticket={ticket} loading={loading} />}
                 {platform.id === 'bilibili' && biliQrHint !== null ? (
                   <span className="dshc-platform-card__qr-hint" role="status">{biliQrHint}</span>
                 ) : null}
-                {platform.id !== 'bilibili' && platform.id !== 'tieba' && state.kind === 'connected' && ticket?.available !== true ? (
-                  <button type="button" className="dshc-platform-card__refresh" aria-label="刷新二维码" onClick={() => void fetchQr(platform.id)}>
+                {platform.id === 'qq' && state.kind === 'connected' && ticket?.available !== true ? (
+                  <button type="button" className="dshc-platform-card__refresh" aria-label="刷新二维码" onClick={() => void fetchQr('qq')}>
                     ↻
                   </button>
                 ) : null}

@@ -282,6 +282,7 @@ import { createStickerDualSync } from './host/dsh/sticker-dual-sync.ts'
 import { createQqCustomFacePort } from './channels/onebot11/custom-face-port.ts'
 import { createWechatCustomStickerPort } from './channels/wechat/custom-sticker-port.ts'
 import { createWechatChannelClient } from './channels/wechat/channel-client.ts'
+import { createDouyinClient } from './channels/douyin/channel-client.ts'
 import { createTiebaClient } from './channels/tieba/channel-client.ts'
 import { createXiaoheiheChannelClient } from './channels/xiaoheihe/channel-client.ts'
 
@@ -1208,6 +1209,7 @@ const zhihuClientRef: { current?: ReturnType<typeof createZhihuChannelClient> } 
 /** 微信真实个人号通道客户端引用 —— sendOutbound、原生表情双端同步和面板要用。 */
 const wechatClientRef: { current?: ReturnType<typeof createWechatChannelClient> } = {}
 /** 小黑盒真实个人号通道客户端引用 —— sendOutbound 和面板要用。 */
+const douyinClientRef: { current?: ReturnType<typeof createDouyinClient> } = {}
 const tiebaClientRef: { current?: ReturnType<typeof createTiebaClient> } = {}
 const xiaoheiheClientRef: { current?: ReturnType<typeof createXiaoheiheChannelClient> } = {}
 
@@ -1423,12 +1425,13 @@ export function canDeliverDeferredMessage(
     readonly zhihu?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly bilibili?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly wechat?: { readonly loggedIn: boolean; readonly uid?: string }
+    readonly douyin?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly tieba?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly xiaoheihe?: { readonly loggedIn: boolean; readonly uid?: string }
     readonly oneBot?: { readonly endpointId: string; readonly botUin: string; readonly platform?: string }
   },
 ): boolean {
-  if (message.platform === 'zhihu' || message.platform === 'wechat' || message.platform === 'xiaoheihe' || message.platform === 'tieba') {
+  if (message.platform === 'zhihu' || message.platform === 'wechat' || message.platform === 'xiaoheihe' || message.platform === 'tieba' || message.platform === 'douyin') {
     const status = clients[message.platform]
     return status?.loggedIn === true && message.botUin !== '' && status.uid === message.botUin
   }
@@ -1610,7 +1613,7 @@ export function isBlockedInboundMessage(
       if (message.platform === 'zhihu') {
         return identity.kind === 'zhihu' && identity.accountId === message.senderId
       }
-      if (message.platform === 'tieba') return false
+      if (message.platform === 'tieba' || message.platform === 'douyin') return false
       if (message.platform === 'xiaoheihe') {
         return identity.kind === 'xiaoheihe' && identity.accountId === message.senderId
       }
@@ -15030,6 +15033,7 @@ export async function apply(ctx: Context): Promise<void> {
     disposeZhihu?: () => void
     disposeWechat?: () => void
     disposeXiaoheihe?: () => void
+    disposeDouyin?: () => void
     disposeTieba?: () => void
 
     /** 平台探测（P1-D）：与出站同源（同一份端点配置与 token），避免第二份实现漂移。 */
@@ -15250,6 +15254,7 @@ export async function apply(ctx: Context): Promise<void> {
           wechat: wechatClientRef.current?.status(),
           xiaoheihe: xiaoheiheClientRef.current?.status(),
           tieba: tiebaClientRef.current?.status(),
+          douyin: douyinClientRef.current?.status(),
           oneBot: oneBot?.config,
         }),
         deliver: (message, reason, signal) => handleInbound(message, undefined, { reason, signal }),
@@ -16142,6 +16147,12 @@ export async function apply(ctx: Context): Promise<void> {
         ...(xiaoheiheToken ? { token: xiaoheiheToken } : {}),
       })
       xiaoheiheClientRef.current = xiaoheiheClient
+      const douyinClient = createDouyinClient({
+        onMessage: async message => {
+          if (!queueIfWaiting(message)) await handleInbound(message)
+        },
+      })
+      douyinClientRef.current = douyinClient
       const tiebaClient = createTiebaClient({
         onMessage: async message => {
           if (!queueIfWaiting(message)) await handleInbound(message)
@@ -16401,9 +16412,9 @@ export async function apply(ctx: Context): Promise<void> {
             } as EndpointActionOutcome
           }
 
-          if (intent.platform === 'xiaoheihe' || intent.platform === 'tieba') {
-            const client = intent.platform === 'tieba' ? tiebaClientRef.current : xiaoheiheClientRef.current
-            const label = intent.platform === 'tieba' ? '贴吧' : '小黑盒'
+          if (intent.platform === 'xiaoheihe' || intent.platform === 'tieba' || intent.platform === 'douyin') {
+            const client = intent.platform === 'douyin' ? douyinClientRef.current : intent.platform === 'tieba' ? tiebaClientRef.current : xiaoheiheClientRef.current
+            const label = intent.platform === 'douyin' ? '抖音' : intent.platform === 'tieba' ? '贴吧' : '小黑盒'
             if (client === undefined) {
               return {
                 action: 'send_msg',
@@ -16708,6 +16719,7 @@ export async function apply(ctx: Context): Promise<void> {
             zhihuClient.start()
             wechatClient.start()
             xiaoheiheClient.start()
+            douyinClient.start()
             tiebaClient.start()
             startOneBot?.()
           },
@@ -16733,6 +16745,10 @@ export async function apply(ctx: Context): Promise<void> {
           disposeWechat: () => {
             wechatClient.stop()
             if (wechatClientRef.current === wechatClient) delete wechatClientRef.current
+          },
+          disposeDouyin: () => {
+            douyinClient.stop()
+            if (douyinClientRef.current === douyinClient) delete douyinClientRef.current
           },
           disposeTieba: () => {
             tiebaClient.stop()
@@ -16780,6 +16796,10 @@ export async function apply(ctx: Context): Promise<void> {
   }
   if (outbound.disposeWechat !== undefined) {
     const stop = outbound.disposeWechat
+    ctx.effect(() => () => stop())
+  }
+  if (outbound.disposeDouyin !== undefined) {
+    const stop = outbound.disposeDouyin
     ctx.effect(() => () => stop())
   }
   if (outbound.disposeTieba !== undefined) {
