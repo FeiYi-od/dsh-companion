@@ -4,6 +4,8 @@ import { Button } from '../../design-system/components/index.ts'
 import { Toggle } from './BilibiliPanel.tsx'
 import { ChannelMetric, ChannelSection, ChannelShell, ChannelStatus } from './ChannelPanelKit.tsx'
 
+import { DouyinReplyLogin } from './DouyinReplyLogin.tsx'
+
 type Site = 'zhihu' | 'douyin'
 type Activity = { title: string; url: string; source: string; at: string }
 type Mark = Activity & { kind: 'like' | 'save'; actor: 'agent' | 'owner' }
@@ -49,6 +51,8 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
   const [tab, setTab] = useState<Tab>('浏览记录')
   const [limit, setLimit] = useState(8)
   const [account, setAccount] = useState<Account | undefined>(undefined)
+  const [web,setWeb] = useState<{enabled:boolean;last:string}|undefined>(undefined)
+  const [checking,setChecking] = useState(false)
   const [library, setLibrary] = useState<Library | undefined>(undefined)
   const [stats, setStats] = useState<Stats | undefined>(undefined)
   const [records, setRecords] = useState<RecordItem[] | undefined>(undefined)
@@ -84,16 +88,18 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
   }, [transport, route])
   const refresh = useCallback(async () => {
     const revision = ++request.current
-    const [local, status, counts, recent] = await Promise.all([
+    const [local, status, counts, recent, official] = await Promise.all([
       send<Library>('/agent/activity').catch(() => undefined),
       dy ? send<Account>('/state').catch(() => undefined) : undefined,
       send<Stats>('/stats').catch(() => undefined),
       send<{ items: RecordItem[] }>('/recent').catch(() => undefined),
+      dy ? send<{enabled:boolean;last:string}>('/agent/web').catch(()=>undefined) : undefined,
     ])
     if (revision !== request.current) return
     setLibrary(local?.history && local.marks ? local : undefined)
     setStats(counts?.today && counts.config ? counts : undefined)
     setAccount(status)
+    setWeb(official)
     setRecords(Array.isArray(recent?.items) ? recent.items.slice().reverse() : undefined)
   }, [send, dy])
   useEffect(() => {
@@ -135,6 +141,12 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
           onClick={() => { if (window.confirm('退出当前抖音账号？')) void update('/logout', {}) }}>退出账号</Button>
           : <Button size="sm" onClick={login}>扫码登录抖音</Button>}
       </div>
+      {account?.loggedIn && <div className="dshc-activity__line">
+        <span className="dshc-read__meta">主人私信回发 · {!web?.enabled?'待验证':web.last==='check'?'请重新验证':
+          web.last==='uncertain'?'回执待核对':web.last==='verified'?'官网已验证':'已配置，发送时核对'}</span>
+        <Button variant="ghost" size="sm" disabled={busy || checking} onClick={()=>setChecking(true)}>验证私信回发</Button>
+      </div>}
+      {checking && <DouyinReplyLogin transport={transport} close={()=>{setChecking(false);void refresh()}} />}
     </ChannelSection> : null}
     <ChannelSection title="消息与互动" hint="由陪伴插件统一处理对话，开关保存后生效">
       {stats ? <div className="dshc-bili-metrics">

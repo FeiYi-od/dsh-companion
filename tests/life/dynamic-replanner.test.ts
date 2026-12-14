@@ -521,6 +521,213 @@ test('4 类突发重排（owner-chat / shared-link / disruption / whim）守住�
   assert.deepEqual(cooledRes.blocks, base)
 })
 
+test('immediate=true 立即改期：截断/替换当前块、保留 replacedTitle 与 supersededBlockIds、守护睡眠与零重叠', () => {
+  const base = buildSampleDayBlocks()
+
+  // 1) 当前块已进行 >= 5 分钟（13:30..15:00 于 14:15 被改期）：保留前缀、插入新块、保留 -resumed 后缀
+  const midNowMs = Date.parse(`${DAY}T14:15:30${TZ}`)
+  const resMid = replanRemainingDay({
+    blocks: base,
+    nowMs: midNowMs,
+    event: {
+      trigger: 'owner-chat',
+      immediate: true,
+      activityKind: 'douyin-browse',
+      activityTitle: '刷一会儿抖音',
+      durationMin: 25,
+      allowWake: true,
+      homePlaceId: 'home',
+    },
+  })
+  assert.equal(resMid.changed, true)
+  assert.deepEqual(resMid.supersededBlockIds, ['blk-work-pm'])
+  const prefix = resMid.blocks.find((b) => b.blockId === 'blk-work-pm')!
+  assert.ok(prefix, '进行 >= 5 分钟时应保留原块前缀')
+  assert.equal(Date.parse(prefix.startIso), Date.parse(`${DAY}T13:30:00${TZ}`))
+  assert.equal(Date.parse(prefix.endIso), Date.parse(`${DAY}T14:15:00${TZ}`))
+  assert.equal(prefix.replanReason, '因临时改期提前结束')
+
+  const override = resMid.blocks.find((b) => b.activityKind === 'douyin-browse')!
+  assert.ok(override, '应生成立即插入的抖音浏览块')
+  assert.equal(Date.parse(override.startIso), Date.parse(`${DAY}T14:15:00${TZ}`))
+  assert.equal(Date.parse(override.endIso), Date.parse(`${DAY}T14:40:00${TZ}`))
+  assert.equal(override.replacedTitle, '推进阶段工作清单')
+  assert.match(override.replanReason ?? '', /原计划「推进阶段工作清单」已更改/u)
+
+  const resumed = resMid.blocks.find((b) => b.blockId === 'blk-work-pm-resumed')!
+  assert.ok(resumed, '剩余 >= 15 分钟时应接续回到原计划')
+  assert.equal(Date.parse(resumed.startIso), Date.parse(`${DAY}T14:40:00${TZ}`))
+  assert.equal(Date.parse(resumed.endIso), Date.parse(`${DAY}T15:00:00${TZ}`))
+
+  // 验证无重叠 & 过去块（endMs <= startMs）完全未动
+  for (let i = 0; i < resMid.blocks.length - 1; i += 1) {
+    const cur = resMid.blocks[i]!
+    const next = resMid.blocks[i + 1]!
+    assert.ok(Date.parse(cur.endIso) <= Date.parse(next.startIso), `不应重叠: ${cur.blockId} vs ${next.blockId}`)
+  }
+  const pastBreakfast = resMid.blocks.find((b) => b.blockId === 'blk-breakfast')
+  assert.deepEqual(pastBreakfast, base.find((b) => b.blockId === 'blk-breakfast'))
+
+  // 2) 当前块刚开始 < 5 分钟且剩余 < 15 分钟（08:00..08:35 于 08:02 被替换 25 分钟）：原块被彻底替换
+  const earlyNowMs = Date.parse(`${DAY}T08:02:00${TZ}`)
+  const resReplace = replanRemainingDay({
+    blocks: base,
+    nowMs: earlyNowMs,
+    event: {
+      trigger: 'owner-chat',
+      immediate: true,
+      activityKind: 'news-browse',
+      activityTitle: '浏览网页新闻',
+      durationMin: 25,
+      allowWake: true,
+      homePlaceId: 'home',
+    },
+  })
+  assert.equal(resReplace.changed, true)
+  assert.deepEqual(resReplace.supersededBlockIds, ['blk-breakfast'])
+  assert.equal(resReplace.blocks.some((b) => b.blockId === 'blk-breakfast'), false)
+  assert.equal(resReplace.blocks.some((b) => b.blockId === 'blk-breakfast-resumed'), false)
+  const newsBlk = resReplace.blocks.find((b) => b.activityKind === 'news-browse')!
+  assert.equal(newsBlk.replacedTitle, '早饭')
+  assert.equal(Date.parse(newsBlk.startIso), Date.parse(`${DAY}T08:02:00${TZ}`))
+  assert.equal(Date.parse(newsBlk.endIso), Date.parse(`${DAY}T08:27:00${TZ}`))
+
+  // 3) 深夜睡眠保护：自动 disruption / allowWake=false 绝不打断 sleep
+  const lateSleepMs = Date.parse(`${DAY}T00:26:00${TZ}`)
+  const autoSleepBlocked = replanRemainingDay({
+    blocks: base,
+    nowMs: lateSleepMs,
+    event: {
+      trigger: 'disruption',
+      immediate: true,
+      activityKind: 'rest',
+      activityTitle: '临时处理突发小插曲',
+      reason: '窗外有动静',
+    },
+  })
+  assert.equal(autoSleepBlocked.changed, false)
+  assert.equal(autoSleepBlocked.skippedReason, '当前正在睡眠时段，保留睡眠安排')
+  assert.deepEqual(autoSleepBlocked.blocks, base)
+
+  const noWakeChatBlocked = replanRemainingDay({
+    blocks: base,
+    nowMs: lateSleepMs,
+    event: {
+      trigger: 'owner-chat',
+      immediate: true,
+      activityKind: 'rest',
+      activityTitle: '先歇一会儿放松一下',
+      allowWake: false,
+    },
+  })
+  assert.equal(noWakeChatBlocked.changed, false)
+  assert.equal(noWakeChatBlocked.skippedReason, '当前正在睡眠时段，保留睡眠安排')
+
+  // 4) 主人深夜聊天显式指令 allowWake=true：允许唤醒并生成有效 25 分钟块（即使临近睡眠边界如 23:25）
+  const wakeEarlyRes = replanRemainingDay({
+    blocks: base,
+    nowMs: lateSleepMs,
+    event: {
+      trigger: 'owner-chat',
+      immediate: true,
+      activityKind: 'bilibili-browse',
+      activityTitle: '刷一会儿 B 站',
+      durationMin: 25,
+      allowWake: true,
+      homePlaceId: 'home',
+    },
+  })
+  assert.equal(wakeEarlyRes.changed, true)
+  assert.deepEqual(wakeEarlyRes.supersededBlockIds, ['blk-sleep-am'])
+  const wakeBlk = wakeEarlyRes.blocks.find((b) => b.activityKind === 'bilibili-browse')!
+  assert.equal(Date.parse(wakeBlk.startIso), Date.parse(`${DAY}T00:26:00${TZ}`))
+  assert.equal(Date.parse(wakeBlk.endIso), Date.parse(`${DAY}T00:51:00${TZ}`))
+  assert.equal(wakeBlk.replacedTitle, '睡觉')
+  assert.equal(wakeEarlyRes.blocks.some((b) => b.blockId === 'blk-sleep-am-resumed'), false)
+
+  const nearMidnightMs = Date.parse(`${DAY}T23:25:00${TZ}`)
+  const wakeNearSleepRes = replanRemainingDay({
+    blocks: base,
+    nowMs: nearMidnightMs,
+    event: {
+      trigger: 'owner-chat',
+      immediate: true,
+      activityKind: 'douyin-browse',
+      activityTitle: '刷一会儿抖音',
+      durationMin: 25,
+      allowWake: true,
+      homePlaceId: 'home',
+    },
+  })
+  assert.equal(wakeNearSleepRes.changed, true)
+  const lateBlk = wakeNearSleepRes.blocks.find((b) => b.activityKind === 'douyin-browse')!
+  assert.equal(Date.parse(lateBlk.startIso), Date.parse(`${DAY}T23:25:00${TZ}`))
+  assert.equal(Date.parse(lateBlk.endIso), Date.parse(`${DAY}T23:50:00${TZ}`))
+
+  // 5) 现有 rain / whim 替换也保留 replacedTitle
+  const rainRes = replanRemainingDay({
+    blocks: base,
+    nowMs: Date.parse(`${DAY}T14:15:00${TZ}`),
+    event: { trigger: 'disruption', disruptionKind: 'rain', indoorPlaceId: 'cafe', indoorPlaceName: '临水茶馆' },
+    random: () => 0.1,
+  })
+  assert.equal(rainRes.blocks.find((b) => b.blockId === 'blk-park-walk')?.replacedTitle, '去河畔公园散步')
+
+  const whimRes = replanRemainingDay({
+    blocks: base,
+    nowMs: Date.parse(`${DAY}T14:15:00${TZ}`),
+    recentReplansToday: 0,
+    event: { trigger: 'whim', whimIdea: '折一只纸鹤', homePlaceId: 'home' },
+    random: () => 0.99,
+  })
+  const whimModified = whimRes.blocks.find((b) => b.replanTrigger === 'whim')!
+  assert.ok(whimModified.replacedTitle && whimModified.replacedTitle.length > 0)
+})
+
+test('calendarBlocksFrom 对当前时段 status=due 的重排块输出 phase=in-progress 并透传 replacedTitle', () => {
+  const base = buildSampleDayBlocks()
+  const nowMs = Date.parse(`${DAY}T14:15:00${TZ}`)
+  const replanned = replanRemainingDay({
+    blocks: base,
+    nowMs,
+    event: {
+      trigger: 'owner-chat',
+      immediate: true,
+      activityKind: 'douyin-browse',
+      activityTitle: '刷一会儿抖音',
+      durationMin: 25,
+      allowWake: true,
+      homePlaceId: 'home',
+    },
+  })
+  assert.equal(replanned.changed, true)
+
+  const dayView = calendarBlocksFrom(
+    {
+      schedule: {
+        weekStart: `${DAY}T00:00:00${TZ}`,
+        weekLabel: 'test-immediate',
+        blocks: replanned.blocks,
+        conflicts: [],
+      },
+      activity: () => undefined,
+      nowMsValue: Date.parse(`${DAY}T14:20:00${TZ}`),
+    },
+    DAY,
+  )
+
+  const dueBlock = dayView.blocks.find((b) => b.activityKind === 'douyin-browse')!
+  assert.equal(dueBlock.status, 'due')
+  assert.equal(dueBlock.phase, 'in-progress')
+  assert.equal(dueBlock.replanTrigger, 'owner-chat')
+  assert.equal(dueBlock.replacedTitle, '推进阶段工作清单')
+  assert.ok(dueBlock.replanReason)
+
+  const upcomingReplanned = dayView.blocks.find((b) => b.blockId === 'blk-work-pm-resumed')!
+  assert.equal(upcomingReplanned.status, 'upcoming')
+  assert.equal(upcomingReplanned.phase, 'replanned')
+})
+
 test('连续 5 天带 recentActivityTitles 合成日程显著去重且带时间微抖动', () => {
   const model = makeWorldModel()
   const character = makeCharacter()

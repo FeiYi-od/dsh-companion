@@ -566,6 +566,7 @@ export interface WatchQueueView {
 /** `POST /sharing/watch-queue/add` 的入参。 */
 export interface WatchQueueAddInput {
   readonly retryId?: string
+  readonly nextId?: string
   readonly text?: string
   readonly url?: string
   readonly note?: string
@@ -583,6 +584,8 @@ export interface PanelApi {
   readonly runtimeLogs?: Pick<RuntimeLogStore, 'recent'>
   readonly language?: { monitor(): LanguageMonitor | undefined; change(input: LanguageChange): LanguageMonitor | undefined }
   readonly platformActivity?: (site: 'zhihu' | 'douyin', change?: unknown) => unknown
+  readonly douyinWeb?: (action?: unknown) => Promise<unknown>
+  readonly douyinWebLogout?: () => Promise<void>
   readonly quickCapabilities?: {
     read(): QuickCapabilities
     save(toggle: CapabilityToggle): QuickCapabilities | undefined
@@ -1217,6 +1220,7 @@ function readClampedQueryNumber(raw: unknown, min: number, max: number): number 
 }
 
 const PATH_TIMEOUT_OVERRIDES: Readonly<Record<string, number>> = {
+  '/dsh-companion/sharing/watch-queue/add':30_000,
   '/dsh-companion/knowledge/mount': 180_000,
   // A6：重录一次视频总结的时间量级与挂载相当（字幕抓取 + 关键帧视觉模型），
   // 用默认 5 秒会稳定超时，把"慢"伪装成"坏"。
@@ -1593,6 +1597,8 @@ function asPage(query: Readonly<Record<string, string | undefined>> | undefined)
 }
 
 function asRuntimeLogQuery(query: Readonly<Record<string, string | undefined>>): RuntimeLogQuery | undefined {
+  if ((query.flow !== undefined && query.flow !== '1') ||
+      (query.details !== undefined && (query.details !== '1' || query.flow !== '1'))) return undefined
   const level = RUNTIME_LOG_LEVELS.find((value) => value === query.level)
   const category = RUNTIME_LOG_CATEGORIES.find((value) => value === query.category)
   const before = query.before === undefined ? undefined : Number(query.before)
@@ -1606,6 +1612,7 @@ function asRuntimeLogQuery(query: Readonly<Record<string, string | undefined>>):
     ...(category === undefined ? {} : { category }),
     ...(before === undefined ? {} : { before }),
     ...(limit === undefined ? {} : { limit: Math.min(limit, 100) }),
+    ...(query.flow === '1' ? { flow: true, details: query.details === '1' } : {}),
     ...(q === undefined || q === '' ? {} : { q }),
   }
 }
@@ -1679,8 +1686,9 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
     request.path === PANEL_ROUTES.xiaoheiheProxy || request.path === PANEL_ROUTES.bilibiliProxy) &&
     String((request.body as { path?: unknown } | undefined)?.path ?? '').startsWith('/login/')
   const activitySite = request.path === PANEL_ROUTES.zhihuProxy ? 'zhihu' : request.path === PANEL_ROUTES.douyinProxy ? 'douyin' : undefined
-  const ownerOnly = !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
-    (request.path === PANEL_ROUTES.sharingWatchQueueAdd && (request.body as { retryId?: unknown } | undefined)?.retryId !== undefined) ||
+  const ownerOnly = (logsContent && query.flow === '1') || !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
+    (request.path === PANEL_ROUTES.sharingWatchQueueAdd && ((request.body as { retryId?: unknown } | undefined)?.retryId !== undefined ||
+      (request.body as {nextId?:unknown}|undefined)?.nextId!==undefined)) ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||
     isOwnerSettingsWrite(request.path) || request.path === PANEL_ROUTES.platformsPluginsInstallation || request.path === PANEL_ROUTES.platformsPluginsDownload
   if (ownerOnly && !(authz.role === 'owner' && (
@@ -1692,6 +1700,11 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
   }
   if (activitySite) {
     const payload = request.body as { method?: unknown; path?: unknown; body?: unknown } | undefined
+    if (activitySite==='douyin' && payload?.path==='/agent/web') {
+      if(payload.method!=='GET' && (payload.method!=='POST'||!payload.body))return finish(errorBody(400,'INVALID_ARGUMENT','请检查验证请求'))
+      const data=await deps.api.douyinWeb?.(payload.method==='GET'?undefined:payload.body)
+      return finish({status:200,body:{data:data??{phase:'error'}},headers:{'cache-control':'no-store'}})
+    }
     if (payload?.path === '/agent/activity') {
       if (payload.method !== 'GET' && (payload.method !== 'POST' || !payload.body)) return finish(errorBody(400, 'INVALID_ARGUMENT', '无效的记录操作'))
       const data = deps.api.platformActivity?.(activitySite, payload.method === 'GET' ? undefined : payload.body)
@@ -1790,7 +1803,7 @@ async function dispatchPanelRequest(
         if (deps.api.runtimeLogs === undefined) return errorBody(501, 'UNSUPPORTED_CAPABILITY', '运行日志未装配')
         const filters = asRuntimeLogQuery(query)
         if (filters === undefined) return errorBody(400, 'INVALID_ARGUMENT', '日志筛选条件无效')
-        return { status: 200, body: { data: deps.api.runtimeLogs.recent(filters) } }
+        return { status: 200, body: { data: deps.api.runtimeLogs.recent(filters) }, headers: { 'cache-control': 'no-store' } }
       }
       case PANEL_ROUTES.memoryList:
         return fromResult(await withTimeout(deps.api.memory.list(asQuery(request.body ?? query), page), timeoutMs))
@@ -2189,6 +2202,7 @@ async function dispatchPanelRequest(
 
     case PANEL_ROUTES.douyinProxy: {
       const result = await proxyToDouyin(request)
+      if(result.ok&&(request.body as {path?:string})?.path==='/logout')await deps.api.douyinWebLogout?.()
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } },
         headers: { 'cache-control': 'no-store' } }
     }
@@ -2575,6 +2589,12 @@ async function dispatchPanelRequest(
           return errorBody(400, 'INVALID_ARGUMENT', '请求体须为 JSON 对象')
         }
         const fields = (raw ?? {}) as Record<string, unknown>
+        if(fields['nextId']!==undefined){
+          const nextId=fields['nextId']
+          if(Object.keys(fields).length!==1||typeof nextId!=='string'||!/^[a-zA-Z0-9_-]{1,96}$/u.test(nextId))
+            return errorBody(400,'INVALID_ARGUMENT','请检查待看编号')
+          return fromResult(await withTimeout(deps.api.sharing.watchQueueAdd({nextId}),timeoutMs))
+        }
         if (fields['retryId'] !== undefined) {
           const retryId = fields['retryId']
           if (Object.keys(fields).length !== 1 || typeof retryId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/u.test(retryId)) {

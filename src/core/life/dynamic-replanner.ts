@@ -18,6 +18,14 @@ export type ScheduleDisruptionTrigger = 'owner-chat' | 'shared-link' | 'disrupti
 /** 突发重排事件。 */
 export interface ScheduleDisruptionEvent {
   readonly trigger: ScheduleDisruptionTrigger
+  /** 若为 `true`，从 `nowMs`（向下取整到分钟）立即插入/替换当前安排，而不等到当前块结束。 */
+  readonly immediate?: boolean
+  /** 立即改期/插入时的具体活动类型（如 `'douyin-browse'` / `'rest'` / `'study'`）。 */
+  readonly activityKind?: string
+  /** 立即改期/插入时的具体活动标题（如 `'刷一会儿抖音'`）。 */
+  readonly activityTitle?: string
+  /** 仅对 `trigger === 'owner-chat'` 生效：主人在深夜聊天时明确下达指令，允许打断 `sleep` 块。 */
+  readonly allowWake?: boolean
   /** `owner-chat`：聊到的话题。 */
   readonly topic?: string
   /** `owner-chat`：聊天持续或超出的分钟数。 */
@@ -28,7 +36,7 @@ export interface ScheduleDisruptionEvent {
   readonly titleHint?: string
   /** `shared-link`：队列元信息 ID。 */
   readonly queueId?: string
-  /** `shared-link` / `disruption`：预期占用分钟数。 */
+  /** 预期占用分钟数（立即覆盖时限制在 15..60，默认 25）。 */
   readonly durationMin?: number
   /** `disruption`：细分打乱类型。 */
   readonly disruptionKind?: 'rain' | 'low-energy' | 'errand' | 'equipment-stuck'
@@ -71,6 +79,8 @@ export interface ReplanResult {
   readonly replanTrigger: ScheduleDisruptionTrigger
   readonly replanReason: string
   readonly affectedBlockIds: readonly string[]
+  /** 在 `nowMs` 时段被截断或替换的原有块 ID（运行时可据此收尾或取消旧的 `in-progress` 活动）。 */
+  readonly supersededBlockIds?: readonly string[]
   readonly skippedReason?: string
 }
 
@@ -212,7 +222,8 @@ function earliestCursorMs(sorted: readonly ScheduleBlock[], nowMs: number): numb
       cursor = e
     }
   }
-  return Math.ceil(cursor / MIN_MS) * MIN_MS
+  const ceiled = Math.ceil(cursor / MIN_MS) * MIN_MS
+  return ceiled <= nowMs ? ceiled + MIN_MS : ceiled
 }
 
 function dayEndBoundaryMs(sorted: readonly ScheduleBlock[], nowMs: number, targetDateIso: string, earliestMs: number): number {
@@ -475,6 +486,7 @@ function replanOwnerChat(
               expectedOutput: `顺着聊到的「${topic}」琢磨一下`,
               plannedTitle: `打算顺着聊到的「${topic}」琢磨一下`,
               description: `把原本这段时间改成琢磨刚才聊起的「${topic}」`,
+              replacedTitle: flex.plannedTitle ?? flex.expectedOutput,
             }
           : {
               ...flex,
@@ -575,7 +587,10 @@ function replanSharedLink(
         affectedBlockIds: [linkBlock.blockId, flex.blockId],
       }
     }
-    const replacement = buildLinkBlock(fStart, Math.min(fEnd, fStart + durMin * MIN_MS))
+    const replacement: ScheduleBlock = {
+      ...buildLinkBlock(fStart, Math.min(fEnd, fStart + durMin * MIN_MS)),
+      replacedTitle: flex.plannedTitle ?? flex.expectedOutput,
+    }
     const updated = sorted.map((b) => (b.blockId === flex.blockId ? replacement : b))
     return {
       blocks: sortBlocks(updated),
@@ -643,6 +658,7 @@ function replanDisruption(
           expectedOutput: nextTitle,
           plannedTitle: `打算${nextTitle}`,
           description: `因为下雨不宜出门，改留在${indoorName}安静地做替代安排`,
+          replacedTitle: b.plannedTitle ?? b.expectedOutput,
         },
         'disruption',
         reason
@@ -669,6 +685,7 @@ function replanDisruption(
           expectedOutput: `留在${indoorName}听雨歇息`,
           plannedTitle: `打算留在${indoorName}听雨歇息`,
           description: `窗外下着雨，留在${indoorName}放慢节奏歇一歇`,
+          replacedTitle: fallbackFlex.plannedTitle ?? fallbackFlex.expectedOutput,
         },
         'disruption',
         reason
@@ -751,7 +768,10 @@ function replanDisruption(
       }
       if (fDur >= 25) {
         const napMin = clamp(fDur, 25, 40)
-        const nap = buildNap(fStart, napMin)
+        const nap: ScheduleBlock = {
+          ...buildNap(fStart, napMin),
+          replacedTitle: flex.plannedTitle ?? flex.expectedOutput,
+        }
         return {
           blocks: sortBlocks(sorted.map((b) => (b.blockId === flex.blockId ? nap : b))),
           changed: true,
@@ -939,6 +959,7 @@ function replanWhim(
         expectedOutput: idea.title,
         plannedTitle: `临时想${idea.title}`,
         description: `临时起意换了件事做：${idea.title}`,
+        replacedTitle: target.plannedTitle ?? target.expectedOutput,
       },
       'whim',
       reason
@@ -994,12 +1015,210 @@ function replanWhim(
   }
 }
 
+function immediateFallbackTitle(event: ScheduleDisruptionEvent): string {
+  const custom = event.activityTitle?.trim()
+  if (custom) return custom
+  switch (event.trigger) {
+    case 'owner-chat':
+      return event.topic ? `顺着聊到的「${cleanShort(event.topic, 18)}」看看` : '按主人说的临时换件事做'
+    case 'shared-link':
+      return event.titleHint ? `先去看看「${cleanShort(event.titleHint, 18)}」` : '先点开分享链接看看'
+    case 'disruption':
+      return event.reason ? `先处理：${cleanShort(event.reason, 18)}` : '临时处理突发小插曲'
+    case 'whim':
+      return event.whimIdea ? cleanShort(event.whimIdea, 24) : '临时起意换件新鲜事做'
+  }
+}
+
+function buildImmediateReason(
+  event: ScheduleDisruptionEvent,
+  activityTitle: string,
+  replacedTitle?: string
+): { readonly reason: string; readonly description: string } {
+  const replacedNote = replacedTitle ? `，原计划「${replacedTitle}」已更改` : ''
+  switch (event.trigger) {
+    case 'owner-chat': {
+      const topicPart = event.topic ? `（话题：${cleanShort(event.topic, 18)}）` : ''
+      return {
+        reason: `主人让先${activityTitle}${replacedNote}`,
+        description: `主人刚让先${activityTitle}${topicPart}${replacedNote}`,
+      }
+    }
+    case 'disruption': {
+      const why = cleanShort(event.reason ?? '', 28) || '遇到突发安排'
+      return {
+        reason: `${why}${replacedNote}`,
+        description: `因为${why}，先「${activityTitle}」${replacedNote}`,
+      }
+    }
+    case 'shared-link': {
+      const plat = event.platform ? `${cleanShort(event.platform, 12)}的` : ''
+      return {
+        reason: `刚收到${plat}分享内容，先${activityTitle}${replacedNote}`,
+        description: `收到${plat}分享内容，先把时间挪出来${activityTitle}${replacedNote}`,
+      }
+    }
+    case 'whim':
+      return {
+        reason: `忽然想现在就${activityTitle}${replacedNote}`,
+        description: `临时起意先「${activityTitle}」${replacedNote}`,
+      }
+  }
+}
+
+function applyImmediateOverride(
+  sorted: readonly ScheduleBlock[],
+  nowMs: number,
+  targetDateIso: string,
+  dayEndMs: number,
+  event: ScheduleDisruptionEvent
+): ReplanResult {
+  const startMs = Math.floor(nowMs / MIN_MS) * MIN_MS
+  const durMin = clamp(Math.round(event.durationMin ?? 25), 15, 60)
+  const canWake = event.trigger === 'owner-chat' && event.allowWake === true
+  let endMs = Math.min(startMs + durMin * MIN_MS, dayEndMs)
+  if (endMs - startMs < 10 * MIN_MS) {
+    if (canWake) {
+      endMs = startMs + durMin * MIN_MS
+    } else {
+      return {
+        blocks: [...sorted],
+        changed: false,
+        replanTrigger: event.trigger,
+        replanReason: '当前临近睡眠或当天结束，保留原有安排',
+        affectedBlockIds: [],
+        skippedReason: '当前临近睡眠或当天结束，保留原有安排',
+      }
+    }
+  }
+
+  const overlapping = sorted.filter((b) => startMsOf(b) < endMs && startMs < endMsOf(b))
+  if (!canWake && overlapping.some((b) => b.activityKind === 'sleep')) {
+    return {
+      blocks: [...sorted],
+      changed: false,
+      replanTrigger: event.trigger,
+      replanReason: '当前正在睡眠时段，保留睡眠安排',
+      affectedBlockIds: [],
+      skippedReason: '当前正在睡眠时段，保留睡眠安排',
+    }
+  }
+
+  const supersededBlockIds = overlapping.map((b) => b.blockId)
+  const overlappingIds = new Set(supersededBlockIds)
+  const keptBlocks: ScheduleBlock[] = sorted.filter((b) => !overlappingIds.has(b.blockId))
+  const affectedBlockIds: string[] = []
+  let replacedTitle: string | undefined
+
+  const primaryOrig = overlapping.find((b) => startMsOf(b) <= startMs && startMs < endMsOf(b))
+  if (primaryOrig !== undefined) {
+    const origStart = startMsOf(primaryOrig)
+    const origEnd = endMsOf(primaryOrig)
+    replacedTitle = primaryOrig.plannedTitle ?? primaryOrig.expectedOutput
+
+    if (startMs - origStart >= 5 * MIN_MS) {
+      const truncated = annotateReplan(
+        {
+          ...primaryOrig,
+          endIso: toIso(startMs),
+        },
+        event.trigger,
+        '因临时改期提前结束'
+      )
+      keptBlocks.push(truncated)
+      affectedBlockIds.push(truncated.blockId)
+    }
+
+    if (origEnd - endMs >= 15 * MIN_MS && primaryOrig.activityKind !== 'sleep') {
+      const resumedId = makeUniqueBlockId(`${primaryOrig.blockId}-resumed`, [...sorted, ...keptBlocks])
+      const resumed = annotateReplan(
+        {
+          ...primaryOrig,
+          blockId: resumedId,
+          startIso: toIso(endMs),
+          endIso: primaryOrig.endIso,
+        },
+        event.trigger,
+        '临时安排结束后接着回到原计划'
+      )
+      keptBlocks.push(resumed)
+      affectedBlockIds.push(resumed.blockId)
+    }
+  }
+
+  for (const other of overlapping) {
+    if (other.blockId === primaryOrig?.blockId) continue
+    const otherStart = startMsOf(other)
+    const otherEnd = endMsOf(other)
+    if (otherStart < startMs || otherStart >= endMs) continue
+
+    if (otherEnd - endMs >= 15 * MIN_MS) {
+      if (other.activityKind !== 'sleep' || canWake) {
+        const trimmed = annotateReplan(
+          {
+            ...other,
+            startIso: toIso(endMs),
+          },
+          event.trigger,
+          '因临时安排往后顺延'
+        )
+        keptBlocks.push(trimmed)
+        affectedBlockIds.push(trimmed.blockId)
+      } else {
+        keptBlocks.push(other)
+      }
+    } else if (other.activityKind !== 'sleep' || canWake) {
+      if (replacedTitle === undefined) {
+        replacedTitle = other.plannedTitle ?? other.expectedOutput
+      }
+    } else {
+      keptBlocks.push(other)
+    }
+  }
+
+  const activityTitle = immediateFallbackTitle(event)
+  const activityKind = event.activityKind ?? (event.trigger === 'disruption' ? 'rest' : 'leisure')
+  const { reason, description } = buildImmediateReason(event, activityTitle, replacedTitle)
+  const newBlockId = makeUniqueBlockId(`replan-now-${targetDateIso}`, [...sorted, ...keptBlocks])
+  const newBlock: ScheduleBlock = {
+    blockId: newBlockId,
+    dateIso: targetDateIso,
+    startIso: toIso(startMs),
+    endIso: toIso(endMs),
+    activityKind,
+    placeId: inferHomePlaceId(sorted, event.homePlaceId),
+    effort: activityKind === 'rest' ? 0 : 1,
+    socialLoad: 0,
+    preconditions: [],
+    expectedOutput: activityTitle,
+    plannedTitle: activityTitle,
+    description,
+    failMode: 'none',
+    conflictIds: [],
+    replanTrigger: event.trigger,
+    replanReason: reason,
+    ...(replacedTitle ? { replacedTitle } : {}),
+    ...(event.queueId === undefined ? {} : { queueId: event.queueId }),
+    ...(event.platform === undefined ? {} : { platform: event.platform }),
+  }
+  affectedBlockIds.unshift(newBlock.blockId)
+
+  return {
+    blocks: sortBlocks([...keptBlocks, newBlock]),
+    changed: true,
+    replanTrigger: event.trigger,
+    replanReason: reason,
+    affectedBlockIds,
+    supersededBlockIds,
+  }
+}
+
 /**
  * 纯函数：根据突发事件动态调整剩余（未开始）日程块。
  *
  * 严格守卫：
- * 1. `startMs <= nowMs` 的历史块（已结束或已开始）保持原样不动；
- * 2. `activityKind === 'sleep'` 睡眠块绝不被修改、挪动或覆盖；
+ * 1. `startMs <= nowMs` 的历史块（已结束或已开始）保持原样不动（`immediate: true` 仅可截断/替换覆盖 `nowMs` 的当前块，绝不修改 `endMs <= startMs` 的过去块）；
+ * 2. `activityKind === 'sleep'` 睡眠块绝不被修改、挪动或覆盖（仅 `owner-chat` 且 `allowWake === true` 可在主人主动唤醒时例外）；
  * 3. 返回块按 `startIso` 严格升序且无未声明重叠。
  */
 export function replanRemainingDay(input: ReplanRemainingDayInput): ReplanResult {
@@ -1022,6 +1241,20 @@ export function replanRemainingDay(input: ReplanRemainingDayInput): ReplanResult
 
   const earliestMs = earliestCursorMs(sorted, input.nowMs)
   const dayEndMs = dayEndBoundaryMs(sorted, input.nowMs, targetDateIso, earliestMs)
+
+  if (input.event.immediate === true) {
+    if (input.event.trigger === 'whim' && recentReplansToday >= maxWhimsPerDay) {
+      return {
+        blocks: [...sorted],
+        changed: false,
+        replanTrigger: 'whim',
+        replanReason: '今天已经临时换过几次主意了，剩下的按原计划稳稳往下走',
+        affectedBlockIds: [],
+        skippedReason: '已达到每日突发奇想冷却上限',
+      }
+    }
+    return applyImmediateOverride(sorted, input.nowMs, targetDateIso, dayEndMs, input.event)
+  }
 
   switch (input.event.trigger) {
     case 'owner-chat':

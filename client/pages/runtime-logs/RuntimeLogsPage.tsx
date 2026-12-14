@@ -117,7 +117,7 @@ function execCommandCopy(text: string): boolean {
 /** 把当前筛选的“这一页”整理成可直接贴给 AI 的纯文本。 */
 function buildPageText(items: readonly RuntimeLog[], level: LogLevel | undefined, category: LogCategory | undefined, search: string, pageText: string): string {
   const lines = [
-    '陪伴插件 · 运行日志（已脱敏的模板日志，不含聊天正文）',
+    '陪伴插件 · 运行日志（已脱敏，不含聊天正文）',
     `筛选：级别=${level === undefined ? '全部级别' : LEVEL_LABELS[level]} · 分类=${category === undefined ? '全部分类' : CATEGORY_LABELS[category]}${search ? ` · 已应用搜索条件` : ''}`,
     `${pageText}，共 ${items.length} 条，时间从旧到新。`,
     '格式：[时间] [级别] [组件] [错误码] 消息',
@@ -131,14 +131,14 @@ function buildPageText(items: readonly RuntimeLog[], level: LogLevel | undefined
   return `${lines.join('\n')}\n`
 }
 
-function LogLine({ entry }: { readonly entry: RuntimeLog }) {
+function LogLine({ entry, focus }: { readonly entry: RuntimeLog; readonly focus: (key: string) => void }) {
   const iso = isoTime(entry.time)
   const local = Number.isNaN(new Date(entry.time).valueOf()) ? '时间未知' : new Date(entry.time).toLocaleString('zh-CN', { hour12: false })
   return (
     <div className="dshc-runtime-logs__line" data-level={entry.level}>
       <div className="dshc-runtime-logs__line-text" title={entry.hint}>
         <time className="dshc-runtime-logs__time" dateTime={iso} title={local}>
-          [{iso ?? entry.time}]
+          [{iso ? new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }) + iso.slice(19,23) : entry.time}]
         </time>{' '}
         <span className="dshc-runtime-logs__severity" data-level={entry.level} title={LEVEL_LABELS[entry.level]}>
           [{LEVEL_LABELS[entry.level]}]
@@ -149,7 +149,10 @@ function LogLine({ entry }: { readonly entry: RuntimeLog }) {
         <span className="dshc-runtime-logs__code" data-empty={entry.code ? undefined : true}>
           [{plainCode(entry)}]
         </span>{' '}
+        {entry.trace ? <button className="dshc-runtime-logs__trace" title="只看这条消息的处理过程"
+          onClick={() => focus(entry.trace!)}>#{entry.trace}</button> : null}
         <span className="dshc-runtime-logs__message">{entry.message}</span>
+        {entry.body ? <div className="dshc-runtime-logs__body">{entry.body}</div> : null}
         <span className="dshc-sr-only">　{CATEGORY_LABELS[entry.category]}</span>
       </div>
     </div>
@@ -166,6 +169,16 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
   const [search, setSearch] = useState('')
   const [cursors, setCursors] = useState<readonly number[]>([])
   const [auto, setAuto] = useState(true)
+  const [flow, setFlow] = useState(false)
+  const [details, setDetails] = useState(false)
+  const focus = (key: string) => {
+    setCursors([])
+    setSearch(key)
+    setDraft(key)
+    setLevel(undefined)
+    setCategory(undefined)
+    setFollow(true)
+  }
   const [revision, setRevision] = useState(0)
   const [state, setState] = useState<LogState | undefined>(undefined)
   const [follow, setFollow] = useState(true)
@@ -176,7 +189,9 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
   const copyFallbackRef = useRef<HTMLTextAreaElement | null>(null)
 
   const before = cursors.at(-1)
-  const query = useMemo<LogQuery>(() => ({ level, category, q: search || undefined, before }), [level, category, search, before])
+  const query = useMemo<LogQuery>(() => ({ level, category, q: search || undefined, before,
+    ...(flow ? { flow:'1' as const } : {}), ...(flow && details ? { details:'1' as const } : {}) }),
+  [level, category, search, before, flow, details])
 
   useEffect(() => {
     let cancelled = false
@@ -207,12 +222,12 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
     void refresh()
     const timer = auto && before === undefined ? window.setInterval(() => {
       if (!stopPolling && !document.hidden) void refresh()
-    }, REFRESH_INTERVAL_MS) : undefined
+    }, flow ? 2500 : REFRESH_INTERVAL_MS) : undefined
     return () => {
       cancelled = true
       if (timer !== undefined) window.clearInterval(timer)
     }
-  }, [transport, query, revision, auto, before])
+  }, [transport, query, revision, auto, before, flow])
 
   const current = state?.query === query ? state : undefined
   const data = current?.data
@@ -309,6 +324,22 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
   return (
     <section className="dshc-runtime-logs dshc-stack" aria-label="运行日志">
       <Panel title="筛选" variant="read">
+        <div className="dshc-runtime-logs__views">
+          <div role="group" aria-label="日志视图">
+            {(['运行事件','消息与连接'] as const).map((label,i) =>
+              <button key={label} type="button" aria-pressed={flow === (i === 1)} onClick={() => {
+                setFlow(i === 1); setDetails(false); focus(''); setCopyFallbackText(''); setCopyStatus('idle')
+              }}>{label}</button>)}
+          </div>
+          {flow ? <label className="dshc-runtime-logs__auto">
+            <input type="checkbox" checked={details} onChange={e => { setCursors([]); setDetails(e.currentTarget.checked) }} />
+            显示收发正文
+          </label> : null}
+        </div>
+        {flow ? <div className="dshc-runtime-logs__sites">
+          {['全部','抖音','B 站','QQ','微信','知乎','小黑盒','贴吧'].map((s,i) =>
+            <button key={s} type="button" aria-pressed={search === (i ? s : '')} onClick={() => focus(i ? s : '')}>{s}</button>)}
+        </div> : null}
         <form className="dshc-runtime-logs__filters" onSubmit={(event) => {
           event.preventDefault()
           setCursors([])
@@ -369,7 +400,7 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
             {link ? <Button variant="ghost" size="sm" onClick={() => onNavigate(link.page)}>{link.label}</Button> : null}
             <label className="dshc-runtime-logs__auto">
               <input type="checkbox" checked={auto && before === undefined} disabled={before !== undefined} onChange={(event) => setAuto(event.currentTarget.checked)} />
-              自动刷新（10 秒）
+              自动刷新（{flow ? '2.5' : '10'} 秒）
             </label>
             <Button variant="secondary" size="sm" loading={pending} onClick={() => setRevision((value) => value + 1)}>刷新</Button>
           </div>
@@ -380,7 +411,8 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
           </Notice>
         )}
         <p className="dshc-runtime-logs__privacy dshc-read__meta">
-          已脱敏的模板日志：聊天正文不会进入日志，这里只有时间、级别、组件、错误码与模板消息。
+          {flow ? '点击编号追踪同一次收发。仅主人可见，保留最近 24 小时内最多 500 条事件。正文最多 1,200 字，隐藏常见敏感信息，复制日志时不带正文。' :
+            '此视图只显示脱敏的运行事件。收件、模型调用、工具执行和回发结果可在「消息与连接」中核对。'}
         </p>
         <div className="dshc-runtime-logs__console">
           <div className="dshc-runtime-logs__console-bar">
@@ -429,7 +461,7 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
               <ol className="dshc-runtime-logs__entries" aria-label="运行日志记录">
                 {items.map((entry) => (
                   <li key={entry.id} className="dshc-runtime-logs__entry">
-                    <LogLine entry={entry} />
+                    <LogLine entry={entry} focus={focus} />
                   </li>
                 ))}
               </ol>

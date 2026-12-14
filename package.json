@@ -1,6 +1,6 @@
 {
   "name": "dsh-companion",
-  "version": "0.1.0-m143",
+  "version": "0.1.0-m145",
   "private": true,
   "description": "DSH 陪伴底座：单一 Bot 身份、生活账本、记忆服务、通道适配与统一管理面板（M0 契约骨架）",
   "keywords": [

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
+import { bilibiliPage } from '../../core/media/bilibili-video.ts'
 import { isIP } from 'node:net'
 import type { DatabaseSync } from 'node:sqlite'
 import { hostname, publicAddress, targetUrl } from './public-web.ts'
 
 export type SharedLinkPlatform = 'bilibili' | 'douyin' | 'zhihu' | 'web'
-export type SharedLinkSource = 'chat' | 'panel-drop'
+export type SharedLinkSource = 'chat' | 'panel-drop' | 'schedule'
 export type WatchQueueStatus = 'queued' | 'scheduled' | 'watching' | 'watched' | 'failed'
 
 export interface ExtractedSharedLink {
@@ -127,7 +128,8 @@ export function normalizeSharedUrl(value: string): string | undefined {
 function bilibiliKey(url: URL): string | undefined {
   const video = /\/video\/(BV[0-9A-Za-z]+|av\d+)/iu.exec(url.pathname)?.[1]
   if (video === undefined) return undefined
-  return 'bilibili:video:' + (/^bv/iu.test(video) ? 'BV' + video.slice(2) : 'av' + video.slice(2))
+  const page=bilibiliPage(url.href)
+  return 'bilibili:video:' + (/^bv/iu.test(video) ? 'BV' + video.slice(2) : 'av' + video.slice(2))+(page>1?':p'+page:'')
 }
 
 function douyinKey(url: URL): string | undefined {
@@ -387,6 +389,12 @@ export function createSharedLinkInbox(db: DatabaseSync) {
 
     get,
     activeOf,
+
+    recentVideos(identity:string,platform:SharedLinkPlatform):readonly WatchQueueItem[]{
+      const rows=db.prepare('SELECT * FROM companion_watch_queue WHERE identity=? AND platform=? ORDER BY created_at DESC LIMIT 100')
+        .all(identity,platform) as Row[]
+      return rows.map(rowToItem)
+    },
 
     recentDouyin(identity: string): readonly WatchQueueItem[] {
       const rows = db.prepare(`SELECT * FROM ${TABLE} WHERE identity = ? AND platform = 'douyin'

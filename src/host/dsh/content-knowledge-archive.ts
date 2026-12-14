@@ -172,6 +172,7 @@ const docIdOf = (key: string): string => `kb-${createHash('sha256').update(key).
 
 /** 同一条视频的老 key（P1-7）：早期版本按 `bilibili:<BV>` / `url:<链接>` 归档。 */
 function legacyKeysOf(doc: ArchiveDocument, bvid: string, url: URL | undefined): readonly string[] {
+  if (doc.key.startsWith('bili-watch:') && /:p\d+$/u.test(doc.key))return []
   if (!doc.key.startsWith('bili-watch:') && !doc.key.startsWith('video:')) return []
   const candidates: string[] = []
   if (bvid) candidates.push(`bilibili:${bvid}`, `url:https://www.bilibili.com/video/${bvid}/`)
@@ -574,7 +575,7 @@ export function createContentKnowledgeArchiver({ store, refresh, log, now = Date
          */
         const quality = qualityOfMode(item.mode)
         return {
-          key: bvid ? `bili-watch:${bvid}` : `video:${item.platform}:${url.href}`, title,
+          key: bvid ? 'bili-watch:'+bvid+(Number(url.searchParams.get('p'))>1?':p'+Number(url.searchParams.get('p')):'') : `video:${item.platform}:${url.href}`, title,
           source: `视频总结 · ${label}（${mode}） · ${displayUrl(url)}`,
           triggers: [label, bvid, author, category, ...extractTriggers(title, 6)],
           sections: [[`核心总结：${first}`, ...field('分类', category), ...field('UP 主', author), `- 理解方式：${mode}`],

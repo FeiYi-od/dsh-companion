@@ -19,7 +19,7 @@ const BINDABLE_PLATFORMS = [
   { id: 'qq', label: 'QQ（QQ 号）', placeholder: '例如 123456789', hint: '请输入 5~16 位纯数字 QQ 号。' },
   { id: 'zhihu', label: '知乎（账号标识）', placeholder: '例如知乎主页 URL token', hint: '由知乎通道确认的账号 URL token。' },
   { id: 'xiaoheihe', label: '小黑盒（heybox_id）', placeholder: '例如数字 ID', hint: '由小黑盒通道确认的用户 heybox_id。' },
-  { id: 'douyin', label: '抖音（账号标识）', placeholder: '输入抖音账号标识', hint: '绑定后将在对应通道接入后直接识别为主人。' },
+  { id: 'douyin', label: '抖音（账号标识）', placeholder: '私信发送方的数字 UID', hint: '填写给 Agent 发私信的账号 UID，个人主页展示的抖音号可能与它不同。' },
   { id: 'xiaohongshu', label: '小红书（账号标识）', placeholder: '输入小红书账号标识', hint: '绑定后将在对应通道接入后直接识别为主人。' },
   { id: 'tieba', label: '贴吧（账号标识）', placeholder: '输入贴吧账号标识', hint: '绑定后将在对应通道接入后直接识别为主人。' },
 ] as const
@@ -159,9 +159,18 @@ export function IdentitiesPage({ api }: IdentitiesPageProps) {
       setAccountId('')
       setNickname('')
       setPeerId('')
+      const saved=res.bindings.find(b=>b.platform===platform)
+      const match=saved?.accountId
+      const rows=await api.identityContactList().catch(()=>undefined)
+      const confirmed=rows?.some(c=>c.isOwner===true&&bindingsOf(c).some(b=>
+        b.platform===platform&&b.state==='verified'&&!!match&&b.accountId===match))
+      const account=match?' · 尾号 '+match.slice(-4):''
       setFeedback({
-        kind: 'info',
-        text: `已将 ${platformLabel(platform)} 绑定为主人身份并持久化生效（当前共绑定 ${res.bindings.length} 个平台${res.mergedCount ? `，同步合并 ${res.mergedCount} 个历史身份记忆` : '，私聊记忆已互通'}）。`,
+        kind:confirmed?'info':'danger',
+        text:platformLabel(platform)+account+(confirmed
+          ? ' 已绑定为主人，重新读取核对通过。'+(res.mergedCount?'合并历史身份 '+res.mergedCount+' 个。':'')+
+            '私信收发状态可在「运行日志 → 消息与连接」查看。'
+          : ' 已提交，尚未从主人记录核对成功，请点击刷新检查。'),
       })
       setReloadSeed((n) => n + 1)
     } catch (error) {
@@ -202,12 +211,6 @@ export function IdentitiesPage({ api }: IdentitiesPageProps) {
       }
     >
       <div className="dshc-stack">
-        {feedback ? (
-          <Notice kind={feedback.kind} variant="inline" title={feedback.kind === 'info' ? '身份绑定已更新' : '绑定提示'}>
-            {feedback.text}
-          </Notice>
-        ) : null}
-
         {api?.bindOwnerIdentity ? (
           <Panel
             icon={<Icon name="identities" />}
@@ -215,6 +218,12 @@ export function IdentitiesPage({ api }: IdentitiesPageProps) {
             variant="read"
             subtitle="即时生效并持久化 · 与 B 站 / 微信 / QQ 等通道插件协同识别"
           >
+            {state.kind==='ready' && <div className="dshc-row" style={{flexWrap:'wrap',marginBottom:'var(--dshc-s-3)'}}>
+              {state.data.filter(c=>c.isOwner).flatMap(c=>bindingsOf(c)).map(b=>
+                <span key={b.platform} className={'dshc-badge dshc-badge--'+(b.state==='verified'?'ready':'empty')}>
+                  {platformLabel(b.platform)} · {b.state==='verified'?'已绑定':stateLabel(b.state)} {b.accountId?' · 尾号 '+b.accountId.slice(-4):''}
+                </span>)}
+            </div>}
             <form className="dshc-id-bind-form" onSubmit={(e) => void handleBind(e)}>
               <div className="dshc-id-bind-grid">
                 <label className="dshc-id-field">
@@ -281,6 +290,10 @@ export function IdentitiesPage({ api }: IdentitiesPageProps) {
                 </div>
               </div>
               <p className="dshc-read__meta" style={{ margin: '8px 0 0' }}>{selectedMeta.hint}</p>
+              <div role="status" aria-live="polite">
+                {busy?'正在保存并核对主人身份…':feedback?<Notice kind={feedback.kind} variant="inline"
+                  title={feedback.kind==='info'?'主人身份已更新':'请核对绑定结果'}>{feedback.text}</Notice>:null}
+              </div>
             </form>
           </Panel>
         ) : null}

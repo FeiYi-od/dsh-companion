@@ -4,6 +4,8 @@ export type LogLevel = 'info' | 'warn' | 'error'
 export type LogCategory = 'lifecycle' | 'channels' | 'agent' | 'memory' | 'life' | 'models' | 'panel' | 'other'
 
 export interface RuntimeLog {
+  readonly body?: string
+  readonly trace?: string
   readonly id: number
   readonly time: string
   readonly level: LogLevel
@@ -25,6 +27,8 @@ export interface LogSnapshot {
 }
 
 export interface LogQuery {
+  readonly flow?: '1'
+  readonly details?: '1'
   readonly level?: LogLevel
   readonly category?: LogCategory
   readonly q?: string

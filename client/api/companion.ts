@@ -227,6 +227,7 @@ export interface LifeBlock {
   readonly actualSummary?: string
   readonly replanReason?: string
   readonly replanTrigger?: LifeReplanTrigger
+  readonly replacedTitle?: string
   /** 排定的块用这两个（`blocks`）。 */
   readonly startIso: string | undefined
   readonly endIso: string | undefined
@@ -258,6 +259,9 @@ export interface LifeCalendarModel {
     readonly dateKey?: string
     readonly engineNowIso?: string
     readonly activityState?: string
+    readonly replanReason?: string
+    readonly replanTrigger?: LifeReplanTrigger
+    readonly replacedTitle?: string
     readonly nextBlockTitle?: string
     readonly nextBlockAtIso?: string
   } | undefined
@@ -436,7 +440,7 @@ export interface SharingHistoryModel {
 
 export type WatchQueuePlatform = 'bilibili' | 'douyin' | 'zhihu' | 'web'
 export type WatchQueueStatus = 'queued' | 'scheduled' | 'watching' | 'watched' | 'failed'
-export type WatchQueueSource = 'chat' | 'panel-drop'
+export type WatchQueueSource = 'chat' | 'panel-drop' | 'schedule'
 
 export interface WatchQueueItemModel {
   readonly queueId: string
@@ -471,6 +475,7 @@ export interface WatchQueueViewModel {
 
 export interface WatchQueueAddPayload {
   readonly retryId?: string
+  readonly nextId?: string
   readonly text?: string
   readonly url?: string
   readonly note?: string
@@ -955,6 +960,7 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
         const plannedTitle = str(block.plannedTitle)
         const actualSummary = str(block.actualSummary)
         const replanReason = str(block.replanReason)
+        const replacedTitle = str(block.replacedTitle)
         return {
           blockId: str(block.blockId) ?? str(block.id) ?? str(block.activityId) ?? '—',
           title: str(block.title) ?? str(block.activityKind) ?? str(block.kind) ?? '（未命名活动）',
@@ -969,6 +975,7 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
           ...(actualSummary === undefined ? {} : { actualSummary }),
           ...(replanReason === undefined ? {} : { replanReason }),
           ...(replanTrigger === undefined ? {} : { replanTrigger }),
+          ...(replacedTitle === undefined ? {} : { replacedTitle }),
           startIso: startedAt,
           endIso: endedAt,
           startedAt,
@@ -978,6 +985,13 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
         }
       }
       const now = asRecord(raw.now)
+      const nowTriggerRaw = str(now.replanTrigger)
+      const nowReplanTrigger: LifeReplanTrigger | undefined =
+        nowTriggerRaw === 'owner-chat' || nowTriggerRaw === 'shared-link' ||
+        nowTriggerRaw === 'disruption' || nowTriggerRaw === 'whim'
+          ? nowTriggerRaw : undefined
+      const nowReplanReason = str(now.replanReason)
+      const nowReplacedTitle = str(now.replacedTitle)
       return {
         blocks: asArray(raw.blocks).map(toBlock),
         activities: asArray(raw.activities).map(toBlock),
@@ -992,6 +1006,9 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
           dateKey: str(now.dateKey),
           engineNowIso: str(now.engineNowIso),
           activityState: str(now.activityState),
+          ...(nowReplanReason === undefined ? {} : { replanReason: nowReplanReason }),
+          ...(nowReplanTrigger === undefined ? {} : { replanTrigger: nowReplanTrigger }),
+          ...(nowReplacedTitle === undefined ? {} : { replacedTitle: nowReplacedTitle }),
           nextBlockTitle: str(now.nextBlockTitle),
           nextBlockAtIso: str(now.nextBlockAtIso),
         },

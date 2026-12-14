@@ -40,6 +40,8 @@ export interface ScheduleBlock {
   readonly replanTrigger?: ScheduleDisruptionTrigger
   /** 动态重排的自然语言原因。 */
   readonly replanReason?: string
+  /** 若该块替换了原有计划块，记录被更改的原计划标题。 */
+  readonly replacedTitle?: string
   /** 分享外链队列 ID（`watch-shared-link` 块保留元信息）。 */
   readonly queueId?: string
   /** 分享外链平台名。 */

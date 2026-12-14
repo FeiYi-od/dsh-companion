@@ -100,9 +100,13 @@ export function createTokenUsageStore(db: DatabaseSync, now: () => number = Date
 }
 
 /** Observe DSH's normalized usage before it is assembled into a session message. */
-export function installTokenUsageObserver(ctx: Context, store: Pick<TokenUsageStore, 'record'>): () => void {
+export function installTokenUsageObserver(ctx: Context, store: Pick<TokenUsageStore, 'record'>,
+  observe?: (sid: string, model: string, elapsed?: number, tokens?: number) => void): () => void {
   return ctx.on('llm/stream', async function* (options, next) {
     const { provider, model } = options
+    const at = Date.now()
+    const sid = String(options.sessionId ?? '')
+    if (sid) { try { observe?.(sid, model) } catch { /* Diagnostic only. */ } }
     let usage: TokenUsage | undefined
     try {
       for await (const chunk of next()) {
@@ -111,6 +115,7 @@ export function installTokenUsageObserver(ctx: Context, store: Pick<TokenUsageSt
       }
     } finally {
       try { store.record(provider, model, usage) } catch { /* Model responses remain usable if accounting is unavailable. */ }
+      if (sid) { try { observe?.(sid, model, Date.now() - at, usage?.totalTokens) } catch { /* Diagnostic only. */ } }
     }
   })
 }

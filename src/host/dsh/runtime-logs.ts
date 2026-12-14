@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { createChannelJournal } from './channel-journal.ts'
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -129,9 +130,14 @@ interface StoredEvent {
   readonly cause?: Cause
 }
 
-export interface RuntimeLogEntry extends StoredEvent, EventDefinition {}
+export interface RuntimeLogEntry extends StoredEvent, EventDefinition {
+  readonly trace?: string
+  readonly body?: string
+}
 
 export interface RuntimeLogQuery {
+  readonly flow?: boolean
+  readonly details?: boolean
   readonly level?: LogLevel
   readonly category?: RuntimeLogCategory
   readonly before?: number
@@ -150,6 +156,7 @@ export interface RuntimeLogPage {
 }
 
 export interface RuntimeLogStore {
+  readonly journal?: ReturnType<typeof createChannelJournal>
   record(level: LogLevel, message: string): void
   recent(query?: RuntimeLogQuery): RuntimeLogPage
   snapshotStatus(): 'healthy' | 'blocked' | 'unavailable'
@@ -211,6 +218,7 @@ function readRecords(file: string): StoredEvent[] {
 
 /** Keeps structured diagnostics independently of the existing raw host/plugin logs. */
 export function createRuntimeLogStore(options: { readonly directory?: string; readonly now?: () => number } = {}): RuntimeLogStore {
+  const journal = createChannelJournal(options)
   const directory = options.directory
   const file = directory === undefined ? undefined : join(directory, FILE_NAME)
   let records: StoredEvent[] = []
@@ -244,6 +252,7 @@ export function createRuntimeLogStore(options: { readonly directory?: string; re
   }
 
   return {
+    journal,
     record(level, message) {
       const raw = message.slice(0, 1024)
       const code = eventCode(level, raw)
@@ -260,6 +269,7 @@ export function createRuntimeLogStore(options: { readonly directory?: string; re
       }
     },
     recent(query = {}) {
+      if (query.flow) return journal.recent(query)
       const byLevel = { info: 0, warn: 0, error: 0 }
       const byCategory: Record<RuntimeLogCategory, number> = { lifecycle: 0, channels: 0, agent: 0, memory: 0, life: 0, models: 0, panel: 0, other: 0 }
       const maximum = Math.min(100, Math.max(1, Math.floor(query.limit ?? 80)))

@@ -216,6 +216,8 @@ export interface CalendarBlockView {
   /** 若该块由动态重排调整过，记录中文原因与触发类型。 */
   readonly replanReason?: string
   readonly replanTrigger?: ScheduleDisruptionTrigger
+  /** 若该块替换了原有计划块，记录被更改的原计划标题。 */
+  readonly replacedTitle?: string
   /** 状态原因（missed/due 时给出人话，面板直接显示）。 */
   readonly reason?: string
   /**
@@ -280,16 +282,18 @@ export function calendarBlocksFrom(
           ? 'completed'
           : activity.state === 'cancelled'
             ? 'skipped'
-            : activity.state === 'in-progress' || activity.state === 'paused'
+            : activity.state === 'in-progress' || activity.state === 'paused' || panel.status === 'due'
               ? 'in-progress'
               : block.replanTrigger !== undefined
                 ? 'replanned'
                 : 'planned'
         : panel.status === 'missed'
           ? 'skipped'
-          : block.replanTrigger !== undefined
-            ? 'replanned'
-            : 'planned'
+          : panel.status === 'due'
+            ? 'in-progress'
+            : block.replanTrigger !== undefined
+              ? 'replanned'
+              : 'planned'
     const plannedTitle = block.plannedTitle ?? block.expectedOutput
     const actualSummary = settled ? (activity.outcome?.summary ?? block.actualSummary) : undefined
     return {
@@ -307,6 +311,7 @@ export function calendarBlocksFrom(
       ...(actualSummary === undefined ? {} : { actualSummary }),
       ...(block.replanReason === undefined ? {} : { replanReason: block.replanReason }),
       ...(block.replanTrigger === undefined ? {} : { replanTrigger: block.replanTrigger }),
+      ...(block.replacedTitle === undefined ? {} : { replacedTitle: block.replacedTitle }),
       ...(panel.reason === undefined ? {} : { reason: panel.reason }),
       ...(activity === undefined
         ? {}

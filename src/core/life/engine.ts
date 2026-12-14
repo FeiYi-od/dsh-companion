@@ -211,7 +211,7 @@ export class LifeEngine {
      * 只删对不上的那几条，不动时钟、身体、账本：日程换了不代表她过的那一天是假的。
 
      */
-    const plannedById = new Map<string, { readonly startMs: number; readonly minutes: number }>()
+    const plannedById = new Map<string, { readonly startMs: number; readonly minutes: number; readonly replanned: boolean }>()
     /*
      * 同时登记**去周后缀**的 ID（2026-11-12）。
      *
@@ -227,6 +227,7 @@ export class LifeEngine {
       const entry = {
         startMs,
         minutes: Number.isFinite(endMs) ? Math.max(1, Math.round((endMs - startMs) / 60_000)) : 0,
+        replanned: block.replanTrigger !== undefined,
       }
       plannedById.set(block.blockId, entry)
       const base = block.blockId.replace(/-w\d+$/u, '')
@@ -242,7 +243,14 @@ export class LifeEngine {
       const recordedStart = typeof recordedRaw === 'string' ? Date.parse(recordedRaw) : Number.NaN
       const sameStart = Number.isFinite(recordedStart) && recordedStart === planned.startMs
       const sameLength = record.plan.plannedDurationMin === planned.minutes
-      if (sameStart && sameLength) continue
+      const truncatedCompleted =
+        sameStart &&
+        planned.replanned &&
+        record.state === 'completed' &&
+        planned.minutes > 1 &&
+        record.plan.plannedDurationMin !== undefined &&
+        planned.minutes < record.plan.plannedDurationMin
+      if ((sameStart && sameLength) || truncatedCompleted) continue
       this.activities.delete(activityId)
       this.activityMeta.delete(activityId)
     }

@@ -39,6 +39,40 @@ export interface VideoBrief {
   readonly duration: string
   readonly summary: string
   readonly parts: readonly string[]
+  readonly pageCount?: number
+  readonly collection?: readonly string[]
+}
+
+export function bilibiliPage(value:string):number {
+  try {
+    const url=new URL(value)
+    const p=url.searchParams.get('p')
+    return BILIBILI_VIDEO_HOSTS.has(url.hostname)&&p&&/^[1-9]\d{0,3}$/u.test(p)?Number(p):1
+  }catch{return 1}
+}
+
+/** Only the section that actually contains this BV can supply a continuation. */
+export function bilibiliCollection(bvid:string,season:unknown):string[]|undefined {
+  const sections=(season as {sections?:{episodes?:{bvid?:string}[]}[]}|undefined)?.sections
+  if(!Array.isArray(sections))return undefined
+  const hits=sections.filter(s=>Array.isArray(s?.episodes)&&s.episodes.some(e=>e?.bvid===bvid))
+  const rows=hits[0]?.episodes
+  if(hits.length!==1||!rows||rows.length>1000)return undefined
+  const ids=rows.map(e=>e?.bvid??'')
+  return ids.every(id=>/^BV[0-9A-Za-z]{10}$/u.test(id))&&new Set(ids).size===ids.length?ids:undefined
+}
+
+export function bilibiliContinuation(brief:VideoBrief,from:number,number?:number){
+  const total=brief.pageCount??brief.parts.length
+  if(total>1){
+    const next=number??from+1
+    if(from<1||from>total||next<1||next>total)return undefined
+    return 'https://www.bilibili.com/video/'+brief.bvid+'/'+(next>1?'?p='+next:'')
+  }
+  const ids=brief.collection
+  if(!ids||!ids.includes(brief.bvid))return undefined
+  const next=ids[number!==undefined?number-1:ids.indexOf(brief.bvid)+1]
+  return next?'https://www.bilibili.com/video/'+next+'/':undefined
 }
 
 interface VideoRequestOptions {
@@ -165,10 +199,13 @@ export async function fetchVideoBrief(
         desc?: string
         owner?: { name?: string }
         pages?: { part?: string }[]
+        ugc_season?: unknown
       }
     }
     if (body.code !== 0 || body.data === undefined) return undefined
     const data = body.data
+    if(data.bvid&&data.bvid!==bvid)return undefined
+    const collection=bilibiliCollection(bvid,data.ugc_season)
     const pages = Array.isArray(data.pages)
       ? data.pages.map((page) => String(page.part ?? '').trim()).filter((name) => name.length > 0).slice(0, 8)
       : []
@@ -179,6 +216,8 @@ export async function fetchVideoBrief(
       duration: formatDuration(Number(data.duration ?? 0)),
       summary: String(data.desc ?? '').trim().slice(0, 300),
       parts: pages,
+      ...(Array.isArray(data.pages)&&data.pages.length>1?{pageCount:data.pages.length}:{}),
+      ...(collection?{collection}:{}),
     }
   } catch {
     return undefined

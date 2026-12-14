@@ -726,3 +726,7 @@
 .dshc-calendar__replan-trigger svg {
   flex-shrink: 0;
 }
+
+.dshc-calendar__current-replan {
+  margin-block-start: 8px;
+}

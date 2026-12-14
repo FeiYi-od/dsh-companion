@@ -574,7 +574,8 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
       const output: UnderstoodVideo = {
         platform: 'bilibili' as const, bvid, ...(video.aid === undefined ? {} : { aid: video.aid }),
         ...(video.cid === undefined ? {} : { cid: video.cid }),
-        url: `https://www.bilibili.com/video/${bvid}/`, title, author, ...(video.duration ? { duration: video.duration } : {}),
+        url: 'https://www.bilibili.com/video/'+bvid+'/'+(video.page>1?'?p='+video.page:''),
+        title:video.page>1 ? title+' · P'+video.page : title, author, ...(video.duration ? { duration: video.duration } : {}),
         ...(video.durationSec === undefined ? {} : { durationSec: video.durationSec }),
         ...(video.category ? { category: video.category } : {}), ...understanding, watchedAt, recordedToHistory: false,
         ...(video.transcript ? { transcript: video.transcript } : {}),

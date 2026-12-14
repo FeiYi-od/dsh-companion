@@ -65,6 +65,21 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirmExit, setConfirmExit] = useState(false)
+  const attemptedSms = useRef(false)
+  const smsUntil = useRef(0)
+  const generation = useRef(0)
+
+  useEffect(() => {
+    if (!sms || !requestSms || !cooldown) return
+    const id = setInterval(() => setCooldown(Math.max(0, Math.ceil((smsUntil.current-Date.now())/1000))), 500)
+    return () => clearInterval(id)
+  }, [sms, requestSms, cooldown])
+
+  useEffect(() => {
+    if (!dy || !sms || !requestSms || busy || attemptedSms.current) return
+    attemptedSms.current = true
+    if (!cooldown) void submit('/login/sms/request')
+  }, [dy, sms, requestSms, busy, cooldown])
 
   useEffect(() => {
     let stopped = false
@@ -73,6 +88,12 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
     let expiry = Date.now() + 180_000
     let failures = 0
     let hasImage = false
+    let verifying = false
+    attemptedSms.current = false
+    generation.current++
+    setCooldown(0)
+    setSms(false)
+    smsUntil.current = 0
     const fail = (message: string) => {
       stopped = true
       clearTimeout(timer)
@@ -132,12 +153,21 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
           hasImage = true
         } else if (!dy && first) return fail('没有收到有效的二维码，请检查通道配置。')
         const mobile = result.phase === 'verification' && result.verification === 'mobile-sms'
+        if (!verifying && (mobile || result.phase === 'sms')) {
+          verifying = true
+          expiry = Date.now()+180_000
+        }
         setSms(result.phase === 'sms' || mobile)
         setRequestSms(mobile)
         if (mobile) {
-          setCooldown(Number(result.retryAfter) || 0)
+          const remaining = Math.min(600, Math.max(0, Number(result.retryAfter) || 0))
+          if (remaining > 0) {
+            smsUntil.current = Math.max(smsUntil.current,Date.now()+remaining*1000)
+            attemptedSms.current = true
+            setCooldown(remaining)
+          }
           setImage('')
-          setHint('请使用抖音绑定手机号接收短信验证码。')
+          setHint('已扫码 · 请用抖音绑定手机接收短信。')
           timer = setTimeout(() => void read(false), 1500)
           return
         }
@@ -146,6 +176,7 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
           setHint(result.phase === 'sms' ? '请填写抖音下发的验证码。' :
             result.phase === 'verification' ? (result.verification === 'push' ? '请在手机抖音上确认登录通知。' : '需要额外验证，当前面板暂不支持该方式。') : '手机已确认，正在连接抖音…')
         } else if (status === 'scanned') {
+          setImage('')
           if (platform === 'zhihu' && result.message?.includes('额外验证')) setHint('知乎要求额外验证，请在知乎完成验证。')
           else if (platform === 'zhihu' && /核对|校验|更新登录/.test(result.message ?? '')) setHint('已扫码，正在核对知乎账号。')
           else setHint('已扫码，请在手机上确认。')
@@ -162,16 +193,20 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
       }
     }
     timer = setTimeout(() => void read(true), 0)
-    return () => { stopped = true; clearTimeout(timer) }
+    return () => { generation.current++; stopped = true; clearTimeout(timer) }
   }, [attempt, dy, name, platform, route, transport])
 
   async function submit(path: '/relay' | '/logout' | '/login/sms' | '/login/sms/request') {
     if (busy) return
+    if(path==='/login/sms/request' && Date.now()<smsUntil.current)return
+    const version=generation.current
+    if(path==='/login/sms/request')setSmsNote('正在请求短信验证码…')
     setBusy(true)
     try {
       const body = path === '/login/sms' ? { code } : path === '/relay' ? { uid: online?.uid, enabled: !online?.relay } : {}
       setCode('')
       const result = await call<ResponseData>(transport, 'douyinProxy', { method: 'POST', path, body })
+      if(version!==generation.current)return
       if (!result || result.ok === false) throw Error()
       if (path === '/logout') {
         changed.current()
@@ -180,11 +215,13 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
         setOnline(current => ({ ...current, relay: result.relay === true }))
         setHint('抖音已登录')
       } else if (path === '/login/sms/request' && result.sent) {
+        smsUntil.current=Date.now()+60_000
         setCooldown(60)
         setSmsNote('短信已发送，请在下方输入验证码。')
       } else if (result.submitted) setSmsNote('验证码已提交，正在等待抖音上线。')
       else throw Error()
     } catch {
+      if(version!==generation.current)return
       if (path === '/login/sms/request') setSmsNote('未能发送短信，请稍后再试。')
       else if (path === '/login/sms') setSmsNote('验证码未通过，请检查后重试。')
       else setHint('操作未确认，请检查抖音登录状态。')
@@ -202,16 +239,17 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
         onError={() => { setHint('二维码无法显示，请重新获取。'); setRetry(true); setImage('') }} />}
       <div role="status" aria-live="polite">{hint}</div>
       {sms && requestSms && <Button disabled={busy || cooldown > 0} onClick={() => void submit('/login/sms/request')}>
-        {cooldown > 0 ? cooldown + ' 秒后可重发' : '获取短信验证码'}
+        {cooldown > 0 ? cooldown + ' 秒后可重发' : '重新发送验证码'}
       </Button>}
       {sms && smsNote && <div role="status">{smsNote}</div>}
       {sms && <div className="dshc-row">
-        <input type="password" aria-label="抖音验证码" inputMode="numeric" autoComplete="one-time-code"
+        <input className="dshc-input" placeholder="短信验证码" type="password" aria-label="抖音验证码" inputMode="numeric" autoComplete="one-time-code"
+          onKeyDown={e=>{if(e.key==='Enter'&&code.length>=4&&!busy)void submit('/login/sms')}}
           value={code} onChange={e => setCode(e.currentTarget.value.replace(/\D/gu, '').slice(0, 8))} />
         <Button disabled={busy || code.length < 4} onClick={() => void submit('/login/sms')}>提交验证码</Button>
       </div>}
       {dy && online && <>
-        <span className="dshc-read__meta">仅在本次连接期间回复私信和群聊中的提及，断开后自动关闭。</span>
+        <span className="dshc-read__meta">自动回复只对当前接入账号生效，私信与群聊可在管理页分别设置。</span>
         <Button disabled={busy || !online.uid} onClick={() => void submit('/relay')}>
           {online.relay ? '关闭自动回复' : '开启自动回复'}
         </Button>

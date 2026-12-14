@@ -67,7 +67,7 @@ export async function samplePublicPlayer(expectedPath: string) {
     video.currentTime = goal
     for (let j = 0; j < 36 && (video.seeking || video.readyState < 2); j++) await wait(65)
     if (!video.isConnected || source !== video.currentSrc || video.mediaKeys ||
-      location.pathname !== expectedPath || video.duration !== duration) return undefined
+      location.pathname !== expectedPath || Math.abs(video.duration-duration)>0.25) return undefined
     if (video.seeking || video.readyState < 2 || Math.abs(video.currentTime - goal) > 0.5) continue
     const x = times.length % cols * width
     const y = Math.floor(times.length / cols) * (height + 22)

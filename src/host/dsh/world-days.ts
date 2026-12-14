@@ -52,6 +52,10 @@ export function createWorldDays(db: DatabaseSync) {
     forDateRange(identity: string, from: string, through: string) {
       return byDateRange.all(identity, from, through).flatMap(completedOf)
     },
+    plannedForDay(identity: string, day: string): readonly Happening[] {
+      const existing = lookup.get(identity, day)
+      return existing === undefined ? [] : read(existing).plan
+    },
     activeReplyExceptions(identity: string, day: string, atMs: number): readonly Happening[] {
       const existing = lookup.get(identity, day)
       if (existing === undefined) return []

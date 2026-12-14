@@ -1660,7 +1660,7 @@ export function installCompanionTools(ctx: Context, options: CompanionToolsOptio
           description:
             '检查或理解 B 站视频和抖音公开视频。可用独立视频模型分析抖音分享短链或视频链接的关键帧。' +
             '主人追问以前分享的抖音视频时，target 填「抖音:标题关键词」或「抖音:最近」，优先读取实际记录，失败的链接可重新分析。' +
-            '只描述已核实的内容，抽帧仅代表单条视频的部分画面，不能声称看完整个系列。' +
+            '要刷新视频用「抖音:刷一条」。续看时可用「抖音:关键词 下一集」「抖音:关键词 第2集」「B站:下一集」「B站:关键词 下一集」。仅跟进同合集或分 P。只描述已核实的内容，不能声称看完整个系列。' +
             'B 站支持 BV 号和视频链接，多 P 用 page 指定。只有用户明确要求上报 B 站进度时才传 recordWatch=true。',
           parameters: {
             target: {

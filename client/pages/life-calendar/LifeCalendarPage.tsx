@@ -28,6 +28,7 @@ interface ScheduleRow {
   readonly isPlannedSkeleton?: boolean
   readonly replanReason?: string
   readonly replanTrigger?: LifeBlock['replanTrigger']
+  readonly replacedTitle?: string
 }
 
 const noCalendar = (data: LifeCalendarModel) =>
@@ -59,7 +60,7 @@ const timeOf = (iso?: string) => iso && iso.length >= 16 ? iso.slice(11, 16) : '
 const pointOf = (iso?: string) => iso === undefined ? Number.NaN : Date.parse(iso)
 
 const REPLAN_TRIGGER_LABELS: Readonly<Record<NonNullable<LifeBlock['replanTrigger']>, string>> = {
-  'owner-chat': '主人话题',
+  'owner-chat': '主人改期',
   'shared-link': '外链观看',
   disruption: '突发状况',
   whim: '突发奇想',
@@ -134,21 +135,25 @@ function statusOf(
   if (phase === 'completed' || activity !== undefined || state === 'done' || state === 'completed') {
     return { tone: 'done', status: '已发生' }
   }
-  if (phase === 'planned' || phase === 'replanned' || state === 'upcoming') {
-    return { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
-  }
   const nowMs = pointOf(nowIso)
   const startMs = pointOf(planned?.startIso)
   const endMs = pointOf(planned?.endIso)
+  if (state === 'due') {
+    if (Number.isFinite(nowMs) && Number.isFinite(startMs) && startMs > nowMs) {
+      return { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
+    }
+    if (Number.isFinite(nowMs) && Number.isFinite(startMs) && Number.isFinite(endMs) && startMs <= nowMs && nowMs <= endMs) {
+      return { tone: 'active', status: '正在进行' }
+    }
+    return { tone: 'active', status: '当前计划' }
+  }
+  if (phase === 'planned' || phase === 'replanned' || state === 'upcoming') {
+    return { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
+  }
   const isFuture = Number.isFinite(nowMs) && (
     (Number.isFinite(startMs) && startMs > nowMs) ||
     (Number.isFinite(endMs) && endMs > nowMs)
   )
-  if (state === 'due') {
-    return isFuture && Number.isFinite(startMs) && startMs > nowMs
-      ? { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
-      : { tone: 'active', status: '当前计划' }
-  }
   if (isFuture || !Number.isFinite(nowMs)) {
     return { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
   }
@@ -161,6 +166,7 @@ function toRow(id: string, block: LifeBlock, planned?: LifeBlock, activity?: Lif
   const actualSummary = activity?.actualSummary ?? planned?.actualSummary
   const replanReason = activity?.replanReason ?? planned?.replanReason
   const replanTrigger = activity?.replanTrigger ?? planned?.replanTrigger
+  const replacedTitle = activity?.replacedTitle ?? planned?.replacedTitle
   const title = resolved.isPlannedSkeleton ? (plannedTitle ?? block.title) : block.title
   const rawDescription = resolved.isPlannedSkeleton
     ? undefined
@@ -177,6 +183,7 @@ function toRow(id: string, block: LifeBlock, planned?: LifeBlock, activity?: Lif
     ...resolved,
     ...(replanReason === undefined ? {} : { replanReason }),
     ...(replanTrigger === undefined ? {} : { replanTrigger }),
+    ...(replacedTitle === undefined ? {} : { replacedTitle }),
   }
 }
 
@@ -435,8 +442,36 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
   )
 }
 
+function formatReplanPillText(replanReason?: string, replacedTitle?: string): string {
+  if (replanReason) {
+    if (replanReason.includes('原计划')) return replanReason
+    if (replacedTitle) return `原计划「${replacedTitle}」已更改 · ${replanReason}`
+    return `临时改期 · ${replanReason}`
+  }
+  return replacedTitle ? `原计划「${replacedTitle}」已更改` : '临时改期'
+}
+
+function ReplanPill({ trigger, reason, replacedTitle }: {
+  readonly trigger?: LifeBlock['replanTrigger']
+  readonly reason?: string
+  readonly replacedTitle?: string
+}) {
+  if (!reason && !replacedTitle) return null
+  const triggerLabel = trigger ? REPLAN_TRIGGER_LABELS[trigger] : undefined
+  return (
+    <span className="dshc-calendar__replan-pill" data-trigger={trigger}>
+      {trigger && triggerLabel ? (
+        <span className="dshc-calendar__replan-trigger">
+          <ReplanTriggerIcon trigger={trigger} />
+          {triggerLabel}
+        </span>
+      ) : null}
+      <span>{formatReplanPillText(reason, replacedTitle)}</span>
+    </span>
+  )
+}
+
 function TimelineRow({ row }: { row: ScheduleRow }) {
-  const triggerLabel = row.replanTrigger ? REPLAN_TRIGGER_LABELS[row.replanTrigger] : undefined
   return (
     <li className="dshc-calendar__row" data-tone={row.tone} aria-current={row.tone === 'active' ? 'time' : undefined}>
       <div className="dshc-calendar__time">
@@ -458,17 +493,7 @@ function TimelineRow({ row }: { row: ScheduleRow }) {
         </ul> : null}
         <div className="dshc-calendar__event-meta">
           <span className="dshc-calendar__status" data-tone={row.tone}>{row.status}</span>
-          {row.replanReason ? (
-            <span className="dshc-calendar__replan-pill" data-trigger={row.replanTrigger}>
-              {row.replanTrigger && triggerLabel ? (
-                <span className="dshc-calendar__replan-trigger">
-                  <ReplanTriggerIcon trigger={row.replanTrigger} />
-                  {triggerLabel}
-                </span>
-              ) : null}
-              <span>临时改期 · {row.replanReason}</span>
-            </span>
-          ) : null}
+          <ReplanPill trigger={row.replanTrigger} reason={row.replanReason} replacedTitle={row.replacedTitle} />
           {row.place ? <span>{row.isPlannedSkeleton ? `预计 · ${row.place}` : row.place}</span> : null}
         </div>
       </div>
@@ -494,6 +519,9 @@ function Overview({ data, current, viewDay, planSize, dateIsToday }: {
   ]
   const nextTime = now?.nextBlockAtIso
   const statusHeadline = current?.title ?? now?.activity
+  const currentReplanReason = now?.replanReason ?? current?.replanReason
+  const currentReplanTrigger = now?.replanTrigger ?? current?.replanTrigger
+  const currentReplacedTitle = now?.replacedTitle ?? current?.replacedTitle
   return (
     <aside className="dshc-calendar__summary" aria-label="日程概况">
       <section className="dshc-calendar__card dshc-glass dshc-glass--2 dshc-calendar__snapshot">
@@ -518,6 +546,15 @@ function Overview({ data, current, viewDay, planSize, dateIsToday }: {
           {current?.start ? <p className="dshc-calendar__current-time">{timeOf(current.start)}{current.end ? '–' + timeOf(current.end) : ''}</p> : null}
           <p className="dshc-calendar__current-title">{statusHeadline || '暂无进行中的活动'}</p>
           {current?.description ? <p className="dshc-calendar__current-desc">{current.description}</p> : null}
+          {currentReplanReason || currentReplacedTitle ? (
+            <div className="dshc-calendar__current-replan">
+              <ReplanPill
+                trigger={currentReplanTrigger}
+                reason={currentReplanReason}
+                replacedTitle={currentReplacedTitle}
+              />
+            </div>
+          ) : null}
           {now?.nextBlockTitle ? (
             <p className="dshc-calendar__next">
               <span>接下来</span> {nextTime ? timeOf(nextTime) + ' ' : ''}{now.nextBlockTitle}

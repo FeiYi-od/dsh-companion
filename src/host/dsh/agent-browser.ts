@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 import { browserTarget, createBrowserNetwork } from './browser-network.ts'
 import { randomUUID } from 'node:crypto'
 import { douyinVideoTarget, samplePublicPlayer, validateSamples, type DouyinRead } from './douyin-video.ts'
+import { publicVideoLinks, directoryOf, type Directory } from './douyin-series.ts'
 
 const MAX_SESSIONS = 4
 const SESSION_IDLE_MS = 5 * 60_000
@@ -358,6 +359,28 @@ export function createAgentBrowser(options: Options = {}) {
     }
   }
 
+  async function douyinDirectory(value:string,caller:AbortSignal):Promise<Directory|undefined>{
+    const target=douyinVideoTarget(value)
+    if(!target||caller.aborted)return undefined
+    const id='douyin-list-'+randomUUID()
+    const signal=AbortSignal.any([caller,AbortSignal.timeout(22_000)])
+    try{
+      return await bounded(async()=>{
+        const {page}=await getPage(id,signal)
+        const response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:13000})
+        if(!response||response.status()>=400)return undefined
+        const url=new URL(page.url())
+        const canonical=douyinVideoTarget(url.href)
+        if(url.origin!=='https://www.douyin.com'||!canonical||!/^\/video\/\d{6,24}\/?$/u.test(url.pathname)||
+          (!target.startsWith('https://v.douyin.com/')&&canonical!==target))return undefined
+        const data=await page.evaluate(publicVideoLinks,url.pathname)
+        if(!data||douyinVideoTarget(page.url())!==canonical||signal.aborted)return undefined
+        return directoryOf(canonical,data)
+      },signal)
+    }catch{return undefined}
+    finally{await remove(id)}
+  }
+
   async function readDouyin(value: string, caller: AbortSignal): Promise<DouyinRead> {
     const target = douyinVideoTarget(value)
     if (!target) return { ok: false, reason: '请提供抖音单条公开视频链接或分享短链' }
@@ -392,6 +415,7 @@ export function createAgentBrowser(options: Options = {}) {
 
   return {
     execute,
+    douyinDirectory,
     readDouyin,
     closeSession,
     async dispose(): Promise<void> {

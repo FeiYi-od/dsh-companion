@@ -148,19 +148,19 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
   }, [api, refreshToken, revision])
 
   useEffect(() => {
-    if (!queue?.items.some(item => item.platform === 'douyin' && item.status === 'watching') || queueError) return
+    if (!queue?.items.some(item => ['douyin','bilibili'].includes(item.platform) && item.status === 'watching') || queueError) return
     const timer = setTimeout(() => setRevision(n => n + 1), 3500)
     return () => clearTimeout(timer)
   }, [queue, queueError])
 
-  async function retry(queueId: string) {
+  async function retry(queueId: string, next = false) {
     if (retrying || !api?.addSharingWatchLink) return
     setRetrying(true)
     setFeedback(undefined)
     try {
-      setQueue(await api.addSharingWatchLink({ retryId: queueId }))
+      setQueue(await api.addSharingWatchLink(next?{nextId:queueId}:{ retryId: queueId }))
     } catch (error) {
-      setFeedback({ tone: 'error', text: formatError(error, '重试失败，请刷新后再试。') })
+      setFeedback({ tone: 'error', text: formatError(error, next?'暂时找不到可核对的下一集。':'重试失败，请刷新后再试。') })
     } finally {
       setRetrying(false)
     }
@@ -359,6 +359,10 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
                   </div>
                   <div className="dshc-watch-item__actions">
                     <span className={`dshc-badge dshc-badge--${badge.tone}`}>{badge.label}</span>
+                    {['douyin','bilibili'].includes(item.platform) && item.status==='watched' && api?.addSharingWatchLink ? (
+                      <Button size="sm" variant="secondary" disabled={retrying||queueLoading||submitting||!!removingId}
+                        onClick={()=>{void retry(item.queueId,true)}}>看下一集</Button>
+                    ):null}
                     {item.platform === 'douyin' && item.status === 'failed' && api?.addSharingWatchLink ? (
                       <Button size="sm" variant="secondary" disabled={retrying || queueLoading || submitting || !!removingId}
                         onClick={() => { void retry(item.queueId) }}>重新分析</Button>

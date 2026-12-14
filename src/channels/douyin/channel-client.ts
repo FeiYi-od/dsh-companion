@@ -19,6 +19,19 @@ export function douyinConnection() {
   return { base: 'http://127.0.0.1:6732', headers }
 }
 
+/** Retain the public video reference without forwarding a private share envelope. */
+export function douyinMessageText(raw: string): string {
+  if(!raw.trimStart().startsWith('{')||raw.length>100_000)return raw
+  try {
+    const card=JSON.parse(raw) as Record<string,unknown>
+    if(!('awemeType' in card)||!('itemId' in card))return raw
+    const id=card['itemId']
+    if(typeof id!=='string'||!/^\d{10,24}$/u.test(id))return '[抖音分享卡片]'
+    const title=typeof card['content_title']==='string' ? card['content_title'].replace(/https?:\/\/\S+/giu,'').trim().slice(0,200) : ''
+    return (Number(card['awemeType'])===0?'[抖音视频] ':'[抖音分享] ')+title+' https://www.douyin.com/video/'+id
+  }catch{return raw}
+}
+
 interface Entry {
   id: string
   kind?: string
@@ -53,6 +66,7 @@ function destination(row: Entry, uid: string) {
 }
 
 export function createDouyinClient(input: {
+  onState?: (phase: 'online' | 'offline' | 'paused') => void
   onMessage: (message: DouyinInbound) => Promise<void>
   fetch?: typeof fetch
 }) {
@@ -61,6 +75,12 @@ export function createDouyinClient(input: {
   let controller: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let rejected: { uid: string; until: number } | undefined
+  let lastPhase = ''
+  function changed(phase: 'online' | 'offline' | 'paused') {
+    if (lastPhase === phase) return
+    lastPhase = phase
+    input.onState?.(phase)
+  }
 
   async function request<T>(path: string, signal: AbortSignal, timeout: number, data?: object): Promise<T> {
     const response = await (input.fetch ?? fetch)(base + path, {
@@ -83,12 +103,14 @@ export function createDouyinClient(input: {
       if (signal.aborted) return
       const uid = account.uid
       if (!account.loggedIn || !account.relay || !uid || !/^\d{1,24}$/u.test(uid) || account.port !== 6732) {
+        changed(account.loggedIn && !account.relay ? 'paused' : 'offline')
         rejected = undefined
         state = { loggedIn: false }
         return
       }
       if (rejected?.uid !== uid) rejected = undefined
       state = { loggedIn: true, uid }
+      changed('online')
       // This plugin consumes its queue on read. Never advance a second cursor.
       const batch = await request<{ messages: Entry[] }>('/messages?since=0&waitMs=20000&uid=' + uid, signal, 26_000)
       for (const row of batch.messages) {
@@ -100,12 +122,12 @@ export function createDouyinClient(input: {
           platform: 'douyin', eventId: row.id, endpointId: 'douyin-' + uid, botUin: uid,
           senderId: row.senderId, senderName: row.senderName,
           conversation: 'douyin:' + kind + ':' + uid + ':' + peer,
-          atMe: row.atMe, text: row.text, receivedAt: row.at, raw: row,
+          atMe: row.atMe, text: douyinMessageText(row.text), receivedAt: row.at, raw: row,
         })
       }
       delay = 400
     } catch {
-      if (!signal.aborted) state = { loggedIn: false }
+      if (!signal.aborted) { state = { loggedIn: false }; changed('offline') }
       delay = 12_000
     } finally {
       if (!signal.aborted) {
