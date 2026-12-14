@@ -2,6 +2,8 @@ import { access } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { browserTarget, createBrowserNetwork } from './browser-network.ts'
+import { randomUUID } from 'node:crypto'
+import { douyinVideoTarget, samplePublicPlayer, validateSamples, type DouyinRead } from './douyin-video.ts'
 
 const MAX_SESSIONS = 4
 const SESSION_IDLE_MS = 5 * 60_000
@@ -246,6 +248,7 @@ export function createAgentBrowser(options: Options = {}) {
       signal.throwIfAborted()
       const context = await browser.newContext({ acceptDownloads: false, serviceWorkers: 'block' })
       try {
+        signal.throwIfAborted()
         await context.route('**/*', async (route) => {
           const request = route.request()
           let allowed = false
@@ -355,8 +358,41 @@ export function createAgentBrowser(options: Options = {}) {
     }
   }
 
+  async function readDouyin(value: string, caller: AbortSignal): Promise<DouyinRead> {
+    const target = douyinVideoTarget(value)
+    if (!target) return { ok: false, reason: '请提供抖音单条公开视频链接或分享短链' }
+    const id = 'douyin-public-' + randomUUID()
+    const signal = AbortSignal.any([caller, AbortSignal.timeout(45_000)])
+    try {
+      return await bounded(async (): Promise<DouyinRead> => {
+        const { page } = await getPage(id, signal)
+        signal.throwIfAborted()
+        const response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 15_000 })
+        if (!response || response.status() >= 400) return { ok: false, reason: '抖音公开页暂时无法访问，未获取视频画面' }
+        const url = new URL(page.url())
+        const canonical = douyinVideoTarget(url.href)
+        if (url.origin !== 'https://www.douyin.com' || !canonical || !/^\/video\/\d{6,24}\/?$/u.test(url.pathname) ||
+          (!target.startsWith('https://v.douyin.com/') && canonical !== target)) {
+          return { ok: false, reason: '分享未跳转到对应的抖音公开视频，可能需要在官方客户端确认' }
+        }
+        const samples = await page.evaluate(samplePublicPlayer, url.pathname)
+        // The player removes share parameters after hydration. The origin and video must not change.
+        const final = new URL(page.url())
+        const frames = final.origin === url.origin && final.pathname === url.pathname && douyinVideoTarget(final.href) === canonical
+          ? validateSamples(final.href, samples) : undefined
+        return frames ? { ok: true, frames } : { ok: false, reason: '公开页没有足够的可读画面，未完成视频分析' }
+      }, signal)
+    } catch {
+      return { ok: false, reason: signal.aborted ? '抖音视频读取超时或已取消' :
+        running?.browser.isConnected() ? '未能读取抖音公开播放器的画面' : '浏览器运行环境暂不可用' }
+    } finally {
+      await remove(id)
+    }
+  }
+
   return {
     execute,
+    readDouyin,
     closeSession,
     async dispose(): Promise<void> {
       if (disposed) return

@@ -5,6 +5,7 @@ import { Readable } from 'node:stream'
 
 import { fetchVideoBrief } from '../../core/media/bilibili-video.ts'
 import { hostname, publicAddress, targetUrl } from './public-web.ts'
+import { douyinVideoTarget, type DouyinFrames } from './douyin-video.ts'
 
 export type VideoUnderstandingMode = 'subtitle-llm' | 'subtitle-extract' | 'vision-storyboard' | 'vision-cover' | 'metadata-llm' | 'metadata-fallback'
 
@@ -662,6 +663,27 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
         ...(reportedToBilibili === undefined ? {} : { reportedToBilibili }),
         reportStatus,
       }
+    },
+
+    async understandDouyinFrames(frames: DouyinFrames, signal: AbortSignal): Promise<UnderstoodVideo | undefined> {
+      const url = douyinVideoTarget(frames.url)
+      const title = videoTitle(frames.title)
+      const bytes = Buffer.from(frames.bytes)
+      if (signal.aborted || !deps.describeImage || !title || !url?.startsWith('https://www.douyin.com/video/') ||
+        bytes.length > maxImageBytes || !imageDimensions(bytes)) return undefined
+      const durationSec = Math.round(frames.seconds)
+      const modeLabel = '抖音单条视频抽帧分析 · ' + frames.times.length + ' 帧'
+      const prompt = [
+        system, '这是单条抖音公开视频《' + title + '》。时长约 ' + durationSec + ' 秒。',
+        '拼图从左至右、从上至下按秒标注。仅根据可见关键帧解释画面变化和清晰可读的文字。',
+        '没有音频或完整字幕。不要推断未出现的剧情、对白、作者意图或同系列其他集。' + summaryFormat,
+      ].join('\n')
+      const text = await deps.describeImage({ bytes, prompt, signal }).catch(() => undefined)
+      const summary = substantive(text, title)
+      if (signal.aborted || !summary) return undefined
+      return { platform: 'douyin', title, author: '', url, durationSec,
+        ...result('vision-storyboard', summary), modeLabel, watchedAt: new Date(now()).toISOString(),
+        recordedToHistory: false, reportStatus: 'skipped' }
     },
 
     async understandExternalVideo(input: {

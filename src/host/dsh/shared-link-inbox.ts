@@ -353,6 +353,13 @@ export function createSharedLinkInbox(db: DatabaseSync) {
   }
 
   return {
+    /** Only at service startup. An interrupted browser session cannot be resumed. */
+    recoverInterruptedDouyin(): void {
+      db.prepare(`UPDATE ${TABLE} SET status = 'failed', error_reason = ?, updated_at = ?
+        WHERE platform = 'douyin' AND status = 'watching'`)
+        .run('上次抖音分析中断，可重新分析', iso(Date.now()))
+    },
+
     /** Queue every link carried by the message; returns the first (de-duplicated) item. */
     enqueue(input: EnqueueInput): WatchQueueItem | undefined {
       const identity = input.identity.trim()
@@ -380,6 +387,12 @@ export function createSharedLinkInbox(db: DatabaseSync) {
 
     get,
     activeOf,
+
+    recentDouyin(identity: string): readonly WatchQueueItem[] {
+      const rows = db.prepare(`SELECT * FROM ${TABLE} WHERE identity = ? AND platform = 'douyin'
+        ORDER BY created_at DESC LIMIT 100`).all(identity) as Row[]
+      return rows.map(rowToItem)
+    },
 
     list(identity: string, limit = 50): readonly WatchQueueItem[] {
       const capped = Number.isSafeInteger(limit) ? Math.min(Math.max(limit, 1), 200) : 50
@@ -430,7 +443,7 @@ export function createSharedLinkInbox(db: DatabaseSync) {
     },
 
     markWatching(queueId: string): WatchQueueItem | undefined {
-      db.prepare(`UPDATE ${TABLE} SET status = 'watching', updated_at = ? WHERE queue_id = ?`)
+      db.prepare(`UPDATE ${TABLE} SET status = 'watching', error_reason = NULL, updated_at = ? WHERE queue_id = ?`)
         .run(iso(Date.now()), queueId)
       return get(queueId)
     },

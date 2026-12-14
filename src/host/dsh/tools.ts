@@ -131,7 +131,7 @@ export const COMPANION_TOOL_NAMES = {
   workspaceFs: 'companion_workspace_fs',
   /** 上网找 TXT 小说、查看追更书架与连看几集（一次看 1–8 集，自动推进书签进度）。 */
   novelRead: 'companion_novel_read',
-  /** 看 B 站视频（字幕优先，无字幕时用视觉模型看关键帧拼图总结内容，自动记进知识库与观看记录）。 */
+  /** B 站字幕与分镜，抖音单条公开视频抽帧。 */
   watchVideo: 'companion_watch_video',
 } as const
 
@@ -204,9 +204,9 @@ export function parseWatchVideoToolArgs(raw: unknown): WatchVideoToolArgsResult 
   const input = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
     ? raw as Record<string, unknown> : {}
   const rawTarget = input['target']
-  if (typeof rawTarget !== 'string') return { ok: false, reason: 'target 必须是字符串（B 站 BV 号或视频链接）' }
+  if (typeof rawTarget !== 'string') return { ok: false, reason: 'target 必须是视频链接、BV 号或抖音待看关键词' }
   const target = rawTarget.trim()
-  if (target === '') return { ok: false, reason: '请提供 B 站 BV 号或视频链接' }
+  if (target === '') return { ok: false, reason: '请提供 B 站 BV 号、视频链接或抖音待看关键词' }
   if (target.length > MAX_WATCH_VIDEO_TARGET_LENGTH) {
     return { ok: false, reason: `target 不能超过 ${String(MAX_WATCH_VIDEO_TARGET_LENGTH)} 个字符` }
   }
@@ -1658,14 +1658,14 @@ export function installCompanionTools(ctx: Context, options: CompanionToolsOptio
         defineTool({
           name: COMPANION_TOOL_NAMES.watchVideo,
           description:
-            '认真看完一个 B 站视频并总结内容（有完整字幕就优先读字幕总结，没有完整字幕就调用独立视觉模型看官方关键帧画面总结），' +
-            '同时把总结好的内容沉淀进知识库长期记忆。默认**不**写 B 站观看历史；只有用户明确要求记进度时，' +
-            '才把 recordWatch=true 打开（这会写进已登录账号的观看历史）。' +
-            '参数 target 填 BV 号（如 BV1xx...）或 B 站视频链接（不超过 300 字符）；多 P 视频用 page 指定分 P。',
+            '检查或理解 B 站视频和抖音公开视频。可用独立视频模型分析抖音分享短链或视频链接的关键帧。' +
+            '主人追问以前分享的抖音视频时，target 填「抖音:标题关键词」或「抖音:最近」，优先读取实际记录，失败的链接可重新分析。' +
+            '只描述已核实的内容，抽帧仅代表单条视频的部分画面，不能声称看完整个系列。' +
+            'B 站支持 BV 号和视频链接，多 P 用 page 指定。只有用户明确要求上报 B 站进度时才传 recordWatch=true。',
           parameters: {
             target: {
               type: 'string', required: true,
-              description: 'B 站 BV 号或视频链接，最多 300 字符（不接受空串）',
+              description: '抖音公开视频链接、分享短链、抖音:关键词、抖音:最近，或 B 站 BV 号及视频链接。最多 300 字符。',
             },
             recordWatch: {
               type: 'boolean', default: false,

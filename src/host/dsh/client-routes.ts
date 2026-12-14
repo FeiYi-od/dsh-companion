@@ -565,6 +565,7 @@ export interface WatchQueueView {
 
 /** `POST /sharing/watch-queue/add` 的入参。 */
 export interface WatchQueueAddInput {
+  readonly retryId?: string
   readonly text?: string
   readonly url?: string
   readonly note?: string
@@ -1679,6 +1680,7 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
     String((request.body as { path?: unknown } | undefined)?.path ?? '').startsWith('/login/')
   const activitySite = request.path === PANEL_ROUTES.zhihuProxy ? 'zhihu' : request.path === PANEL_ROUTES.douyinProxy ? 'douyin' : undefined
   const ownerOnly = !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
+    (request.path === PANEL_ROUTES.sharingWatchQueueAdd && (request.body as { retryId?: unknown } | undefined)?.retryId !== undefined) ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||
     isOwnerSettingsWrite(request.path) || request.path === PANEL_ROUTES.platformsPluginsInstallation || request.path === PANEL_ROUTES.platformsPluginsDownload
   if (ownerOnly && !(authz.role === 'owner' && (
@@ -2573,6 +2575,13 @@ async function dispatchPanelRequest(
           return errorBody(400, 'INVALID_ARGUMENT', '请求体须为 JSON 对象')
         }
         const fields = (raw ?? {}) as Record<string, unknown>
+        if (fields['retryId'] !== undefined) {
+          const retryId = fields['retryId']
+          if (Object.keys(fields).length !== 1 || typeof retryId !== 'string' || !/^[a-zA-Z0-9_-]{1,96}$/u.test(retryId)) {
+            return errorBody(400, 'INVALID_ARGUMENT', '请指定一个要重试的待看项')
+          }
+          return fromResult(await withTimeout(deps.api.sharing.watchQueueAdd({ retryId }), timeoutMs))
+        }
         const text = fields['text']
         const url = fields['url']
         const note = fields['note']

@@ -470,6 +470,7 @@ export interface WatchQueueViewModel {
 }
 
 export interface WatchQueueAddPayload {
+  readonly retryId?: string
   readonly text?: string
   readonly url?: string
   readonly note?: string

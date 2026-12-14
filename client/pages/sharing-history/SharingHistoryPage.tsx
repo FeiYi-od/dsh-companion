@@ -77,7 +77,7 @@ function watchStatusBadge(item: WatchQueueItemModel): { readonly label: string; 
       tone: 'info',
     },
     watching: { label: '正在观看', tone: 'info' },
-    watched: { label: '已看完', tone: 'ready' },
+    watched: { label: item.platform === 'douyin' ? '已分析' : '已看完', tone: 'ready' },
     failed: { label: '拉取失败', tone: 'error' },
   }
   return map[item.status] ?? { label: item.status, tone: 'empty' }
@@ -118,6 +118,8 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
   const [noteText, setNoteText] = useState('')
   const [isDragging, setIsDragging] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const [retrying, setRetrying] = useState(false)
   const [removingId, setRemovingId] = useState<string | undefined>(undefined)
   const [feedback, setFeedback] = useState<{ readonly tone: 'ok' | 'error'; readonly text: string } | undefined>(undefined)
 
@@ -143,7 +145,26 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
     return () => {
       cancelled = true
     }
-  }, [api, refreshToken])
+  }, [api, refreshToken, revision])
+
+  useEffect(() => {
+    if (!queue?.items.some(item => item.platform === 'douyin' && item.status === 'watching') || queueError) return
+    const timer = setTimeout(() => setRevision(n => n + 1), 3500)
+    return () => clearTimeout(timer)
+  }, [queue, queueError])
+
+  async function retry(queueId: string) {
+    if (retrying || !api?.addSharingWatchLink) return
+    setRetrying(true)
+    setFeedback(undefined)
+    try {
+      setQueue(await api.addSharingWatchLink({ retryId: queueId }))
+    } catch (error) {
+      setFeedback({ tone: 'error', text: formatError(error, '重试失败，请刷新后再试。') })
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   async function submitLink(rawText: string, rawNote: string) {
     const trimmedText = rawText.trim()
@@ -331,13 +352,17 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
                       )
                     ) : null}
                     {item.senderNote ? <p className="dshc-watch-item__note">附言：{item.senderNote}</p> : null}
-                    {item.summary ? <p className="dshc-watch-item__summary">看完摘要：{item.summary}</p> : null}
+                    {item.summary ? <p className="dshc-watch-item__summary">{item.summary}</p> : null}
                     {item.status === 'failed' && item.errorReason ? (
                       <p className="dshc-watch-item__error">原因：{item.errorReason}</p>
                     ) : null}
                   </div>
                   <div className="dshc-watch-item__actions">
                     <span className={`dshc-badge dshc-badge--${badge.tone}`}>{badge.label}</span>
+                    {item.platform === 'douyin' && item.status === 'failed' && api?.addSharingWatchLink ? (
+                      <Button size="sm" variant="secondary" disabled={retrying || queueLoading || submitting || !!removingId}
+                        onClick={() => { void retry(item.queueId) }}>重新分析</Button>
+                    ) : null}
                     {api?.removeSharingWatchLink ? (
                       <Button
                         size="sm"
