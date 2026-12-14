@@ -8,7 +8,8 @@ type Site = 'zhihu' | 'douyin'
 type Activity = { title: string; url: string; source: string; at: string }
 type Mark = Activity & { kind: 'like' | 'save'; actor: 'agent' | 'owner' }
 type Library = { history: Activity[]; marks: Mark[]; auto: boolean }
-type RecordItem = { kind: string; who?: string; text: string; at: string; ok?: boolean }
+type RecordItem = { kind: string; who?: string; text: string; at: string; ok?: boolean; reason?: string }
+const upgradeRejected = (item?: RecordItem) => item?.ok === false && /check=10509\b/u.test(item.reason ?? '')
 type Account = { uid?: string; uname?: string; loggedIn: boolean; relay?: boolean }
 type Config = Record<string, boolean>
 type Stats = { today: { inbound: number; outbound: number; failed: number }; config: Config }
@@ -123,6 +124,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
     tab === '评论记录' ? r.kind === 'comment' : tab === '点赞' ? r.kind === 'like' :
       tab === '收藏' ? r.kind === 'favorite' : r.kind === 'history').sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   const chat = tab === '最近对话' || tab === '评论记录'
+  const latestDmSend = dy ? records?.find(r => r.kind === 'dm' && typeof r.ok === 'boolean') : undefined
   const saved = (url: string, kind: string) => marks.some(m => m.url === url && m.kind === kind)
   const content = <div className="dshc-activity" data-site={site}>
     {dy ? <ChannelSection title="抖音账号" hint={account?.loggedIn ? account.uname || '已登录' : '扫码后可使用私信与群聊'}
@@ -151,6 +153,9 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
           hint="读完感兴趣的内容后在本地点赞，有较完整摘要时一并收藏。不会操作平台账号。"
           onChange={enabled => change('auto', enabled)} /> : null}
       </div>
+      {dy && account?.loggedIn && upgradeRejected(latestDmSend) ? (
+        <p role="status" className="dshc-read__meta">最近一次私信回发被抖音拒绝（10509）。接入组件需要适配新版抖音聊天，已收到的私信可在「最近对话」查看。</p>
+      ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </ChannelSection>
     <ChannelSection title={name + '活动'} hint="角色记录与平台收发分开显示"
@@ -179,7 +184,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
         <p className="dshc-read__meta">{!chat || (dy && tab === '评论记录') ?
           '当前通道未提供账号的' + tab + '历史。' : '暂无近期' + (tab === '最近对话' ? '对话' : '评论') + '。'}</p> : null}
       {platform.slice(0, limit).map((item, i) => <div key={item.at + i} className="dshc-activity__line">
-        <div><small>{item.ok === true ? '已发出' : item.ok === false ? '发送失败' : item.who || '收到'} · {date(item.at)}
+        <div><small>{item.ok === true ? '已发出' : dy && upgradeRejected(item) ? '未发出 · 抖音要求升级（10509）' : item.ok === false ? '发送失败' : item.who || '收到'} · {date(item.at)}
           {item.kind === 'group' ? ' · 群聊' : ''}</small>{item.text}</div>
       </div>)}
       {Math.max(platform.length, local.length) > limit ? <Button size="sm" variant="ghost" onClick={() => setLimit(n => n + 12)}>查看更多</Button> : null}

@@ -23,6 +23,8 @@ import { fail, ok } from '../memory/result.ts'
 
 /** 平台会话绑定的入参。 */
 export interface PlatformSessionEnsureInput {
+  /** Only from the authenticated Bilibili ingress, never inferred from a conversation string. */
+  readonly verifiedBilibiliSender?: string
   readonly platform: string
   readonly endpointId: string
   /** 会话键，例如 `snowluma:private:100000001`。 */
@@ -159,6 +161,15 @@ export function createPlatformSessionMap(
           .prepare('select dsh_session_id from platform_session where conversation = ?')
           .get(input.conversation) as { dsh_session_id: string } | undefined
         if (existing !== undefined) {
+          const sender = input.verifiedBilibiliSender
+          const verifiedDm = input.platform === 'bilibili' && input.kind === 'private' &&
+            sender !== undefined && /^[1-9]\d{0,19}$/u.test(sender) && input.conversation === 'bilibili:dm:' + sender &&
+            /^bilibili-[1-9]\d{0,19}$/u.test(input.endpointId)
+          if (verifiedDm) {
+            // Old releases hard-coded "qq" for Bilibili. Keep the same session and contact.
+            db.prepare("update platform_session set platform = 'bilibili', endpoint_id = ? " +
+              "where conversation = ? and kind = 'private' and platform = 'qq'").run(input.endpointId, input.conversation)
+          }
           db.prepare('update platform_session set last_seen_at = ? where conversation = ?').run(at, input.conversation)
           return ok({ dshSessionId: existing.dsh_session_id, created: false })
         }

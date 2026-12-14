@@ -14864,6 +14864,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       if (input.deferredReason === undefined && !recallSignal?.aborted) noteInboundChat(inbound)
       rotateFormerOwnerSession()
       const ensured = platformSessionMap.ensure({
+        ...(trustedPlatform && input.platform === 'bilibili' ? { verifiedBilibiliSender: input.senderId } : {}),
         platform: input.platform,
         endpointId: input.endpointId,
         conversation: input.conversation,
