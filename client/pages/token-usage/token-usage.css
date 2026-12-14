@@ -127,13 +127,50 @@
   font-weight: var(--dshc-fw-medium);
 }
 
-.dshc-token-usage__model-cell {
+.dshc-token-usage__identity {
   display: flex;
   flex-direction: column;
   gap: var(--dshc-s-1);
   min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.dshc-token-usage__table .dshc-token-usage__identity {
+  max-inline-size: 16rem;
+  min-inline-size: 8rem;
+}
+
+.dshc-token-usage__warning {
+  color: var(--dshc-fg-1);
+  font-size: var(--dshc-fs-13);
+  border-inline-start: 3px solid var(--dshc-bd-accent);
+  padding-inline-start: var(--dshc-s-2);
+}
+
+.dshc-token-usage__prices {
+  font-size: var(--dshc-fs-13);
+  overflow-wrap: anywhere;
+}
+
+.dshc-token-usage__prices summary {
+  cursor: pointer;
+  padding-block: var(--dshc-s-2);
+  font-weight: var(--dshc-fw-medium);
+}
+
+.dshc-token-usage__price {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dshc-s-1) var(--dshc-s-3);
+  padding-block: var(--dshc-s-2);
+  border-block-start: 1px solid var(--dshc-bd-hairline);
+  font-variant-numeric: tabular-nums;
+}
+
+.dshc-token-usage__price span:last-child {
+  margin-inline-start: auto;
+  color: var(--dshc-fg-2);
 }
 
 .dshc-token-usage__provider {
@@ -198,8 +235,7 @@
   min-inline-size: 0;
 }
 
-.dshc-token-usage__card-head > .dshc-token-usage__provider,
-.dshc-token-usage__card-head > .dshc-token-usage__model {
+.dshc-token-usage__card-head > .dshc-token-usage__identity {
   min-inline-size: 0;
   flex: 1 1 8rem;
 }
@@ -254,7 +290,7 @@
  * 不如按卡片纵排。两套 DOM 同源（modelMetrics），数字不会两处对不上；
  * `display: none` 的子树不进可访问性树，读屏只会读到当前可见的那一套。
  */
-@container dshc-token-usage (max-width: 879px) {
+@container dshc-token-usage (max-width: 1159px) {
   .dshc-token-usage__table-wrap {
     display: none;
   }

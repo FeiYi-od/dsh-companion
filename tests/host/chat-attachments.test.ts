@@ -8,7 +8,7 @@ import { MAX_INPUT_BYTES } from '../../src/core/format/chat-document.ts'
 import type { GenerateOptions, ImageBlock, LlmModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { createChatAttachments, renderAttachmentContext, type ChatAttachmentStore } from '../../src/host/dsh/chat-attachments.ts'
 import { createStickerVisionTagger } from '../../src/host/dsh/sticker-vision-tagger.ts'
-import { createModelRouteStore, CUSTOM_PROVIDER } from '../../src/host/dsh/model-routing.ts'
+import { createModelRouteStore, CUSTOM_PROVIDER, watchSummaryRoutes } from '../../src/host/dsh/model-routing.ts'
 import { readOneBotAttachment, readOneBotAttachmentDetailed } from '../../src/channels/onebot11/inbound-attachment.ts'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XJ2sAAAAASUVORK5CYII=', 'base64')
@@ -79,6 +79,34 @@ test('native vision routes ordinary images and OCR with independent output budge
   assert.deepEqual(second.messages[0]?.content, [
     { type: 'text', text: '请逐行转录图中的表格' }, { type: 'image', attachment: fixture.image },
   ])
+})
+
+test('video frames, subtitles and captions use only their designated chain, leaving photos, OCR and web pages independent', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dshc-video-routes-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const routes = createModelRouteStore(dir)
+  const pick = (model: string) => ({ provider: 'fixture-native', model })
+  const video = { ...pick('movie'), maxTokens: 1700, timeoutMs: 18000, fallbacks: [pick('backup')] }
+  routes.write({ video })
+  assert.equal(routes.selectDefault(), undefined)
+  const legacy = { chat: pick('chat'), vision: pick('photo'), visionDetail: pick('ocr') }
+  routes.write({ ...legacy, video })
+  assert.deepEqual(watchSummaryRoutes(routes, 'video').map(r => [r.model, r.maxTokens, r.timeoutMs]),
+    [['movie', 1700, 18000], ['backup', 1700, 18000]])
+  assert.deepEqual(watchSummaryRoutes(routes, 'web').map(r => r.model), ['chat'])
+  const fixture = nativeVisionFixture({ incomplete: 'movie' })
+  const service = createChatAttachments({
+    route: () => routes.select('vision'), detailedRoute: () => routes.select('visionDetail'),
+    videoRoute: () => routes.select('video'), llm: () => fixture.llm, store: () => fixture.store,
+  })
+  const frame = { bytes: png, prompt: '概括关键帧' }
+  assert.equal(await service.describeVideoFrame(frame), '图片输出:backup')
+  assert.equal((await service.inspect({ name: 'test.png', bytes: png }, '图片上是什么？')).content, '图片输出:photo')
+  assert.equal((await service.inspect({ name: 'test.png', bytes: png }, '逐行转录表格')).content, '图片输出:ocr')
+  routes.write(legacy)
+  assert.equal(await service.describeVideoFrame(frame), '图片输出:ocr')
+  assert.deepEqual(watchSummaryRoutes(routes, 'video').map(r => r.model), ['chat'])
+  assert.deepEqual(fixture.requests.map(r => r.model), ['movie', 'backup', 'photo', 'ocr', 'ocr'])
 })
 
 test('native vision fallback skips text-only models and reuses a saved image after incomplete output', async () => {

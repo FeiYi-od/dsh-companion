@@ -119,6 +119,11 @@ const TASKS: readonly {
     name: '精细识图',
     purpose: '用于小字、表格、扫描件和逐行转录。未配置时沿用图片识别模型。',
   },
+  {
+    id: 'video',
+    name: '视频理解',
+    purpose: '看视频时优先总结字幕和文案。没有字幕时可分析关键帧或封面，请选择支持图片输入的模型。留空沿用原有的文字和识图设置。',
+  },
 ]
 
 const DEFAULT_ATTEMPTS = 5
@@ -331,7 +336,7 @@ export function ModelSettingsPage(): JSX.Element {
   return (
     <PageShell
       title="模型选择"
-      purpose="为对话、写作、记忆与识图搭配趁手的模型。"
+      purpose="分别设置对话、写作、记忆、识图和视频理解模型。"
       dataSource=""
       ready={loaded}
     >
@@ -349,11 +354,12 @@ export function ModelSettingsPage(): JSX.Element {
         const timeoutSec = Math.round((policy?.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)
         const fallbacks = policy?.fallbacks ?? []
         const isCustom = policy?.provider === CUSTOM_PROVIDER
-        const isVision = task.id === 'vision' || task.id === 'visionDetail'
+        const isVision = task.id === 'vision' || task.id === 'visionDetail' || task.id === 'video'
         const isWriting = task.id === 'writing'
         const supportsCustom = task.id === 'memory' || isWriting || isVision
         const legacy = isWriting ? routes.life : undefined
-        const placeholder = isVision ? '（关闭独立图片识别）' :
+        const placeholder = task.id === 'video' ? '（沿用原有文字和识图设置）' :
+          task.id === 'visionDetail' ? '（沿用图片识别模型）' : isVision ? '（关闭独立图片识别）' :
           isWriting ? (legacy === undefined ? '（尚未设置写作模型）' : `（沿用旧日记模型 ${legacy.model}）`) : undefined
 
         return (

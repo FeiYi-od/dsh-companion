@@ -69,6 +69,7 @@ export function createChatAttachments(options: {
   readonly route: () => ModelRoutePolicy | undefined
   readonly comicLearning?: () => boolean
   readonly detailedRoute?: () => ModelRoutePolicy | undefined
+  readonly videoRoute?: () => ModelRoutePolicy | undefined
   readonly store: () => ChatAttachmentStore | undefined
   readonly llm: () => VisionLlm | undefined
   readonly usage?: CustomUsageObserver
@@ -82,12 +83,10 @@ export function createChatAttachments(options: {
   ) {
     const sticker = mode === true || mode === 'sticker'
     const video = mode === 'video'
-    /*
-     * 视频帧优先走 visionDetail；但**不能**因为配了 visionDetail 就永远不看 vision。
-     * 主路由超时、报错或返回空文本时必须真正落到次路由 —— 这是 P2 的跨路由兜底。
-     */
-    const detailed = (video || (!sticker && DETAIL_REQUEST.test(question))) ? options.detailedRoute?.() : undefined
-    const base = options.route()
+    // An explicit video policy owns its fallback list. Without it, keep the original detail → daily chain.
+    const dedicated = video ? options.videoRoute?.() : undefined
+    const detailed = !dedicated && (video || (!sticker && DETAIL_REQUEST.test(question))) ? options.detailedRoute?.() : undefined
+    const base = dedicated ?? options.route()
     const primary = detailed ?? base
     if (primary === undefined) return { status: '请在陪伴空间的「模型选择」配置图片识别模型' }
     const groups = detailed === undefined || base === undefined || detailed === base ? [primary] : [primary, base]

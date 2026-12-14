@@ -15,7 +15,12 @@ import { call, PanelApiError, type AnyTransport } from './transport.ts'
 
 export type TokenUsageDays = 1 | 7 | 30
 
-export type PriceSource = 'mistral-list' | 'opencode-reference' | 'configured'
+export type PriceSource = 'mistral-list' | 'opencode-reference' | 'deepseek-peak' | 'configured'
+type VisionRole = 'vision' | 'visionDetail' | 'video'
+
+function isRate(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
 
 export interface TokenUsageModel {
   readonly provider: string
@@ -30,6 +35,9 @@ export interface TokenUsageModel {
   readonly cacheKnownInputTokens: number
   readonly estimatedUsd: number | null
   readonly priceSource: PriceSource | null
+  readonly rates?: { input: number; output: number; cacheRead: number; cacheWrite?: number }
+  readonly visionRoles?: readonly VisionRole[]
+  readonly imageInput?: 'supported' | 'skipped' | 'unknown'
 }
 
 export interface TokenUsageSnapshot {
@@ -49,7 +57,7 @@ const NUMBER_FIELDS = [
   'cacheKnownInputTokens',
 ] as const satisfies ReadonlyArray<keyof TokenUsageModel>
 
-const PRICE_SOURCES: readonly PriceSource[] = ['mistral-list', 'opencode-reference', 'configured']
+const PRICE_SOURCES: readonly PriceSource[] = ['mistral-list', 'opencode-reference', 'deepseek-peak', 'configured']
 
 /**
  * 逐项校验：数值字段必须都是有限数。
@@ -89,9 +97,20 @@ export function parseTokenUsage(raw: unknown): TokenUsageSnapshot {
     if (priceSource !== null && !PRICE_SOURCES.includes(priceSource as PriceSource)) {
       throw new PanelApiError('BACKEND_ERROR', `模型用量「${item.provider}/${item.model}」的价格来源无法识别。`)
     }
+    const roles = Array.isArray(item.visionRoles)
+      ? item.visionRoles.filter((role): role is VisionRole => role === 'vision' || role === 'visionDetail' || role === 'video') : []
+    const imageInput = item.imageInput
+    const rates = item.rates as Record<string, unknown> | undefined
+    const price = rates && isRate(rates.input) && isRate(rates.output) && isRate(rates.cacheRead) &&
+      (rates.cacheWrite === undefined || isRate(rates.cacheWrite))
+      ? { input: rates.input, output: rates.output, cacheRead: rates.cacheRead,
+        ...(rates.cacheWrite === undefined ? {} : { cacheWrite: rates.cacheWrite }) } : undefined
     return {
       provider: item.provider,
       model: item.model,
+      ...(roles.length ? { visionRoles: roles } : {}),
+      ...(imageInput === 'supported' || imageInput === 'skipped' || imageInput === 'unknown' ? { imageInput } : {}),
+      ...(price ? { rates: price } : {}),
       ...counts,
       estimatedUsd: estimatedUsd as number | null,
       priceSource: priceSource as PriceSource | null,

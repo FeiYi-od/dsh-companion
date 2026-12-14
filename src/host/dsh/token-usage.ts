@@ -24,6 +24,11 @@ function validCount(count: unknown): count is number {
   return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
 }
 
+export function validUsageModel(provider: string, model: string) {
+  return /^[\w.-]{1,96}$/u.test(provider) && model.length > 0 && model.length <= 256 &&
+    !/[\u0000-\u001f\u007f]|:\/\//u.test(model)
+}
+
 function normalize(usage: TokenUsage | undefined) {
   if (usage === undefined || usage === null || !validCount(usage.inputTokens) || !validCount(usage.outputTokens)) return undefined
   if (usage.cacheReadTokens !== undefined && !validCount(usage.cacheReadTokens)) return undefined
@@ -78,8 +83,7 @@ export function createTokenUsageStore(db: DatabaseSync, now: () => number = Date
   `)
   return {
     record(provider, model, usage) {
-      if (!/^[\w.-]{1,96}$/u.test(provider) || model.length === 0 || model.length > 256 ||
-        /[\u0000-\u001f\u007f]|:\/\//u.test(model)) return
+      if (!validUsageModel(provider, model)) return
       const counts = normalize(usage)
       insert.run(utcDay(now()), provider, model, counts === undefined ? 0 : 1,
         counts?.input ?? 0, counts?.output ?? 0, counts?.read ?? 0,

@@ -2,6 +2,13 @@
 
 DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界观、生活日程、忙碌期间延后收件、日记、记忆图谱、知识库、创作、QQ/微信原生表情包双端联动、Emoji 克制与自定义下载/工作区 GB 配额管理。支持 QQ OneBot v11（NapCat / SnowLuma）以及其他可配置的渠道适配器。
 
+## m139 更新
+
+- 模型选择新增独立的「视频理解」项。字幕、视频文案、关键帧和封面共用这一配置，可以指定备用模型。留空沿用原有流程，普通网页和聊天图片继续按各自设置处理。
+- 模型用量显示当前的图片识别和精细识图配置。即使本期没有请求，也能看到模型和参考单价。宿主目录没有声明图片输入时会提示识图跳过，刷新用量不会发起推理。
+- 同一服务商和模型共用一行，按实际调用归属统计。已调用但服务商没有返回用量的请求单独提示。
+- 参考价按美元每百万 Token 展示，支持 [OpenCode Go](https://models.opencode.ai/providers/opencode-go/) 的 Qwen3.8 Flash、Hy4 Preview、Hy4、Hy4 Flash、MiMo-V2.6-Flash 和 DeepSeek V4.1 Flash，以及 [DeepSeek 官方](https://api-docs.deepseek.com/quick_start/pricing/) 的 deepseek-flash。日汇总无法还原峰谷时段，两个 DeepSeek Flash 使用峰时参考价。自定义价目仍优先，套餐实际扣费请查渠道账单。
+
 ## m138 更新
 
 - 抖音和知乎新增统一的管理视图，提供消息开关、近期收发、评论、已读内容和本地点赞收藏。可在浏览器中临时查看按示例整理的 JSON 记录。标记不会操作平台账号。

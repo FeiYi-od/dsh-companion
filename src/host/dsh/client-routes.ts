@@ -1741,7 +1741,7 @@ async function dispatchPanelRequest(
         const days = query.days ?? '7'
         if (days !== '1' && days !== '7' && days !== '30') return errorBody(400, 'INVALID_ARGUMENT', '用量周期只能选 1、7 或 30 天')
         if (deps.api.tokenUsage === undefined) return errorBody(501, 'UNSUPPORTED_CAPABILITY', '模型用量未装配')
-        return { status: 200, body: { data: deps.api.tokenUsage(Number(days)) } }
+        return { status: 200, body: { data: await deps.api.tokenUsage(Number(days)) }, headers: { 'cache-control': 'no-store' } }
       }
       case PANEL_ROUTES.versionStatus:
       case PANEL_ROUTES.versionApply: {

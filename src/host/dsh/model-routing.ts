@@ -42,12 +42,13 @@ import { normalizeCustomBaseUrl } from './model-custom.ts'
  * life       旧版日记配置，保留兼容
  * proactive  主动说话 —— 要像人、要克制
  * vision     看用户发来的图片 —— 只处理图像，不参与文字聊天
+ * video      视频字幕、文案、关键帧和封面
  * ```
  * 加 `default` 是为了让用户只配一次就能覆盖没单独配的用途。
  *
- * `vision` 和 `writing` 只能由各自的功能选用。
+ * 图片、视频和写作路由只能由各自的功能选用。
  */
-export const MODEL_TASKS = ['chat', 'memory', 'life', 'proactive', 'vision', 'visionDetail', 'writing'] as const
+export const MODEL_TASKS = ['chat', 'memory', 'life', 'proactive', 'vision', 'visionDetail', 'video', 'writing'] as const
 export type ModelTask = (typeof MODEL_TASKS)[number]
 
 /** 一条 provider/model 对。 */
@@ -333,6 +334,24 @@ export interface ModelRouteStore {
    * 只配置视觉或写作时返回 `undefined`，让聊天继续使用宿主默认。
    */
   selectDefault(): ModelRoutePolicy | undefined
+}
+
+/** A configured video model and its own backups handle subtitles and captions.
+ * Web pages and installations without a video route keep the existing text chain. */
+export function watchSummaryRoutes(store: Pick<ModelRouteStore, 'select' | 'selectDefault'>, kind: 'video' | 'web') {
+  const video = kind === 'video' ? store.select('video') : undefined
+  if (video) return [video, ...(video.fallbacks ?? []).map(fallback => ({
+    ...fallback, timeoutMs: video.timeoutMs ?? 20_000, maxTokens: video.maxTokens ?? 0,
+  }))] as readonly ModelRoutePolicy[]
+  const life = store.select('life')
+  const routes: ModelRoutePolicy[] = []
+  for (const policy of [life, store.select('chat'), life ? undefined : store.selectDefault()]) {
+    if (!policy) continue
+    for (const candidate of [policy, ...(policy.fallbacks ?? [])]) {
+      if (!routes.some(r => r.provider === candidate.provider && r.model === candidate.model)) routes.push(candidate)
+    }
+  }
+  return routes
 }
 
 /** 本地文件位于插件数据目录；配置损坏时抛错，避免用户选的模型静默失效。 */
