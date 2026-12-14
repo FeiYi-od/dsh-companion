@@ -27,11 +27,15 @@ export type LifeRhythm = 'relaxed' | 'balanced' | 'rich'
 /** 合法节奏，按从松到满排列。 */
 const RHYTHMS: readonly LifeRhythm[] = ['relaxed', 'balanced', 'rich']
 
+/** 支持动态发现与兴趣亲和调度的在线浏览平台键。 */
+export const BROWSE_PLATFORM_KEYS = ['bilibili', 'zhihu', 'douyin', 'xiaoheihe', 'tieba'] as const
+export type BrowsePlatformKey = (typeof BROWSE_PLATFORM_KEYS)[number]
+
 /**
  * 休息时间内各活动的相对权重，0 表示停用。
  *
  * 前三个键是旧格式的必填项（旧 JSON 必须原样往返），
- * `zhihu` / `xiaoheihe` / `novel` 是 m103 新增的可选键：
+ * `zhihu` / `xiaoheihe` / `novel` / `douyin` / `tieba` 是后续扩展的可选键：
  * 旧设置没有它们时由 `resolveLeisureWeights` 补默认值，持久化格式保持不变。
  */
 export interface LeisureWeights {
@@ -39,7 +43,9 @@ export interface LeisureWeights {
   readonly news: number
   readonly offline: number
   readonly zhihu?: number
+  readonly douyin?: number
   readonly xiaoheihe?: number
+  readonly tieba?: number
   readonly novel?: number
 }
 
@@ -49,13 +55,15 @@ export const DEFAULT_LEISURE_WEIGHTS: LeisureWeights = Object.freeze({
   offline: 3,
 })
 
-/** 六个休闲活动的完整权重（解析可选键后使用）。 */
+/** 八个休闲活动的完整权重（解析可选键后使用）。 */
 export interface ResolvedLeisureWeights {
   readonly bilibili: number
   readonly news: number
   readonly offline: number
   readonly zhihu: number
+  readonly douyin: number
   readonly xiaoheihe: number
+  readonly tieba: number
   readonly novel: number
 }
 
@@ -65,7 +73,9 @@ export const EXTENDED_LEISURE_DEFAULTS: ResolvedLeisureWeights = Object.freeze({
   news: 5,
   offline: 3,
   zhihu: 4,
+  douyin: 5,
   xiaoheihe: 3,
+  tieba: 3,
   novel: 6,
 })
 
@@ -89,8 +99,12 @@ export interface LifeScheduleSettings {
   readonly leisureWeights?: LeisureWeights
   /** 是否安排知乎浏览（可选，缺省按权重决定）。 */
   readonly enableZhihuBrowsing?: boolean
+  /** 是否安排抖音浏览（可选，缺省按权重决定）。 */
+  readonly enableDouyinBrowsing?: boolean
   /** 是否安排小黑盒浏览（可选，缺省按权重决定）。 */
   readonly enableXiaoheiheBrowsing?: boolean
+  /** 是否安排贴吧浏览（可选，缺省按权重决定）。 */
+  readonly enableTiebaBrowsing?: boolean
   /** 是否安排小说阅读（可选，缺省按权重决定）。 */
   readonly enableNovelReading?: boolean
   /** 每次小说阅读连看几集（1–8）。 */
@@ -125,7 +139,9 @@ const REQUIRED_FIELD_NAMES = [
 const OPTIONAL_BOOLEAN_FIELD_NAMES = [
   'enableBilibiliBrowsing',
   'enableZhihuBrowsing',
+  'enableDouyinBrowsing',
   'enableXiaoheiheBrowsing',
+  'enableTiebaBrowsing',
   'enableNovelReading',
   // A7②（2026-11-19）：知识库经历 → 生活账本。缺省按 `true` 处理（见 `knowledgeToLifeEnabled`）。
   'knowledgeToLife',
@@ -144,7 +160,7 @@ const FIELD_NAMES: ReadonlySet<string> = new Set([
   'novelTopics',
 ])
 const LEISURE_REQUIRED_KEYS = ['bilibili', 'news', 'offline'] as const
-const LEISURE_OPTIONAL_KEYS = ['zhihu', 'xiaoheihe', 'novel'] as const
+const LEISURE_OPTIONAL_KEYS = ['zhihu', 'douyin', 'xiaoheihe', 'tieba', 'novel'] as const
 const LEISURE_KEYS = [...LEISURE_REQUIRED_KEYS, ...LEISURE_OPTIONAL_KEYS] as const
 const MAX_NOVEL_TOPICS = 6
 const MAX_NOVEL_TOPIC_LENGTH = 24
@@ -191,7 +207,9 @@ export function resolveLeisureWeights(weights?: LeisureWeights): ResolvedLeisure
     news: pick('news'),
     offline: pick('offline'),
     zhihu: pick('zhihu'),
+    douyin: pick('douyin'),
     xiaoheihe: pick('xiaoheihe'),
+    tieba: pick('tieba'),
     novel: pick('novel'),
   }
 }
@@ -201,14 +219,7 @@ function parseLeisureWeights(value: unknown): LeisureWeights | undefined {
     Object.keys(value).some((key) => !LEISURE_KEYS.some((known) => known === key))) return undefined
   const { bilibili, news, offline } = value
   if (!isLeisureWeight(bilibili) || !isLeisureWeight(news) || !isLeisureWeight(offline)) return undefined
-  const parsed: {
-    bilibili: number
-    news: number
-    offline: number
-    zhihu?: number
-    xiaoheihe?: number
-    novel?: number
-  } = { bilibili, news, offline }
+  const parsed: { -readonly [K in keyof LeisureWeights]: LeisureWeights[K] } = { bilibili, news, offline }
   for (const key of LEISURE_OPTIONAL_KEYS) {
     if (!hasOwn(value, key)) continue
     const weight = value[key]

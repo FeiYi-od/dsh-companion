@@ -117,8 +117,8 @@ import { replanRemainingDay, type ScheduleDisruptionEvent } from './core/life/dy
 import { activitiesInLocalDates } from './core/life/schedule-view.ts'
 import { buildRotatingWeek, periodFor } from './core/life/rotating-schedule.ts'
 import { createLifeScheduleSettingsStore } from './host/dsh/life-schedule-settings.ts'
-import type { LifeSchedulePreviewBlock, LifeScheduleSettings } from './core/life/generation-settings.ts'
-import { EXTENDED_LEISURE_DEFAULTS, knowledgeToLifeEnabled } from './core/life/generation-settings.ts'
+import type { LifeSchedulePreviewBlock, LifeScheduleSettings, BrowsePlatformKey } from './core/life/generation-settings.ts'
+import { BROWSE_PLATFORM_KEYS, EXTENDED_LEISURE_DEFAULTS, knowledgeToLifeEnabled } from './core/life/generation-settings.ts'
 import { createWorldDays } from './host/dsh/world-days.ts'
 import { createDailyStudy, type BrowsePages } from './host/dsh/daily-study.ts'
 import { discoveryShareCandidate, mentionsDiscovery, type DiscoveryShare } from './host/dsh/discovery-share.ts'
@@ -126,7 +126,8 @@ import { buildSharePersonaFromCharacter, composeProactiveSharePrompt, isRoboticS
 import { createSharedLinkInbox, extractSharedLinks, type SharedLinkPlatform, type WatchQueueItem } from './host/dsh/shared-link-inbox.ts'
 import { createBilibiliBrowse } from './host/dsh/bilibili-browse.ts'
 import { createRestNews } from './host/dsh/rest-news.ts'
-import { createXiaoheiheBrowse, createZhihuBrowse } from './host/dsh/platform-browse.ts'
+import { createDouyinBrowse, createTiebaBrowse, createXiaoheiheBrowse, createZhihuBrowse } from './host/dsh/platform-browse.ts'
+import { createPlatformInterestFocusStore } from './host/dsh/platform-interest-focus.ts'
 import { createNovelReader } from './host/dsh/novel-reader.ts'
 import { materialsFromDiscoveries, isStale } from './core/life/sharing/materials.ts'
 import { createPersonaAvatarStore, type PersonaAvatarInfo } from './host/dsh/persona-avatar.ts'
@@ -508,7 +509,10 @@ export interface CompanionInit {
   readonly browseBilibili?: ReturnType<typeof createBilibiliBrowse>
   readonly browseNews?: ReturnType<typeof createRestNews>
   readonly browseZhihu?: ReturnType<typeof createZhihuBrowse>
+  readonly browseDouyin?: ReturnType<typeof createDouyinBrowse>
   readonly browseXiaoheihe?: ReturnType<typeof createXiaoheiheBrowse>
+  readonly browseTieba?: ReturnType<typeof createTiebaBrowse>
+  readonly connectedBrowsePlatforms?: () => readonly BrowsePlatformKey[] | undefined
 
   /** 面板允许的 Origin 清单；空 = 拒绝一切带 Origin 的请求（fail-closed）。 */
 
@@ -1900,6 +1904,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   const saveProactiveShare = db.prepare(`insert into companion_proactive_share_setting(id, enabled) values (1, ?)
     on conflict(id) do update set enabled=excluded.enabled`)
   const watchQueue = createSharedLinkInbox(db)
+  const platformFocusStore = createPlatformInterestFocusStore(db)
   const watchQueueInFlight = new Set<string>()
   const watchQueueKeyPoints = new Map<string, readonly string[]>()
   const pendingWatchQueueHints = new Map<string, string>()
@@ -1954,6 +1959,13 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     search: searchPublic,
   })
   const bilibiliBrowseRuns = createScheduledBrowseRuns(db, 'bilibili', browseBilibili, async (items, meta) => {
+    const updatedFocus = platformFocusStore.recordProgress(
+      meta.identity,
+      'bilibili',
+      Date.parse(meta.atIso) || now(),
+      items.map((item) => item.title),
+    )
+    if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
     const understand = videoUnderstandingRef.current
     const archiver = contentArchiverRef.current
     if (archiver === undefined) return
@@ -2004,8 +2016,38 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     for (const item of items) platformActivity.observed(meta.identity, 'zhihu', {
       at: meta.atIso, title: item.title, url: item.url, summary: item.summary, source: '日程浏览',
     }, personaActivityTopics())
+    const updatedFocus = platformFocusStore.recordProgress(
+      meta.identity,
+      'zhihu',
+      Date.parse(meta.atIso) || now(),
+      items.map((item) => item.title),
+    )
+    if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
     return contentArchiverRef.current?.archiveBrowsedItems({
       kind: 'zhihu',
+      items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
+      observedAt: meta.atIso,
+    }).then(() => undefined)
+  })
+  const douyinPortEnv = Number(process.env['DSH_DOUYIN_PORT'])
+  const browseDouyin = init.browseDouyin ?? createDouyinBrowse({
+    search: searchPublic,
+    port: Number.isFinite(douyinPortEnv) && douyinPortEnv > 0 ? douyinPortEnv : 6732,
+    ...(process.env['DSH_DOUYIN_TOKEN']?.trim() ? { token: process.env['DSH_DOUYIN_TOKEN'].trim() } : {}),
+  })
+  const douyinBrowseRuns = createScheduledBrowseRuns(db, 'douyin', browseDouyin, (items, meta) => {
+    for (const item of items) platformActivity.observed(meta.identity, 'douyin', {
+      at: meta.atIso, title: item.title, url: item.url, summary: item.summary, source: '日程浏览',
+    }, personaActivityTopics())
+    const updatedFocus = platformFocusStore.recordProgress(
+      meta.identity,
+      'douyin',
+      Date.parse(meta.atIso) || now(),
+      items.map((item) => item.title),
+    )
+    if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
+    return contentArchiverRef.current?.archiveBrowsedItems({
+      kind: 'douyin',
       items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
       observedAt: meta.atIso,
     }).then(() => undefined)
@@ -2016,13 +2058,47 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     ...(process.env['DSH_XIAOHEIHE_TOKEN']?.trim() ? { token: process.env['DSH_XIAOHEIHE_TOKEN'].trim() } : {}),
   })
   const xiaoheiheBrowseRuns = createScheduledBrowseRuns(db, 'xiaoheihe', browseXiaoheihe, (items, meta) => {
+    const updatedFocus = platformFocusStore.recordProgress(
+      meta.identity,
+      'xiaoheihe',
+      Date.parse(meta.atIso) || now(),
+      items.map((item) => item.title),
+    )
+    if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
     return contentArchiverRef.current?.archiveBrowsedItems({
       kind: 'xiaoheihe',
       items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
       observedAt: meta.atIso,
     }).then(() => undefined)
   })
-  disposers.push(bilibiliBrowseRuns.dispose, newsBrowseRuns.dispose, zhihuBrowseRuns.dispose, xiaoheiheBrowseRuns.dispose)
+  const tiebaPortEnv = Number(process.env['DSH_TIEBA_PORT'])
+  const browseTieba = init.browseTieba ?? createTiebaBrowse({
+    search: searchPublic,
+    port: Number.isFinite(tiebaPortEnv) && tiebaPortEnv > 0 ? tiebaPortEnv : 6742,
+    ...(process.env['DSH_TIEBA_TOKEN']?.trim() ? { token: process.env['DSH_TIEBA_TOKEN'].trim() } : {}),
+  })
+  const tiebaBrowseRuns = createScheduledBrowseRuns(db, 'tieba', browseTieba, (items, meta) => {
+    const updatedFocus = platformFocusStore.recordProgress(
+      meta.identity,
+      'tieba',
+      Date.parse(meta.atIso) || now(),
+      items.map((item) => item.title),
+    )
+    if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
+    return contentArchiverRef.current?.archiveBrowsedItems({
+      kind: 'tieba',
+      items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
+      observedAt: meta.atIso,
+    }).then(() => undefined)
+  })
+  disposers.push(
+    bilibiliBrowseRuns.dispose,
+    newsBrowseRuns.dispose,
+    zhihuBrowseRuns.dispose,
+    douyinBrowseRuns.dispose,
+    xiaoheiheBrowseRuns.dispose,
+    tiebaBrowseRuns.dispose,
+  )
   /** 表情包（2026-11-09）：她自己收录的 + 用户传的（兼容旧本地索引）。 */
   const stickerStore = createStickerStore(dataDir)
 
@@ -3539,6 +3615,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   const weekSchedules = new Map<string, WeekSchedule>()
   const scheduleSettingsStore = createLifeScheduleSettingsStore(db)
   const scheduleIdentity = () => JSON.stringify(readPersonaIds())
+  const worldIdentity = () => JSON.stringify(readPersonaIds())
   const tomorrowForSchedule = () => dayKeyOf(now() + 86_400_000)
   const withLeisureDefaults = (settings: LifeScheduleSettings): LifeScheduleSettings => {
     const genre = genreOfWorldbook(init.worldbook ?? personaStore.readWorldbook())
@@ -3551,6 +3628,115 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   const scheduleSettingsAt = (date: string) => withLeisureDefaults(scheduleSettingsStore.readAt(scheduleIdentity(), date))
 
   let characterRaw: Record<string, unknown> | undefined
+
+  let douyinOnlineCached = false
+  let lastDouyinProbeAt = 0
+  let douyinProbeDisposed = false
+  let lastConnectedKey: string | undefined
+  let lastAffinityKey: string | undefined
+  disposers.push(() => { douyinProbeDisposed = true })
+
+  const updateDouyinCachedFromProbe = (st: Awaited<ReturnType<typeof probeDouyin>>): void => {
+    if (douyinProbeDisposed) return
+    const online = st?.loggedIn === true || st?.channelOnline === true
+    if (online !== douyinOnlineCached) {
+      douyinOnlineCached = online
+      if (init.connectedBrowsePlatforms === undefined && lastConnectedKey !== undefined) {
+        const collected: BrowsePlatformKey[] = []
+        if (bilibiliClientRef.current?.status()?.loggedIn === true) collected.push('bilibili')
+        if (zhihuClientRef.current?.status()?.loggedIn === true) collected.push('zhihu')
+        if (douyinClientRef.current?.status()?.loggedIn === true || douyinOnlineCached) collected.push('douyin')
+        if (xiaoheiheClientRef.current?.status()?.loggedIn === true) collected.push('xiaoheihe')
+        if (tiebaClientRef.current?.status()?.loggedIn === true) collected.push('tieba')
+        const nextKey = collected.join(',')
+        if (nextKey !== lastConnectedKey) {
+          lastConnectedKey = nextKey
+          weekSchedules.clear()
+        }
+      }
+    }
+  }
+
+  const refreshDouyinOnline = (nowMs: number): void => {
+    if (
+      init.connectedBrowsePlatforms !== undefined ||
+      init.enableOutbound === false ||
+      douyinProbeDisposed ||
+      nowMs - lastDouyinProbeAt < 60_000
+    ) {
+      return
+    }
+    lastDouyinProbeAt = nowMs
+    void probeDouyin()
+      .then((st) => { updateDouyinCachedFromProbe(st) })
+      .catch(() => {})
+  }
+
+  if (init.connectedBrowsePlatforms === undefined && init.enableOutbound !== false) {
+    refreshDouyinOnline(now())
+  }
+
+  const resolveConnectedBrowsePlatforms = (): readonly BrowsePlatformKey[] | undefined => {
+    let result: readonly BrowsePlatformKey[] | undefined
+    if (init.connectedBrowsePlatforms !== undefined) {
+      result = init.connectedBrowsePlatforms()
+    } else {
+      refreshDouyinOnline(now())
+      const collected: BrowsePlatformKey[] = []
+      if (bilibiliClientRef.current?.status()?.loggedIn === true) collected.push('bilibili')
+      if (zhihuClientRef.current?.status()?.loggedIn === true) collected.push('zhihu')
+      if (douyinClientRef.current?.status()?.loggedIn === true || douyinOnlineCached) collected.push('douyin')
+      if (xiaoheiheClientRef.current?.status()?.loggedIn === true) collected.push('xiaoheihe')
+      if (tiebaClientRef.current?.status()?.loggedIn === true) collected.push('tieba')
+      result = collected.length > 0 ? collected : undefined
+    }
+    const nextKey = result === undefined ? '' : result.join(',')
+    if (lastConnectedKey !== undefined && nextKey !== lastConnectedKey) {
+      weekSchedules.clear()
+    }
+    lastConnectedKey = nextKey
+    return result
+  }
+
+  const readOpenLoopStatements = (): readonly string[] => {
+    const asObj = (v: unknown): Record<string, unknown> | undefined =>
+      typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
+    const card = asObj(characterRaw) ?? asObj(personaStore.readCharacter())
+    if (card === undefined) return []
+    const lm1 = asObj(card['lifeMaterial'])
+    const v2 = asObj(card['v2'])
+    const lm2 = asObj(v2?.['lifeMaterial'])
+    const rawLoops = [
+      ...(Array.isArray(lm1?.['openLoops']) ? lm1['openLoops'] : []),
+      ...(Array.isArray(lm2?.['openLoops']) ? lm2['openLoops'] : []),
+    ]
+    const seen = new Set<string>()
+    const statements: string[] = []
+    for (const entry of rawLoops) {
+      const statement = typeof entry === 'string'
+        ? entry.trim()
+        : typeof asObj(entry)?.['statement'] === 'string'
+          ? String(asObj(entry)!['statement']).trim()
+          : ''
+      if (statement !== '' && !seen.has(statement)) {
+        seen.add(statement)
+        statements.push(statement)
+      }
+    }
+    return statements
+  }
+
+  const currentPlatformAffinity = (nowMs: number) => {
+    const identity = worldIdentity()
+    const watchQueueItems = watchQueue.list(identity)
+    const openLoopStatements = readOpenLoopStatements()
+    return platformFocusStore.computeAffinity({
+      identity,
+      nowMs,
+      watchQueueItems,
+      openLoopStatements,
+    })
+  }
 
   /** 当前已安装到引擎里的周序号（`0` = 模板周）。 */
 
@@ -4768,6 +4954,13 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
         ].sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso)),
       }
     }
+    const connected = resolveConnectedBrowsePlatforms()
+    const affinity = currentPlatformAffinity(now())
+    const nextAffinityKey = JSON.stringify(affinity)
+    if (lastAffinityKey !== undefined && nextAffinityKey !== lastAffinityKey) {
+      weekSchedules.clear()
+    }
+    lastAffinityKey = nextAffinityKey
     const resident = draft === undefined ? weekSchedules.get(cacheKey) : undefined
     if (resident !== undefined) return resident
     const character = characterForTurn()
@@ -4799,6 +4992,8 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
         ...(generatedFromMs === undefined ? {} : { generatedFromMs }),
         skeletonOnly: true,
         ...(recentActivityTitles.length === 0 ? {} : { recentActivityTitles }),
+        ...(connected !== undefined ? { connectedBrowsePlatforms: connected } : {}),
+        ...(Object.keys(affinity).length > 0 ? { platformAffinity: affinity } : {}),
       }))
       return { day, variant: variants.get(key) }
     })
@@ -5110,7 +5305,6 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
   // -------------------------------------------------------------------------
 
   const dayRuns: { readonly dateIso: string; readonly planned: number; readonly ran: readonly { readonly summary?: string }[]; readonly skipped: readonly { readonly reason?: string }[]; readonly factsAdded: number; readonly bodyBefore: { readonly energy: number; readonly sleepDebtMin: number }; readonly bodyAfter: { readonly energy: number; readonly sleepDebtMin: number } }[] = []
-  const worldIdentity = () => JSON.stringify(readPersonaIds())
 
   function calendarBlocksAt(atMs: number) {
     const dates = [-86_400_000, 0, 86_400_000].map((offset) => localDateKeyOf(atMs + offset, offsetLabel))
@@ -5151,6 +5345,11 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
         for (const run of zhihuBrowseRuns.forDateRange(identity, start, localDateKeyOf(now(), offsetLabel))) {
           for (const item of run.items) watched.push({ title: item.title, url: item.url, at: run.atIso, source: '日程浏览' })
         }
+      } else if (site === 'douyin') {
+        const start = localDateKeyOf(now() - 90 * 86400_000, offsetLabel)
+        for (const run of douyinBrowseRuns.forDateRange(identity, start, localDateKeyOf(now(), offsetLabel))) {
+          for (const item of run.items) watched.push({ title: item.title, url: item.url, at: run.atIso, source: '日程浏览' })
+        }
       }
       return watched
     },
@@ -5159,12 +5358,19 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     { activity: 'news-browse', kind: 'news', label: '新闻', runs: newsBrowseRuns },
     { activity: 'bilibili-browse', kind: 'bilibili', label: 'B 站', runs: bilibiliBrowseRuns },
     { activity: 'zhihu-browse', kind: 'zhihu', label: '知乎', runs: zhihuBrowseRuns },
+    { activity: 'douyin-browse', kind: 'douyin', label: '抖音', runs: douyinBrowseRuns },
     { activity: 'xiaoheihe-browse', kind: 'xiaoheihe', label: '小黑盒', runs: xiaoheiheBrowseRuns },
+    { activity: 'tieba-browse', kind: 'tieba', label: '贴吧', runs: tiebaBrowseRuns },
   ] as const
   const canBrowse = (activity: string, settings: LifeScheduleSettings): boolean => {
-    if (activity === 'bilibili-browse') return settings.enableBilibiliBrowsing === true
+    const connected = resolveConnectedBrowsePlatforms()
+    if (activity === 'bilibili-browse') {
+      return settings.enableBilibiliBrowsing === true || (settings.enableBilibiliBrowsing !== false && connected?.includes('bilibili') === true)
+    }
     if (activity === 'zhihu-browse') return settings.enableZhihuBrowsing !== false
+    if (activity === 'douyin-browse') return settings.enableDouyinBrowsing !== false
     if (activity === 'xiaoheihe-browse') return settings.enableXiaoheiheBrowsing !== false
+    if (activity === 'tieba-browse') return settings.enableTiebaBrowsing !== false
     return activity === 'news-browse'
   }
 
@@ -5485,6 +5691,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
   const preferredPlatformForActivity = (kind: string, blockPlatform?: string): SharedLinkPlatform | undefined => {
     if (kind === 'bilibili-browse') return 'bilibili'
     if (kind === 'zhihu-browse') return 'zhihu'
+    if (kind === 'douyin-browse') return 'douyin'
     if (kind === 'news-browse') return 'web'
     if (kind === 'watch-shared-link' && blockPlatform) {
       if (blockPlatform === 'B 站' || blockPlatform === 'bilibili') return 'bilibili'
@@ -5498,7 +5705,18 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
   const startLeisureBrowsing = (dateKey: string, nowMs: number) => {
     if (lifeEngine === undefined || nowMs > now()) return
     const webAllowed = searchConfigStore.read().webReadEnabled !== false
-    const watchKinds = new Set(['bilibili-browse', 'news-browse', 'zhihu-browse', 'rest', 'leisure', 'offline-leisure', 'watch-shared-link'])
+    const watchKinds = new Set([
+      'bilibili-browse',
+      'news-browse',
+      'zhihu-browse',
+      'douyin-browse',
+      'xiaoheihe-browse',
+      'tieba-browse',
+      'rest',
+      'leisure',
+      'offline-leisure',
+      'watch-shared-link',
+    ])
     const dueSlots = (lifeEngine.schedule?.blocks ?? []).filter((block) => block.dateIso === dateKey &&
       (browseSources.some(({ activity }) => activity === block.activityKind) ||
         block.activityKind === 'novel-reading' ||
@@ -5543,8 +5761,12 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       const source = browseSources.find(({ activity }) => activity === slot.activityKind)
       if (source === undefined) continue
       const { runs, label } = source
+      const focusTopics = (BROWSE_PLATFORM_KEYS as readonly string[]).includes(source.kind)
+        ? platformFocusStore.activeTopicsFor(identity, source.kind as BrowsePlatformKey, nowMs)
+        : []
+      const runTopics = focusTopics.length > 0 ? [...new Set([...focusTopics, ...topics])] : topics
       void runs.run({
-        identity, dateKey, blockId: slot.blockId, nowMs, topics,
+        identity, dateKey, blockId: slot.blockId, nowMs, topics: runTopics,
       }).then((count) => {
         if (count === 0) log('warn', '[companion] ' + label + '浏览没有取得可读内容')
         else if (count !== undefined) log('info', '[companion] 已保存' + label + '浏览回执')
@@ -5791,7 +6013,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           title,
           url: entry.url,
           source: WATCH_PLATFORM_LABELS[entry.platform],
-          kind: entry.platform === 'bilibili' ? 'bilibili' : entry.platform === 'zhihu' ? 'zhihu' : 'news',
+          kind: entry.platform === 'bilibili' ? 'bilibili' : entry.platform === 'zhihu' ? 'zhihu' : entry.platform === 'douyin' ? 'douyin' : 'news',
           ...(entry.summary === undefined ? {} : { summary: entry.summary }),
           fromOwnerLink: true,
           ...(entry.senderNote === undefined ? {} : { ownerNote: entry.senderNote }),
@@ -8930,7 +9152,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       onError: (error) => log('warn', '[companion] 插件源配置读取失败：' + (error instanceof Error ? error.message : String(error))),
       status: async () => {
         const channels = {
-          douyin: await probeDouyin(),
+          douyin: await probeDouyin().then((st) => { updateDouyinCachedFromProbe(st); return st }),
           bilibili: bilibiliClientRef.current?.status(),
           wechat: wechatClientRef.current?.status(),
           zhihu: zhihuClientRef.current?.status(),
@@ -9769,7 +9991,9 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
             const videoCount = countRead(bilibiliBrowseRuns)
             const newsCount = countRead(newsBrowseRuns)
             const zhihuCount = countRead(zhihuBrowseRuns)
+            const douyinCount = countRead(douyinBrowseRuns)
             const xhhCount = countRead(xiaoheiheBrowseRuns)
+            const tiebaCount = countRead(tiebaBrowseRuns)
             const novelsToday = novelReader.forDateRange(worldIdentity(), date, date)
               .filter((entry) => Date.parse(entry.atIso) <= nowMs)
             const drafts = creativeRuns.forDateRange(worldIdentity(), date, date)
@@ -9779,7 +10003,9 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
               ...(drafts.length > 0 ? ['在留出的创作时段完成了一份可继续修改的作品。'] : []),
               ...(videoCount > 0 ? ['休息时翻了B站的公开列表，读了' + String(videoCount) + '条视频的标题和简介。'] : []),
               ...(zhihuCount > 0 ? ['刷知乎翻了' + String(zhihuCount) + '条感兴趣的话题讨论。'] : []),
+              ...(douyinCount > 0 ? ['刷抖音看了' + String(douyinCount) + '条短视频动态。'] : []),
               ...(xhhCount > 0 ? ['逛小黑盒看了' + String(xhhCount) + '条游戏动态。'] : []),
+              ...(tiebaCount > 0 ? ['逛贴吧翻了' + String(tiebaCount) + '条帖子讨论。'] : []),
               ...(newsCount > 0 ? ['休息时读了' + String(newsCount) + '篇公开新闻网页。'] : []),
               ...lifeEvents,
             ].slice(0, 8)
@@ -11379,8 +11605,10 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
                 : `小黑盒通道不可达：${xiaoheihe.lastError}`,
           }
 
+    const douyinProbe = await probeDouyin()
+    updateDouyinCachedFromProbe(douyinProbe)
     return {
-      items: buildPlatformStatuses(probe, bilibiliProbe, zhihuProbe, wechatProbe, xiaoheiheProbe, tiebaClientRef.current?.status(), await probeDouyin()),
+      items: buildPlatformStatuses(probe, bilibiliProbe, zhihuProbe, wechatProbe, xiaoheiheProbe, tiebaClientRef.current?.status(), douyinProbe),
       ...(init.deferredStatus === undefined ? {} : { delivery: init.deferredStatus() }),
     }
 
@@ -11842,7 +12070,9 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           const activities = [...ordinaryActivities, ...ambient, ...learning, ...writing, ...novelRows,
             ...browseRows(bilibiliBrowseRuns, 'bilibili-browse-result', '浏览了 B 站视频资料', '阅读了公开标题和简介'),
             ...browseRows(zhihuBrowseRuns, 'zhihu-browse-result', '刷了知乎话题讨论', '浏览了真实问答与讨论'),
+            ...browseRows(douyinBrowseRuns, 'douyin-browse-result', '刷了抖音短视频动态', '浏览了抖音短视频与热梗'),
             ...browseRows(xiaoheiheBrowseRuns, 'xiaoheihe-browse-result', '逛了小黑盒游戏动态', '浏览了游戏资讯与社区帖'),
+            ...browseRows(tiebaBrowseRuns, 'tieba-browse-result', '逛了百度贴吧帖子', '浏览了贴吧讨论帖'),
             ...browseRows(newsBrowseRuns, 'news-browse-result', '浏览了网页新闻', '阅读了公开报道'),
           ]
           const environment = personaStore.readWorldbook()?.environment as { weather?: { climateBand?: string } } | undefined
@@ -13593,7 +13823,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     const snapshot = async () => {
       const [qq, dy] = await Promise.all([
         init.platformProbe?.status().catch(() => undefined),
-        douyinClientRef.current ? probeDouyin() : undefined,
+        douyinClientRef.current ? probeDouyin().then((st) => { updateDouyinCachedFromProbe(st); return st }) : undefined,
       ])
       return {
         ...(qq ? { qq: { loggedIn: qq.kind === 'connected' } } : {}),
@@ -14698,6 +14928,15 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
         try {
           const msgNowMs = Number.isFinite(input.receivedAt) ? input.receivedAt : now()
           const rawUserText = (input.verifiedPlatform?.samples?.map((s) => s.text).join('\n') || input.text).trim()
+          if (rawUserText !== '') {
+            const focusIdentity = worldIdentity()
+            const prevFocusCount = platformFocusStore.listActive(focusIdentity, msgNowMs).length
+            const focusChanged = platformFocusStore.recordFromOwnerText(focusIdentity, rawUserText, msgNowMs)
+            const nextFocusCount = platformFocusStore.listActive(focusIdentity, msgNowMs).length
+            if (focusChanged.length > 0 || nextFocusCount !== prevFocusCount) {
+              weekSchedules.clear()
+            }
+          }
           const detectedLinks = extractSharedLinks(rawUserText)
           if (detectedLinks.length > 0) {
             const senderNote = rawUserText

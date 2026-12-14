@@ -1,12 +1,14 @@
 import type { DatabaseSync } from 'node:sqlite'
 
-export type ScheduledBrowseKind = 'bilibili' | 'news' | 'zhihu' | 'xiaoheihe'
+export type ScheduledBrowseKind = 'bilibili' | 'news' | 'zhihu' | 'douyin' | 'xiaoheihe' | 'tieba'
 
 const TABLES: Readonly<Record<ScheduledBrowseKind, string>> = {
   bilibili: 'companion_bilibili_browse',
   news: 'companion_news_browse',
   zhihu: 'companion_zhihu_browse',
+  douyin: 'companion_douyin_browse',
   xiaoheihe: 'companion_xiaoheihe_browse',
+  tieba: 'companion_tieba_browse',
 }
 
 export function createScheduledBrowseRuns<Item extends { readonly title: string; readonly url: string }>(

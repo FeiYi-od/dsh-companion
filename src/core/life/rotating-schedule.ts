@@ -2,7 +2,13 @@ import { makeRng } from './random.ts'
 import { creativeKindOf } from './creative-artifacts.ts'
 import { shiftWeekSchedule, weekScopedBlockId } from './schedule-view.ts'
 import { synthesizeWeek } from './schedule-synth.ts'
-import { resolveLeisureWeights, type LifeScheduleSettings, type ResolvedLeisureWeights } from './generation-settings.ts'
+import {
+  BROWSE_PLATFORM_KEYS,
+  resolveLeisureWeights,
+  type BrowsePlatformKey,
+  type LifeScheduleSettings,
+  type ResolvedLeisureWeights,
+} from './generation-settings.ts'
 import type { ScheduleBlock, WeekSchedule } from './schedule.ts'
 import { creativeBlockId, type CreativePlan, type CreativeProject } from './creative-plan.ts'
 import { isOpenAt, travelMinutesFrom } from '../world/spatial.ts'
@@ -210,19 +216,28 @@ function placeCreativeSessions(input: {
   })
 }
 
+export interface PlatformAffinityBoost {
+  readonly boost: number
+  readonly focusTopic?: string
+  readonly reason?: string
+}
+
 const leisureActivities = {
   bilibili: { kind: 'bilibili-browse', title: '刷一会儿 B 站', description: '翻翻感兴趣的视频', minMin: 15, maxMin: 20 },
   news: { kind: 'news-browse', title: '浏览网页新闻', description: '找几篇想读的新闻', minMin: 15, maxMin: 20 },
   offline: { kind: 'offline-leisure', title: '线下放松', description: '放下屏幕歇一会儿', minMin: 15, maxMin: 25 },
   zhihu: { kind: 'zhihu-browse', title: '刷一会儿知乎', description: '看看感兴趣的话题和回答', minMin: 15, maxMin: 20 },
+  douyin: { kind: 'douyin-browse', title: '刷一会儿抖音', description: '刷刷感兴趣的短视频和热梗', minMin: 15, maxMin: 25 },
   xiaoheihe: { kind: 'xiaoheihe-browse', title: '刷一会儿小黑盒', description: '逛逛游戏资讯和社区动态', minMin: 15, maxMin: 20 },
+  tieba: { kind: 'tieba-browse', title: '逛一会儿贴吧', description: '看看常逛贴吧的新帖和讨论', minMin: 15, maxMin: 20 },
   novel: { kind: 'novel-reading', title: '上网看几集小说', description: '接着追更书架上的 TXT 小说', minMin: 25, maxMin: 40 },
 } as const
 
 type LeisureKey = keyof typeof leisureActivities
-const LEISURE_KEYS: readonly LeisureKey[] = ['bilibili', 'news', 'offline', 'zhihu', 'xiaoheihe', 'novel']
+const LEISURE_KEYS: readonly LeisureKey[] = ['bilibili', 'news', 'offline', 'zhihu', 'douyin', 'xiaoheihe', 'tieba', 'novel']
 const LEGACY_LEISURE_KEYS: readonly LeisureKey[] = ['bilibili', 'news', 'offline']
 const EMPTY_LEISURE_EXCLUSION: ReadonlySet<LeisureKey> = new Set()
+const BROWSE_PLATFORM_SET: ReadonlySet<string> = new Set(BROWSE_PLATFORM_KEYS)
 
 interface LeisurePlacement {
   readonly block: ScheduleBlock
@@ -235,6 +250,7 @@ interface LeisureOptions {
   readonly slots: number
   readonly character: Record<string, unknown>
   readonly generation?: Partial<LifeScheduleSettings>
+  readonly platformAffinity?: Readonly<Partial<Record<BrowsePlatformKey, PlatformAffinityBoost>>>
 }
 
 function hasOwn(value: object, key: string): boolean {
@@ -306,6 +322,9 @@ function preferredPlacesForKey(key: LeisureKey, model: WorldModel, home: Place):
         /书房|图书|阅览|书店|自习|阅读|咖啡馆|书吧/u.test(place.name)))
       .sort((a, b) => a.travelMinFromHome - b.travelMinFromHome)
     return uniquePlaces([...quiet, home])
+  }
+  if (key === 'douyin' || key === 'tieba' || key === 'bilibili' || key === 'zhihu' || key === 'xiaoheihe' || key === 'news') {
+    return [home]
   }
   return [home]
 }
@@ -404,16 +423,22 @@ function leisureDetail(
   interestNames: readonly string[],
   novelTopics: readonly string[],
   chapters: number,
+  focusTopic = '',
 ): string {
   const placeName = place.name
   const hint = interestNames.filter((name) => name.length > 0).slice(0, 2).join('、')
+  const focusSuffix = focusTopic === '' ? '' : `，顺便接着追「${focusTopic}」`
   switch (key) {
     case 'bilibili':
-      return `在${placeName}点开 B 站，${hint === '' ? '翻翻首页推荐的视频' : `翻翻${hint}相关的视频`}，看到有意思的标题就先记下来`
+      return `在${placeName}点开 B 站，${hint === '' ? '翻翻首页推荐的视频' : `翻翻${hint}相关的视频`}，看到有意思的标题就先记下来${focusSuffix}`
     case 'zhihu':
-      return `在${placeName}打开知乎，${hint === '' ? '刷几条感兴趣的话题和回答' : `看看${hint}相关的话题和回答`}，遇到有启发的就多读一会儿`
+      return `在${placeName}打开知乎，${hint === '' ? '刷几条感兴趣的话题和回答' : `看看${hint}相关的话题和回答`}，遇到有启发的就多读一会儿${focusSuffix}`
+    case 'douyin':
+      return `在${placeName}刷一会儿抖音，${hint === '' ? '看看首页推荐的短视频和热梗' : `刷刷${hint}相关的短视频和热梗`}，看到有趣的就顺手点个赞${focusSuffix}`
     case 'xiaoheihe':
-      return `在${placeName}逛逛小黑盒，看看游戏资讯和社区动态${hint === '' ? '' : `，顺便留意${hint}的新消息`}`
+      return `在${placeName}逛逛小黑盒，看看游戏资讯和社区动态${hint === '' ? '' : `，顺便留意${hint}的新消息`}${focusSuffix}`
+    case 'tieba':
+      return `在${placeName}逛逛贴吧，${hint === '' ? '看看常逛贴吧的新帖和讨论' : `看看${hint}相关贴吧的新帖和讨论`}，有意思的帖子就点进去读读${focusSuffix}`
     case 'novel': {
       const topic = novelTopics.slice(0, 2).join('、')
       return `在${placeName}接着追更书架上的 TXT 小说，连看 ${chapters} 集。${topic === '' ? '' : `最近偏爱${topic}题材，`}遇到喜欢的段落就停下来多读两遍`
@@ -462,7 +487,13 @@ function extendedLeisureBlocks(
       const key = pickWeightedLeisure(LEISURE_KEYS, weights, chosen, random())
       if (key === undefined) break
       chosen.add(key)
-      const length = leisureDuration(key, random(), false) * MINUTE_MS
+      const affinity = BROWSE_PLATFORM_SET.has(key) ? options.platformAffinity?.[key as BrowsePlatformKey] : undefined
+      const focusTopic = affinity !== undefined && affinity.boost >= 3 && typeof affinity.focusTopic === 'string'
+        ? affinity.focusTopic.trim()
+        : ''
+      const baseMinutes = leisureDuration(key, random(), false)
+      const minutes = focusTopic !== '' ? Math.min(40, baseMinutes + 10) : baseMinutes
+      const length = minutes * MINUTE_MS
       const windows = extendedLeisureWindows(slot, at, eveningEnd)
       const splitCandidates = blocks.filter((block) => block.dateIso === day && block.placeId === home.placeId &&
         block.activityKind === 'rest' && block.preconditions.length === 0 && block.conflictIds.length === 0 &&
@@ -494,7 +525,7 @@ function extendedLeisureBlocks(
         conflictIds: [],
         failMode: 'none',
         expectedOutput: title,
-        description: leisureDetail(key, placement.place, activity.description, interestNames, topics, chapters),
+        description: leisureDetail(key, placement.place, activity.description, interestNames, topics, chapters, focusTopic),
       }
       const split = placement.split
       if (split !== undefined) {
@@ -594,6 +625,8 @@ export function buildRotatingWeek(input: {
   readonly skeletonOnly?: boolean
   readonly recentActivityTitles?: readonly string[]
   readonly dynamicEntropy?: number
+  readonly connectedBrowsePlatforms?: readonly BrowsePlatformKey[]
+  readonly platformAffinity?: Readonly<Partial<Record<BrowsePlatformKey, PlatformAffinityBoost>>>
 }): WeekSchedule | undefined {
   const period = periodFor(input.date, input.template)
   if (period === undefined) return undefined
@@ -657,32 +690,108 @@ export function buildRotatingWeek(input: {
     offset: input.offset, offsetMinutes: input.offsetMinutes,
     ...(input.generatedFromMs === undefined ? {} : { generatedFromMs: input.generatedFromMs }),
   })
+  const hasConnectedBrowse = input.connectedBrowsePlatforms !== undefined && input.connectedBrowsePlatforms.length > 0
+  const hasExplicitDouyin =
+    (input.leisureWeights !== undefined && hasOwn(input.leisureWeights, 'douyin')) ||
+    (generation !== undefined && hasOwn(generation, 'enableDouyinBrowsing')) ||
+    input.platformAffinity?.douyin !== undefined
+  const hasExplicitTieba =
+    (input.leisureWeights !== undefined && hasOwn(input.leisureWeights, 'tieba')) ||
+    (generation !== undefined && hasOwn(generation, 'enableTiebaBrowsing')) ||
+    input.platformAffinity?.tieba !== undefined
+  const hasAnyAffinityBoost =
+    input.platformAffinity !== undefined &&
+    BROWSE_PLATFORM_KEYS.some((platform) => (input.platformAffinity?.[platform]?.boost ?? 0) > 0)
+
   const hasExtendedWeights = input.leisureWeights !== undefined &&
-    (hasOwn(input.leisureWeights, 'zhihu') || hasOwn(input.leisureWeights, 'xiaoheihe') || hasOwn(input.leisureWeights, 'novel'))
+    (hasOwn(input.leisureWeights, 'zhihu') ||
+      hasOwn(input.leisureWeights, 'xiaoheihe') ||
+      hasOwn(input.leisureWeights, 'douyin') ||
+      hasOwn(input.leisureWeights, 'tieba') ||
+      hasOwn(input.leisureWeights, 'novel'))
   const hasExtendedGeneration = generation !== undefined && (
-    hasOwn(generation, 'enableZhihuBrowsing') || hasOwn(generation, 'enableXiaoheiheBrowsing') ||
-    hasOwn(generation, 'enableNovelReading') || hasOwn(generation, 'dailyLeisureSlots'))
-  const extended = hasExtendedWeights || hasExtendedGeneration
-  const legacy = input.leisureWeights === undefined
+    hasOwn(generation, 'enableZhihuBrowsing') ||
+    hasOwn(generation, 'enableXiaoheiheBrowsing') ||
+    hasOwn(generation, 'enableDouyinBrowsing') ||
+    hasOwn(generation, 'enableTiebaBrowsing') ||
+    hasOwn(generation, 'enableNovelReading') ||
+    hasOwn(generation, 'dailyLeisureSlots'))
+  const extended = hasExtendedWeights || hasExtendedGeneration || hasConnectedBrowse || hasExplicitDouyin || hasExplicitTieba || hasAnyAffinityBoost
+  const legacy = input.leisureWeights === undefined && !hasConnectedBrowse && !hasExplicitDouyin && !hasExplicitTieba && !hasAnyAffinityBoost
   const wantsLeisure = input.leisureWeights !== undefined || input.scheduleBilibiliBrowsing === true || extended
   let leisure: readonly LeisurePlacement[] = []
   if (wantsLeisure) {
     const resolved = resolveLeisureWeights(input.leisureWeights)
-    const effective: ResolvedLeisureWeights = legacy
-      ? { bilibili: 1, news: 0, offline: 0, zhihu: 0, xiaoheihe: 0, novel: 0 }
-      : {
-          ...resolved,
-          bilibili: input.scheduleBilibiliBrowsing === true ? resolved.bilibili : 0,
-          zhihu: generation?.enableZhihuBrowsing === false ? 0 : resolved.zhihu,
-          xiaoheihe: generation?.enableXiaoheiheBrowsing === false ? 0 : resolved.xiaoheihe,
-          novel: generation?.enableNovelReading === false ? 0 : resolved.novel,
+    const boostOf = (platform: BrowsePlatformKey): number =>
+      Math.max(0, Math.min(10, Math.round(input.platformAffinity?.[platform]?.boost ?? 0)))
+
+    let effective: ResolvedLeisureWeights
+    if (legacy) {
+      effective = { bilibili: 1, news: 0, offline: 0, zhihu: 0, douyin: 0, xiaoheihe: 0, tieba: 0, novel: 0 }
+    } else if (input.connectedBrowsePlatforms !== undefined) {
+      const connectedSet = new Set<BrowsePlatformKey>(input.connectedBrowsePlatforms)
+      const toggleOf = (platform: BrowsePlatformKey): boolean | undefined => {
+        switch (platform) {
+          case 'bilibili':
+            return hasOwn(generation ?? {}, 'enableBilibiliBrowsing')
+              ? generation?.enableBilibiliBrowsing
+              : (input.scheduleBilibiliBrowsing === true ? true : undefined)
+          case 'zhihu': return generation?.enableZhihuBrowsing
+          case 'douyin': return generation?.enableDouyinBrowsing
+          case 'xiaoheihe': return generation?.enableXiaoheiheBrowsing
+          case 'tieba': return generation?.enableTiebaBrowsing
         }
+      }
+      const browseWeight = (platform: BrowsePlatformKey): number => {
+        const toggle = toggleOf(platform)
+        if (toggle === false) return 0
+        const boost = boostOf(platform)
+        if (connectedSet.has(platform) || toggle === true) {
+          return resolved[platform] > 0 || boost > 0 ? resolved[platform] + boost : 0
+        }
+        return 0
+      }
+      effective = {
+        ...resolved,
+        bilibili: browseWeight('bilibili'),
+        zhihu: browseWeight('zhihu'),
+        douyin: browseWeight('douyin'),
+        xiaoheihe: browseWeight('xiaoheihe'),
+        tieba: browseWeight('tieba'),
+        novel: generation?.enableNovelReading === false ? 0 : resolved.novel,
+      }
+    } else {
+      const bilibiliBoost = boostOf('bilibili')
+      const bilibiliEnabled =
+        generation?.enableBilibiliBrowsing !== false &&
+        (generation?.enableBilibiliBrowsing === true ||
+          input.scheduleBilibiliBrowsing === true ||
+          (input.scheduleBilibiliBrowsing !== false && bilibiliBoost > 0))
+      const zhihuBoost = boostOf('zhihu')
+      const xiaoheiheBoost = boostOf('xiaoheihe')
+      const douyinBoost = boostOf('douyin')
+      const tiebaBoost = boostOf('tieba')
+      effective = {
+        ...resolved,
+        bilibili: bilibiliEnabled && (resolved.bilibili > 0 || bilibiliBoost > 0) ? resolved.bilibili + bilibiliBoost : 0,
+        zhihu: generation?.enableZhihuBrowsing === false ? 0 : (resolved.zhihu > 0 || zhihuBoost > 0 ? resolved.zhihu + zhihuBoost : 0),
+        douyin: hasExplicitDouyin && generation?.enableDouyinBrowsing !== false && (resolved.douyin > 0 || douyinBoost > 0)
+          ? resolved.douyin + douyinBoost
+          : 0,
+        xiaoheihe: generation?.enableXiaoheiheBrowsing === false ? 0 : (resolved.xiaoheihe > 0 || xiaoheiheBoost > 0 ? resolved.xiaoheihe + xiaoheiheBoost : 0),
+        tieba: hasExplicitTieba && generation?.enableTiebaBrowsing !== false && (resolved.tieba > 0 || tiebaBoost > 0)
+          ? resolved.tieba + tiebaBoost
+          : 0,
+        novel: generation?.enableNovelReading === false ? 0 : resolved.novel,
+      }
+    }
     leisure = leisureBlocks(placed, days, input.model, characterId, input.offset, input.offsetMinutes, effective, {
       legacy,
       extended,
       slots: generation?.dailyLeisureSlots ?? 2,
       character: input.character,
       ...(generation === undefined ? {} : { generation }),
+      ...(input.platformAffinity === undefined ? {} : { platformAffinity: input.platformAffinity }),
     }).filter(({ block, split }) => available(block) && (split === undefined || available(split)))
   }
   const replacements = new Map(leisure.flatMap(({ block, split }) => split === undefined ? [] : [[split.blockId, block]] as const))

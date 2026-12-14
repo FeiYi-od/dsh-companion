@@ -1,8 +1,8 @@
 /**
- * 知乎 / 小黑盒日程浏览执行器。
+ * 知乎 / 抖音 / 小黑盒 / 贴吧日程浏览执行器。
  *
- * 两个平台都按同一优先级工作：
- * 1. 先读本机真实通道（`dsh-channel-zhihu` / `dsh-channel-xiaoheihe`）的只读接口；
+ * 各平台都按同一优先级工作：
+ * 1. 先读本机真实通道（`dsh-channel-*`）的只读接口；
  * 2. 通道离线、无内容或接口失败时，才退回公开搜索；
  * 3. 搜索也只保留合法公开链接，仍拿不到就返回 `[]` —— 不编造标题、摘要或链接。
  */
@@ -38,7 +38,9 @@ export interface PlatformBrowseDeps {
 export type PlatformBrowse = (input: PlatformBrowseInput) => Promise<readonly PlatformBrowseItem[]>
 
 const DEFAULT_ZHIHU_PORT = 6731
+export const DEFAULT_DOUYIN_PORT = 6732
 const DEFAULT_XIAOHEIHE_PORT = 6741
+export const DEFAULT_TIEBA_PORT = 6742
 const CHANNEL_TIMEOUT_MS = 3_500
 const SEARCH_TIMEOUT_MS = 10_000
 const MAX_CHANNEL_ITEMS = 8
@@ -134,6 +136,32 @@ function zhihuQuestionUrl(value: string): string | undefined {
   }
 }
 
+function douyinPublicUrl(value: string, schemes: readonly string[] = ['https:']): string | undefined {
+  const safe = safePublicUrl(value, schemes)
+  if (safe === undefined) return undefined
+  try {
+    const url = new URL(safe)
+    const host = url.hostname.toLowerCase()
+    if (host === 'douyin.com' || host.endsWith('.douyin.com')) {
+      return url.href
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+function tiebaPublicUrl(value: string, schemes: readonly string[] = ['https:']): string | undefined {
+  const safe = safePublicUrl(value, schemes)
+  if (safe === undefined) return undefined
+  try {
+    const url = new URL(safe)
+    return url.hostname.toLowerCase() === 'tieba.baidu.com' ? url.href : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function fallbackTopic(input: PlatformBrowseInput): string {
   const cleanTopic = (raw: string): string => raw
     .replace(/[（(][^）)]*[）)]/gu, ' ')
@@ -219,6 +247,76 @@ function xiaoheiheItem(entry: unknown): PlatformBrowseItem | undefined {
     summary: summary === '' ? title : summary,
     source: 'xiaoheihe-channel',
   }
+}
+
+function douyinItem(entry: unknown): PlatformBrowseItem | undefined {
+  const record = asRecord(entry)
+  if (record === undefined) return undefined
+  const text = pick(record, ['text', 'content', 'summary', 'description', 'desc', 'caption'])
+  const rawUrl = pick(record, ['url', 'share_url', 'shareUrl', 'link'])
+  const extracted = /https?:\/\/(?:[\w-]+\.)?douyin\.com\/[^\s"'<>]+/iu.exec(text)?.[0] ?? ''
+  const awemeId = pick(record, ['aweme_id', 'awemeId', 'video_id', 'videoId'])
+  const url = douyinPublicUrl(rawUrl, ['https:', 'http:'])
+    ?? douyinPublicUrl(extracted, ['https:', 'http:'])
+    ?? (/^\d{6,}$/u.test(awemeId) ? 'https://www.douyin.com/video/' + awemeId : undefined)
+  if (url === undefined) return undefined
+  const rawTitle = clean(pick(record, ['title', 'desc', 'caption', 'name']) || text, 160)
+  const rawSummary = clean(pick(record, ['summary', 'description', 'desc', 'content', 'text', 'caption']) || rawTitle, 240)
+  const title = /^https?:\/\//iu.test(rawTitle) ? '' : rawTitle
+  const summary = /^https?:\/\//iu.test(rawSummary) ? '' : rawSummary
+  if (title === '' && summary === '') return undefined
+  return {
+    title: title === '' ? summary.slice(0, 80) : title,
+    url,
+    summary: summary === '' ? title : summary,
+    source: 'douyin-channel',
+  }
+}
+
+function tiebaItem(entry: unknown): PlatformBrowseItem | undefined {
+  const record = asRecord(entry)
+  if (record === undefined) return undefined
+  const text = pick(record, ['text', 'content', 'summary', 'description', 'excerpt'])
+  const rawUrl = pick(record, ['url', 'share_url', 'shareUrl', 'link'])
+  const extracted = /https?:\/\/tieba\.baidu\.com\/[^\s"'<>]+/iu.exec(text)?.[0] ?? ''
+  const tid = pick(record, ['tid', 'thread_id', 'threadId', 'post_id', 'postId'])
+  const url = tiebaPublicUrl(rawUrl, ['https:', 'http:'])
+    ?? tiebaPublicUrl(extracted, ['https:', 'http:'])
+    ?? (/^\d{5,}$/u.test(tid) ? 'https://tieba.baidu.com/p/' + tid : undefined)
+  if (url === undefined) return undefined
+  const rawTitle = clean(pick(record, ['title', 'thread_title', 'threadTitle', 'subject', 'name']) || text, 160)
+  const rawSummary = clean(pick(record, ['summary', 'description', 'excerpt', 'content', 'text']) || rawTitle, 240)
+  const title = /^https?:\/\//iu.test(rawTitle) ? '' : rawTitle
+  const summary = /^https?:\/\//iu.test(rawSummary) ? '' : rawSummary
+  if (title === '' && summary === '') return undefined
+  return {
+    title: title === '' ? summary.slice(0, 80) : title,
+    url,
+    summary: summary === '' ? title : summary,
+    source: 'tieba-channel',
+  }
+}
+
+function mapSearchHits(
+  hits: readonly PlatformSearchHit[],
+  validateUrl: (raw: string) => string | undefined,
+  source: string,
+): readonly PlatformBrowseItem[] {
+  const found: PlatformBrowseItem[] = []
+  for (const hit of hits) {
+    const url = validateUrl(hit.url)
+    if (url === undefined) continue
+    const title = clean(hit.title, 160) || clean(hit.snippet, 120)
+    if (title === '') continue
+    found.push({
+      title,
+      url,
+      summary: clean(hit.snippet, 240) || title,
+      source,
+    })
+    if (found.length >= MAX_SEARCH_ITEMS) break
+  }
+  return dedupe(found, MAX_SEARCH_ITEMS)
 }
 
 function dedupe(items: readonly PlatformBrowseItem[], limit: number): readonly PlatformBrowseItem[] {
@@ -337,5 +435,80 @@ export function createXiaoheiheBrowse(deps: PlatformBrowseDeps = {}): PlatformBr
       if (found.length >= MAX_SEARCH_ITEMS) break
     }
     return dedupe(found, MAX_SEARCH_ITEMS)
+  }
+}
+
+export function createDouyinBrowse(deps: PlatformBrowseDeps = {}): PlatformBrowse {
+  const port = deps.port ?? DEFAULT_DOUYIN_PORT
+  const doFetch = deps.fetch ?? fetch
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+    ...(deps.token === undefined || deps.token === '' ? {} : { 'x-douyin-token': deps.token }),
+  }
+  return async (input) => {
+    const signal = input.signal ?? new AbortController().signal
+    if (signal.aborted) return []
+    const items: PlatformBrowseItem[] = []
+    try {
+      const entries = await channelPayload(
+        `http://127.0.0.1:${String(port)}/recent?limit=8`,
+        headers,
+        doFetch,
+        signal,
+      )
+      for (const entry of entries) {
+        const item = douyinItem(entry)
+        if (item !== undefined) items.push(item)
+        if (items.length >= MAX_CHANNEL_ITEMS) break
+      }
+    } catch {
+      /* 通道离线时继续走公开搜索。 */
+    }
+    const channelItems = dedupe(items, MAX_CHANNEL_ITEMS)
+    if (channelItems.length > 0) return channelItems
+
+    const topic = fallbackTopic(input)
+    if (deps.search === undefined || topic === '') return []
+    const hits = await deps.search('site:www.douyin.com/video ' + topic, searchSignal(input)).catch(() => [])
+    return mapSearchHits(hits, (url) => douyinPublicUrl(url, ['https:']), 'douyin-search')
+  }
+}
+
+export function createTiebaBrowse(deps: PlatformBrowseDeps = {}): PlatformBrowse {
+  const port = deps.port ?? DEFAULT_TIEBA_PORT
+  const doFetch = deps.fetch ?? fetch
+  const headers: Record<string, string> = {
+    accept: 'application/json',
+    ...(deps.token === undefined || deps.token === '' ? {} : {
+      'x-tieba-token': deps.token,
+      authorization: `Bearer ${deps.token}`,
+    }),
+  }
+  return async (input) => {
+    const signal = input.signal ?? new AbortController().signal
+    if (signal.aborted) return []
+    const items: PlatformBrowseItem[] = []
+    try {
+      const entries = await channelPayload(
+        `http://127.0.0.1:${String(port)}/recent`,
+        headers,
+        doFetch,
+        signal,
+      )
+      for (const entry of entries) {
+        const item = tiebaItem(entry)
+        if (item !== undefined) items.push(item)
+        if (items.length >= MAX_CHANNEL_ITEMS) break
+      }
+    } catch {
+      /* 通道离线时继续走公开搜索。 */
+    }
+    const channelItems = dedupe(items, MAX_CHANNEL_ITEMS)
+    if (channelItems.length > 0) return channelItems
+
+    const topic = fallbackTopic(input)
+    if (deps.search === undefined || topic === '') return []
+    const hits = await deps.search('site:tieba.baidu.com/p ' + topic, searchSignal(input)).catch(() => [])
+    return mapSearchHits(hits, (url) => tiebaPublicUrl(url, ['https:']), 'tieba-search')
   }
 }

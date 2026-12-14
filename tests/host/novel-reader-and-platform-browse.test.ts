@@ -12,7 +12,14 @@ import {
   splitNovelChapters,
   summarizeChapterExcerpt,
 } from '../../src/host/dsh/novel-reader.ts'
-import { createXiaoheiheBrowse, createZhihuBrowse } from '../../src/host/dsh/platform-browse.ts'
+import {
+  DEFAULT_DOUYIN_PORT,
+  DEFAULT_TIEBA_PORT,
+  createDouyinBrowse,
+  createTiebaBrowse,
+  createXiaoheiheBrowse,
+  createZhihuBrowse,
+} from '../../src/host/dsh/platform-browse.ts'
 import { createScheduledBrowseRuns } from '../../src/host/dsh/scheduled-browse-runs.ts'
 import { createStoragePolicyStore } from '../../src/host/dsh/storage-policy.ts'
 import { createWorkspaceFsGuard } from '../../src/host/dsh/workspace-fs-guard.ts'
@@ -272,4 +279,101 @@ test('scheduled browse runs keep and archive at most five items per slot', async
   assert.deepEqual(archived, found.slice(0, 5))
   assert.deepEqual(runs.forDateRange(input.identity, dateKey, dateKey)[0]?.items, found.slice(0, 5))
   assert.equal(await runs.run(input), undefined)
+})
+
+test('createDouyinBrowse 优先本机通道、校验公开域名、离线回退公开视频搜索', async () => {
+  assert.equal(DEFAULT_DOUYIN_PORT, 6732)
+  const seenUrls: string[] = []
+  const seenTokens: string[] = []
+  const channelBrowse = createDouyinBrowse({
+    token: 'dy-tok',
+    fetch: (async (url, init) => {
+      seenUrls.push(String(url))
+      seenTokens.push(new Headers(init?.headers).get('x-douyin-token') ?? '')
+      return new Response(
+        JSON.stringify({
+          items: [
+            { title: '城市漫步短片', url: 'https://www.douyin.com/video/7400000000001', summary: '街头夜景合集' },
+            { title: '内网测试应过滤', url: 'http://127.0.0.1/secret', summary: 'bad' },
+            { title: '外链域名应过滤', url: 'https://example.org/other', summary: 'bad' },
+            { title: '短链视频', url: 'https://v.douyin.com/iAbCdEf/', summary: '轻松日常' },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }) as typeof fetch,
+  })
+  const channelItems = await channelBrowse({ topics: ['城市摄影'] })
+  assert.deepEqual(seenUrls, ['http://127.0.0.1:6732/recent?limit=8'])
+  assert.deepEqual(seenTokens, ['dy-tok'])
+  assert.equal(channelItems.length, 2)
+  assert.equal(channelItems[0]?.source, 'douyin-channel')
+  assert.equal(channelItems[1]?.url, 'https://v.douyin.com/iAbCdEf/')
+
+  const searchQueries: string[] = []
+  const fallbackBrowse = createDouyinBrowse({
+    fetch: (async () => { throw new Error('ECONNREFUSED') }) as typeof fetch,
+    search: async (query) => {
+      searchQueries.push(query)
+      return [
+        { url: 'https://www.douyin.com/video/7400000000002', title: '手工微缩模型制作', snippet: '慢节奏治愈视频' },
+        { url: 'https://www.douyin.com/video/7400000000002', title: '重复项应去重', snippet: 'dup' },
+        { url: 'https://evil.example.com/phish', title: '非抖音域名应跳过', snippet: 'skip' },
+        { url: 'https://v.douyin.com/xyz123/', title: '海边日落延时', snippet: '海岸风景' },
+      ]
+    },
+  })
+  const fallbackItems = await fallbackBrowse({ topic: '微缩模型' })
+  assert.deepEqual(searchQueries, ['site:www.douyin.com/video 微缩模型'])
+  assert.equal(fallbackItems.length, 2)
+  assert.equal(fallbackItems[0]?.source, 'douyin-search')
+  assert.equal(fallbackItems[1]?.url, 'https://v.douyin.com/xyz123/')
+})
+
+test('createTiebaBrowse 优先本机通道、附带双认证头、离线回退贴吧帖子搜索', async () => {
+  assert.equal(DEFAULT_TIEBA_PORT, 6742)
+  const seenUrls: string[] = []
+  const seenHeaders: { token: string; auth: string }[] = []
+  const channelBrowse = createTiebaBrowse({
+    token: 'tb-tok',
+    fetch: (async (url, init) => {
+      seenUrls.push(String(url))
+      const h = new Headers(init?.headers)
+      seenHeaders.push({ token: h.get('x-tieba-token') ?? '', auth: h.get('authorization') ?? '' })
+      return new Response(
+        JSON.stringify({
+          data: {
+            items: [
+              { title: '像素游戏引擎入门贴', url: 'https://tieba.baidu.com/p/900000001', summary: '从零搭瓦片地图' },
+              { title: '非贴吧域名应跳过', url: 'https://example.org/p/123', summary: 'bad' },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    }) as typeof fetch,
+  })
+  const channelItems = await channelBrowse({ topics: ['独立游戏'] })
+  assert.deepEqual(seenUrls, ['http://127.0.0.1:6742/recent'])
+  assert.deepEqual(seenHeaders, [{ token: 'tb-tok', auth: 'Bearer tb-tok' }])
+  assert.equal(channelItems.length, 1)
+  assert.equal(channelItems[0]?.source, 'tieba-channel')
+
+  const searchQueries: string[] = []
+  const fallbackBrowse = createTiebaBrowse({
+    fetch: (async () => { throw new Error('offline') }) as typeof fetch,
+    search: async (query) => {
+      searchQueries.push(query)
+      return [
+        { url: 'https://tieba.baidu.com/p/900000002', title: '机械键盘轴体讨论', snippet: '手感对比' },
+        { url: 'http://127.0.0.1/p/1', title: '内网地址跳过', snippet: 'skip' },
+        { url: 'https://tieba.baidu.com/p/900000003', title: '键盘客制化指南', snippet: '组装经验' },
+      ]
+    },
+  })
+  const fallbackItems = await fallbackBrowse({ topic: '机械键盘' })
+  assert.deepEqual(searchQueries, ['site:tieba.baidu.com/p 机械键盘'])
+  assert.equal(fallbackItems.length, 2)
+  assert.equal(fallbackItems[0]?.source, 'tieba-search')
+  assert.equal(fallbackItems[1]?.url, 'https://tieba.baidu.com/p/900000003')
 })

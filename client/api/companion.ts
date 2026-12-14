@@ -22,7 +22,7 @@ import type { CapabilityToggle, QuickCapabilities, RuntimeCheckReport } from '..
  * `worldbook`（世界书条目）三块分开，面板据此做"二次确认"与视觉区分。
  */
 import type { LifeSchedulePreview, LifeScheduleSettings } from '../../src/core/life/generation-settings.ts'
-export type { LifeSchedulePreview, LifeScheduleSettings } from '../../src/core/life/generation-settings.ts'
+export type { LeisureWeights, LifeSchedulePreview, LifeScheduleSettings } from '../../src/core/life/generation-settings.ts'
 
 export interface PersonaDetail {
   readonly displayName: string

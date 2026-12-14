@@ -51,7 +51,7 @@ export function personaSharingDesire(character: unknown): number {
     0.10 * (Number(outgoing) - Number(reserved)), 0.20, 0.90)
 }
 
-export type ShareKind = 'news' | 'bilibili' | 'zhihu' | 'xiaoheihe' | 'study' | 'life' | 'greeting'
+export type ShareKind = 'news' | 'bilibili' | 'zhihu' | 'douyin' | 'xiaoheihe' | 'tieba' | 'study' | 'life' | 'greeting'
 
 export function contentShareValue(input: {
   readonly kind: ShareKind

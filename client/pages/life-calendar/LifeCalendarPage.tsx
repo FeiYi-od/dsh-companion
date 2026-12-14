@@ -117,7 +117,9 @@ function statusOf(
   if (activity?.kind === 'self-study') return { tone: 'done', status: '主动学习' }
   if (activity?.kind === 'bilibili-browse-result') return { tone: 'done', status: 'B 站浏览记录' }
   if (activity?.kind === 'zhihu-browse-result') return { tone: 'done', status: '知乎浏览记录' }
+  if (activity?.kind === 'douyin-browse-result') return { tone: 'done', status: '抖音浏览记录' }
   if (activity?.kind === 'xiaoheihe-browse-result') return { tone: 'done', status: '小黑盒浏览记录' }
+  if (activity?.kind === 'tieba-browse-result') return { tone: 'done', status: '贴吧浏览记录' }
   if (activity?.kind === 'novel-reading-result') return { tone: 'done', status: '追更小说记录' }
   if (activity?.kind === 'news-browse-result') return { tone: 'done', status: '新闻浏览记录' }
   if (activity?.kind === 'creative-result') return { tone: 'done', status: '自主创作' }
@@ -211,7 +213,9 @@ const OPTIONS = [
   { key: 'enableStudy', title: '自主学习', note: '在合适的空档给阅读和学习留时间。' },
   { key: 'enableBilibiliBrowsing', title: '浏览 B 站', note: '在休闲时段安排刷 B 站，结合人设兴趣看视频。' },
   { key: 'enableZhihuBrowsing', title: '刷知乎', note: '在休闲时段翻翻感兴趣的话题和问答。' },
+  { key: 'enableDouyinBrowsing', title: '刷抖音', note: '在休闲时段刷刷感兴趣的短视频和短剧动态。' },
   { key: 'enableXiaoheiheBrowsing', title: '刷小黑盒', note: '在休闲时段逛逛游戏资讯和社区动态。' },
+  { key: 'enableTiebaBrowsing', title: '逛贴吧', note: '在休闲时段翻翻常逛贴吧的热帖与讨论。' },
   { key: 'enableNovelReading', title: '上网看小说', note: '寻找公开 TXT 或本地书架小说，每次连看几集并自动记录追更进度。' },
   { key: 'enableWorldEvents', title: '生活插曲', note: '允许世界里的小变化加入时间轴。' },
 ] as const
@@ -219,7 +223,9 @@ const OPTIONS = [
 const LEISURE_OPTIONS = [
   { key: 'bilibili', label: '逛 B 站权重' },
   { key: 'zhihu', label: '刷知乎权重' },
+  { key: 'douyin', label: '刷抖音权重' },
   { key: 'xiaoheihe', label: '刷小黑盒权重' },
+  { key: 'tieba', label: '逛贴吧权重' },
   { key: 'novel', label: '上网看小说权重' },
   { key: 'news', label: '读新闻权重' },
   { key: 'offline', label: '离线休闲权重' },
@@ -379,6 +385,7 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
             <div className="dshc-calendar__weight-head">
               <h4>平台冲浪与看小说频率</h4>
               <p>权重越高，安排机会越多，设为 0 可停用该项；平台与看小说需同时开启上方对应开关。</p>
+              <p>未单独关闭时，系统会自动在当前已接入的平台里随机安排每日娱乐；你聊到某平台作品或加入待看单时会自动提高对应倾向，看完后恢复均衡。</p>
             </div>
             {LEISURE_OPTIONS.map(({ key, label }) => (
               <div className="dshc-calendar__setting dshc-calendar__weight" key={key}>

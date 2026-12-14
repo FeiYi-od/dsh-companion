@@ -81,7 +81,9 @@ test('parseLifeScheduleSettings 兼容旧版 3 键并校验全部新频率项范
     news: 2,
     offline: 1,
     zhihu: EXTENDED_LEISURE_DEFAULTS.zhihu,
+    douyin: EXTENDED_LEISURE_DEFAULTS.douyin,
     xiaoheihe: EXTENDED_LEISURE_DEFAULTS.xiaoheihe,
+    tieba: EXTENDED_LEISURE_DEFAULTS.tieba,
     novel: EXTENDED_LEISURE_DEFAULTS.novel,
   })
 
@@ -275,4 +277,96 @@ test('materialsFromDiscoveries 将 7 类真实外部发现转为高价值、带�
   assert.ok(mats.some((m) => m.content.includes('《个人知识库如何长期维护？》')))
   assert.ok(mats.some((m) => m.content.includes('《年度独立游戏前瞻盘点》')))
   assert.ok(mats.some((m) => m.content.includes('《潮汐游戏角》')))
+})
+
+test('buildRotatingWeek 根据 connectedBrowsePlatforms 动态启用抖音/贴吧并应用 platformAffinity 加成与追更主题', () => {
+  const model = syntheticWorld()
+  const character = syntheticCharacter()
+
+  // Legacy 3-key weights + connectedBrowsePlatforms=['douyin','tieba'] auto-activates extended mode and excludes unconnected platforms
+  const connectedWeek = buildRotatingWeek({
+    date: '2026-12-07',
+    model,
+    character,
+    offset: '+08:00',
+    offsetMinutes: 480,
+    scheduleStudy: false,
+    scheduleBilibiliBrowsing: false,
+    leisureWeights: { bilibili: 7, news: 6, offline: 3 },
+    connectedBrowsePlatforms: ['douyin', 'tieba'],
+    platformAffinity: {
+      douyin: { boost: 5, focusTopic: '星海短剧', reason: 'owner-focus' },
+    },
+    generation: {
+      rhythm: 'balanced',
+      sensoryDetails: true,
+      enableNovelReading: false,
+      dailyLeisureSlots: 3,
+    },
+  })
+  assert.ok(connectedWeek !== undefined)
+  const douyinBlocks = connectedWeek.blocks.filter((b) => b.activityKind === 'douyin-browse')
+  const tiebaBlocks = connectedWeek.blocks.filter((b) => b.activityKind === 'tieba-browse')
+  assert.ok(douyinBlocks.length >= 1, '期望已连接的抖音被排入日程')
+  assert.ok(tiebaBlocks.length >= 1, '期望已连接的贴吧被排入日程')
+  assert.equal(connectedWeek.blocks.some((b) => b.activityKind === 'zhihu-browse'), false)
+  assert.equal(connectedWeek.blocks.some((b) => b.activityKind === 'xiaoheihe-browse'), false)
+  assert.equal(connectedWeek.blocks.some((b) => b.activityKind === 'bilibili-browse'), false)
+
+  for (const block of douyinBlocks) {
+    assert.equal(block.placeId, 'home')
+    const mins = (Date.parse(block.endIso) - Date.parse(block.startIso)) / 60_000
+    assert.ok(mins >= 25 && mins <= 35, `期望抖音追更获得 +10 分钟加成(25..35)，实际 ${mins}`)
+    assert.ok((block.description ?? '').includes('星海短剧'), '期望日程描述自然带入 focusTopic')
+  }
+
+  // scheduleBilibiliBrowsing=false does NOT block connected bilibili unless generation.enableBilibiliBrowsing === false
+  const biliAllowed = buildRotatingWeek({
+    date: '2026-12-07',
+    model,
+    character,
+    offset: '+08:00',
+    offsetMinutes: 480,
+    scheduleStudy: false,
+    scheduleBilibiliBrowsing: false,
+    leisureWeights: { bilibili: 10, news: 0, offline: 0 },
+    connectedBrowsePlatforms: ['bilibili'],
+    generation: { rhythm: 'balanced', sensoryDetails: true, enableNovelReading: false, dailyLeisureSlots: 2 },
+  })
+  assert.ok(biliAllowed?.blocks.some((b) => b.activityKind === 'bilibili-browse'))
+
+  const biliExplicitlyOff = buildRotatingWeek({
+    date: '2026-12-07',
+    model,
+    character,
+    offset: '+08:00',
+    offsetMinutes: 480,
+    scheduleStudy: false,
+    scheduleBilibiliBrowsing: false,
+    leisureWeights: { bilibili: 10, news: 0, offline: 0 },
+    connectedBrowsePlatforms: ['bilibili'],
+    generation: {
+      rhythm: 'balanced',
+      sensoryDetails: true,
+      enableBilibiliBrowsing: false,
+      enableNovelReading: false,
+      dailyLeisureSlots: 2,
+    },
+  })
+  assert.equal(biliExplicitlyOff?.blocks.some((b) => b.activityKind === 'bilibili-browse'), false)
+
+  // When connectedBrowsePlatforms is undefined, explicit platformAffinity.tieba still activates tieba cleanly
+  const affinityOnlyWeek = buildRotatingWeek({
+    date: '2026-12-07',
+    model,
+    character,
+    offset: '+08:00',
+    offsetMinutes: 480,
+    scheduleStudy: false,
+    leisureWeights: { bilibili: 0, news: 0, offline: 0, zhihu: 0, xiaoheihe: 0, novel: 0 },
+    platformAffinity: { tieba: { boost: 4, focusTopic: '像素工坊吧' } },
+  })
+  const explicitTieba = affinityOnlyWeek?.blocks.filter((b) => b.activityKind === 'tieba-browse') ?? []
+  assert.ok(explicitTieba.length >= 1)
+  assert.ok(explicitTieba.every((b) => (b.description ?? '').includes('像素工坊吧')))
 })

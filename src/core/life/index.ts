@@ -57,3 +57,7 @@ export type {
   ScheduleDisruptionEvent,
   ScheduleDisruptionTrigger,
 } from './dynamic-replanner.ts'
+
+export { BROWSE_PLATFORM_KEYS } from './generation-settings.ts'
+export type { BrowsePlatformKey } from './generation-settings.ts'
+export type { PlatformAffinityBoost } from './rotating-schedule.ts'
