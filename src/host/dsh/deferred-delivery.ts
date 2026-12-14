@@ -44,6 +44,7 @@ export function createDeferredDelivery(options: {
   readonly scope?: () => string
   readonly deliver: (message: PlatformInbound, reason: DeferredReason, signal: AbortSignal) => Promise<DeliveryResult>
   readonly onFault: (problem: 'storage' | 'full' | 'delivery' | 'account', error?: unknown) => void
+  readonly mergeReplies?: () => boolean
   readonly now?: () => number
 }) {
   const now = options.now ?? Date.now
@@ -60,6 +61,7 @@ export function createDeferredDelivery(options: {
     source: ReturnType<typeof sourceOf>
     active: { controller: AbortController; expiresAt: number }
   }>()
+  const reading = new Set<string>()
   const awaitingRemoval = new Set<string>()
   let running = false
   let stopped = false
@@ -77,7 +79,7 @@ export function createDeferredDelivery(options: {
     let queued = 0, review = 0, sending = 0, offline = 0, retrying = 0
     let oldestMs = 0
     for (const item of store?.list() ?? []) {
-      if (item.payload.deferScope !== scope || awaitingRemoval.has(item.id)) continue
+      if (item.payload.deferScope !== scope || reading.has(item.id) || awaitingRemoval.has(item.id)) continue
       if (item.state === 'review') { review++; continue }
       if (item.state === 'sending') { sending++; continue }
       queued++
@@ -127,7 +129,7 @@ export function createDeferredDelivery(options: {
     waitingReason(message: PlatformInbound): DeferredReason | undefined {
       const key = groupKey(message)
       const scope = options.scope?.()
-      return store?.list().find((item) => item.state !== 'review' && !awaitingRemoval.has(item.id) &&
+      return store?.list().find((item) => item.state !== 'review' && !reading.has(item.id) && !awaitingRemoval.has(item.id) &&
         item.payload.deferScope === scope && groupKey(item.payload) === key)?.holdReason
     },
     defer(messages: readonly PlatformInbound[], reason: DeferredReason): boolean {
@@ -165,6 +167,30 @@ export function createDeferredDelivery(options: {
         }
       }
       return stored
+    },
+    // Persist before a long-poll transport advances its cursor. After a crash
+    // the existing inbox recovers the message with the normal busy backlog.
+    holdForReading(message: PlatformInbound) {
+      const source = sourceOf({ ...message, deferScope: options.scope?.() })
+      const key = JSON.stringify(source)
+      const id = persistedIds.get(key) ?? key
+      if (reading.has(id) || pending.has(id)) return undefined
+      if (!this.defer([message], 'busy')) throw new Error('连续消息尚未落盘')
+      const controller = new AbortController()
+      const active = { controller, expiresAt: Number.POSITIVE_INFINITY }
+      reading.add(id)
+      pending.set(id, { source, active })
+      return {
+        signal: controller.signal,
+        done(ok: boolean) {
+          reading.delete(id)
+          if (stopped) return
+          if (ok) {
+            active.expiresAt = now() + RECALL_WINDOW_MS
+            flushRemovals([id])
+          } else pending.delete(id)
+        },
+      }
     },
     recall(notice: DeferredRecall): void {
       cleanSignals()
@@ -209,7 +235,7 @@ export function createDeferredDelivery(options: {
             const at = now()
             const blocked = new Set(retryGroups)
             const ready = store.list().filter((item) => {
-              if (awaitingRemoval.has(item.id) || item.payload.deferScope !== scope ||
+              if (reading.has(item.id) || awaitingRemoval.has(item.id) || item.payload.deferScope !== scope ||
                   item.state === 'review' || item.state === 'sending') return false
               const key = groupKey(item.payload)
               if ((item.retryAt ?? 0) > at) blocked.add(key)
@@ -221,7 +247,11 @@ export function createDeferredDelivery(options: {
             const batch: DeferredItem[] = []
             let chars = 0
             for (const item of ready) {
-              if (groupKey(item.payload) !== key) continue
+              if (batch.length > 0 && options.mergeReplies?.() === false) break
+              if (groupKey(item.payload) !== key) {
+                if (item.payload.conversation === first.payload.conversation) break
+                continue
+              }
               if (batch.length >= MAX_BATCH || (batch.length > 0 && chars + item.payload.text.length > MAX_BATCH_CHARS)) break
               chars += item.payload.text.length
               batch.push(item)

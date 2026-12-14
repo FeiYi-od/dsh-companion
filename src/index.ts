@@ -72,6 +72,8 @@ import { chatAttachmentName, createChatAttachments, MAX_CHAT_ATTACHMENTS, render
 import { readOneBotAttachmentDetailed } from './channels/onebot11/inbound-attachment.ts'
 import type { InboundMedia } from './channels/onebot11/inbound.ts'
 import { oneBotMessageSegments, parseJsonCard, parseShareSegment } from './channels/onebot11/share-card.ts'
+import { createPlatformActivity } from './host/dsh/platform-activity.ts'
+import { createReplyReading, createDraftTracker, type ReadBatch, type ReplyDraft } from './host/dsh/reply-reading.ts'
 import { createDeferredDelivery, deferredReplyReason, type DeferredReason, type PlatformInbound } from './host/dsh/deferred-delivery.ts'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { createFileLogger } from './infrastructure/log-file.ts'
@@ -914,6 +916,7 @@ export interface CompanionRuntime {
 
   /** 装配侧认定的角色/世界 id（写库与读库都用它，便于断言"同一个来源"）。 */
 
+  mergeReplies(): boolean
   identityIds(): { readonly personaId: string; readonly worldId: string }
 
   /**
@@ -1043,7 +1046,7 @@ export interface CompanionRuntime {
 
     /** Opaque provenance passed only by the authenticated OneBot callback. */
     readonly verifiedOneBot?: { readonly token: symbol; readonly eventId: string; readonly text: string; readonly signal?: AbortSignal }
-    readonly verifiedPlatform?: { readonly token: symbol; readonly samples?: readonly LanguageInput[]; readonly senderAlias?: string; readonly signal?: AbortSignal }
+    readonly verifiedPlatform?: { readonly token: symbol; readonly draft?: ReplyDraft; readonly samples?: readonly LanguageInput[]; readonly senderAlias?: string; readonly signal?: AbortSignal }
 
   }): Promise<Result<{ readonly dshSessionId: string; readonly queued: boolean }>>
 
@@ -1883,6 +1886,9 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   db.exec(`create table if not exists companion_qq_typing_setting (
     id integer primary key check (id = 1), enabled integer not null check (enabled in (0, 1))
   )`)
+  db.exec('create table if not exists companion_merge_replies (id integer primary key check (id = 1), enabled integer not null check (enabled in (0, 1)))')
+  let mergeReplies = db.prepare('select enabled from companion_merge_replies where id=1').get()?.enabled !== 0
+  const saveMergeReplies = db.prepare('insert into companion_merge_replies values (1, ?) on conflict(id) do update set enabled=excluded.enabled')
   let qqTypingEnabled = db.prepare('select enabled from companion_qq_typing_setting where id = 1').get()?.enabled !== 0
   const saveQqTyping = db.prepare(`insert into companion_qq_typing_setting(id, enabled) values (1, ?)
     on conflict(id) do update set enabled=excluded.enabled`)
@@ -1994,6 +2000,9 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     ...(process.env['DSH_ZHIHU_TOKEN']?.trim() ? { token: process.env['DSH_ZHIHU_TOKEN'].trim() } : {}),
   })
   const zhihuBrowseRuns = createScheduledBrowseRuns(db, 'zhihu', browseZhihu, (items, meta) => {
+    for (const item of items) platformActivity.observed(meta.identity, 'zhihu', {
+      at: meta.atIso, title: item.title, url: item.url, summary: item.summary, source: '日程浏览',
+    }, personaActivityTopics())
     return contentArchiverRef.current?.archiveBrowsedItems({
       kind: 'zhihu',
       items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
@@ -4258,6 +4267,8 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       } : {}),
     }
   }
+  const draftTracker = createDraftTracker()
+  const replySeen = new WeakSet<ReplyDraft>()
   const qqReplyGuards = createOneBotTurnGuards()
   const deferredReplyNotes = new Map<string, { messageId: string; reason: DeferredReason; turn?: number }>()
   let replyDeliveryStopped = false
@@ -4322,6 +4333,8 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           activeChatTurns.delete(sessionId)
           chatDiscoverySeeds.delete(sessionId)
         }
+        const draft = draftTracker.lookup(sessionId, eventData.turn)
+        draftTracker.end(sessionId, eventData.turn, !!draft && replySeen.has(draft))
         qqReplyGuards.finish(sessionId, eventData.turn)
         for (const [key, note] of deferredReplyNotes) {
           if (note.turn === eventData.turn && key === JSON.stringify([sessionId, note.messageId])) deferredReplyNotes.delete(key)
@@ -4396,6 +4409,8 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           key === JSON.stringify([sessionId, note.messageId]))
         : undefined
       if (deferredNote !== undefined) deferredReplyNotes.delete(deferredNote[0])
+      const draft = typeof eventData?.turn === 'number' ? draftTracker.lookup(sessionId, eventData.turn) : undefined
+      if (draft) replySeen.add(draft)
       const shareReply = ownerContinuity.writer(sessionId, '你', signal)
       const displayText = deferredNote === undefined ? text : deferredReplyReason(deferredNote[1].reason) + '。' + text
       const pending = (pendingReplies.get(destination) ?? Promise.resolve()).then(async () => {
@@ -4413,6 +4428,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
            *
            * 拆分的判据与边界见 `core/turn/reply-split.ts`。
            */
+          if (draft && !(await draft.beginTyping())) return
           const messages = splitReplyIntoMessages(
             normalizeSocialReply(displayText, bound.platform, { emojiPolicy: storagePolicyStore.get().emojiPolicy }),
           )
@@ -5151,6 +5167,24 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     ].filter((value): value is string => typeof value === 'string' && value.trim() !== '')
   }
 
+  const platformActivity = createPlatformActivity(db, {
+    identity: worldIdentity, now,
+    history: site => {
+      const identity = worldIdentity()
+      const watched = watchQueue.list(identity, 200).flatMap(item =>
+        item.platform === site && item.status === 'watched' && item.watchedAt ? [{
+          title: item.resolvedTitle || item.titleHint || '已阅读链接', url: item.url, at: item.watchedAt,
+          source: item.source === 'chat' ? '聊天分享' : '待看单',
+        }] : [])
+      if (site === 'zhihu') {
+        const start = localDateKeyOf(now() - 90 * 86400_000, offsetLabel)
+        for (const run of zhihuBrowseRuns.forDateRange(identity, start, localDateKeyOf(now(), offsetLabel))) {
+          for (const item of run.items) watched.push({ title: item.title, url: item.url, at: run.atIso, source: '日程浏览' })
+        }
+      }
+      return watched
+    },
+  })
   const browseSources = [
     { activity: 'news-browse', kind: 'news', label: '新闻', runs: newsBrowseRuns },
     { activity: 'bilibili-browse', kind: 'bilibili', label: 'B 站', runs: bilibiliBrowseRuns },
@@ -5237,6 +5271,11 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     },
     atMs: number,
   ) => {
+    if (input.item.platform === 'douyin' || input.item.platform === 'zhihu') {
+      platformActivity.observed(input.item.identity, input.item.platform, {
+        at: new Date(atMs).toISOString(), title: input.title, url: input.item.url, summary: input.summary, source: input.source,
+      }, personaActivityTopics())
+    }
     const cleanPoints = (input.keyPoints ?? []).map((p) => p.trim()).filter(Boolean).slice(0, 5)
     if (cleanPoints.length > 0) {
       watchQueueKeyPoints.set(input.item.queueId, cleanPoints)
@@ -8814,6 +8853,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     const life = scheduleSettingsAt(tomorrowForSchedule())
     const qqAvailable = init.showQqTyping !== undefined && (process.env.DSH_COMPANION_NO_TYPING_DELAY ?? '').trim() !== '1'
     return {
+      mergeReplies: { enabled: mergeReplies, available: true },
       languageLearning: { enabled: language.enabled(), available: true },
       qqTyping: { enabled: qqAvailable && qqTypingEnabled, available: qqAvailable },
       proactiveShare: { enabled: enableProactive && proactiveShareEnabled, available: proactive !== undefined },
@@ -8825,7 +8865,10 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
   }
   const saveQuickCapability = ({ key, enabled }: CapabilityToggle): QuickCapabilities | undefined => {
     if (!readQuickCapabilities()[key].available) return undefined
-    if (key === 'languageLearning') {
+    if (key === 'mergeReplies') {
+      saveMergeReplies.run(enabled ? 1 : 0)
+      mergeReplies = enabled
+    } else if (key === 'languageLearning') {
       language.setEnabled(enabled)
       if (!enabled) languageInputs.reset()
     } else if (key === 'qqTyping') {
@@ -8962,6 +9005,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       versionUpdate: createVersionUpdate({ dataDir, packageRoot, updateHome: process.env['DSH_COMPANION_UPDATE_HOME'] }),
       runtimeLogs,
       language: { monitor: language.monitor, change: language.change },
+      platformActivity: platformActivity.query,
       quickCapabilities: {
         read: readQuickCapabilities,
         save: saveQuickCapability,
@@ -13655,6 +13699,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       const sessionId = String(agent.session.id)
       if (message.source.kind === 'user' && sessionId !== PROACTIVE_REWRITE_SESSION) activeChatTurns.set(sessionId, turn)
       languageInputs.claim(sessionId, String(message.id), turn)
+      draftTracker.claim(sessionId, String(message.id), turn)
       qqReplyGuards.claim(sessionId, String(message.id), turn)
       const pendingWatchHint = pendingWatchQueueHints.get(`${sessionId}\0${String(message.id)}`)
       if (pendingWatchHint !== undefined) {
@@ -13671,6 +13716,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
   disposers.push(ctx.on('agent/inbox/discarded', ({ agent, message }) => {
     const sessionId = String(agent.session.id)
     languageInputs.discard(sessionId, String(message.id))
+    draftTracker.discard(sessionId, String(message.id))
     qqReplyGuards.discard(sessionId, String(message.id))
     pendingWatchQueueHints.delete(`${sessionId}\0${String(message.id)}`)
     deferredReplyNotes.delete(JSON.stringify([sessionId, String(message.id)]))
@@ -14545,6 +14591,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
 
     dayRuns: () => [...dayRuns],
 
+    mergeReplies: () => mergeReplies,
     identityIds: () => readPersonaIds(),
 
     // 记忆写入（m27）：与面板入站注入共用**同一份实现**（避免两处漂移）
@@ -14775,9 +14822,14 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           log('warn', `[companion] 主人入站待看单/动态排程处理异常：${error instanceof Error ? error.message : String(error)}`)
         }
       }
-      const entered = turnEntry.enter(turnInput)
+      const draft = trustedPlatform ? input.verifiedPlatform?.draft : undefined
+      if (draft) draftTracker.track(sid, messageId, draft)
+      const entered = turnEntry.enter(draft?.continuation ? {
+        ...turnInput, text: '【连续来信】上一段回复尚未发出，对方又补充了消息。结合前面的来信一起回应，不要重复已执行的操作。\n' + turnInput.text,
+      } : turnInput)
       if (!entered.ok || !entered.value.queued) {
         languageInputs.discard(sid, messageId)
+        draftTracker.discard(sid, messageId)
         qqReplyGuards.discard(sid, messageId)
         if (watchQueueHintKey !== undefined) {
           pendingWatchQueueHints.delete(watchQueueHintKey)
@@ -15312,6 +15364,7 @@ export async function apply(ctx: Context): Promise<void> {
       const deferred = createDeferredDelivery({
         file: join(resolveCompanionPaths({}).data, 'deferred-inbox', 'messages.json'),
         sqliteFile: join(resolveCompanionPaths({}).data, 'deferred-inbox', 'messages.db'),
+        mergeReplies: () => runtimeHolder.current?.mergeReplies() !== false,
         availability: () => runtimeHolder.current?.platformReplyAvailability(),
         scope: () => JSON.stringify(runtimeHolder.current?.identityIds() ?? {}),
         canDeliver: (message) => canDeliverDeferredMessage(message, {
@@ -15376,11 +15429,21 @@ export async function apply(ctx: Context): Promise<void> {
         void deferred.drain()
         return true
       }
-      const handleInbound = async (message: PlatformInbound, batch?: OneBotReplyBatch, resumed?: {
+      const scopeOfChat = () => JSON.stringify(runtimeHolder.current?.identityIds() ?? {})
+      const reading = createReplyReading({
+        deliver: async batch => {
+          if (batch.scope !== scopeOfChat()) return false
+          const outcome = await handleInbound(batch.message, batch)
+          return outcome === 'accepted' || outcome === 'review'
+        },
+        error: () => logLine('warn', '[companion] 连续消息处理失败，未确认的收件保留在队列中'),
+      })
+      const handleInbound = async (message: PlatformInbound, batch?: OneBotReplyBatch | ReadBatch, resumed?: {
         readonly reason: DeferredReason
         readonly signal: AbortSignal
       }): Promise<'waiting' | 'accepted' | 'retry' | 'review' | void> => {
         const isOneBot = message.platform === 'qq-napcat' || message.platform === 'qq-snowluma'
+        const read = batch && 'draft' in batch ? batch : undefined
         let signal = resumed?.signal ?? batch?.signal
         if (signal?.aborted || isBlockedInbound(message)) return
         const receivedAtMs = resumed !== undefined || batch === undefined ? Date.now() : Date.parse(message.receivedAt) || Date.now()
@@ -15427,7 +15490,7 @@ export async function apply(ctx: Context): Promise<void> {
              *
              * 采集是异步且静默的：失败只记日志，绝不影响对话。
              */
-            void (async () => {
+            if (!read) void (async () => {
               try {
                 const dualSync = stickerDualSyncRef.current
                 const policy = storagePolicyStoreRef.current?.get()
@@ -15498,7 +15561,7 @@ export async function apply(ctx: Context): Promise<void> {
               senderId: String(message.senderId ?? ''),
             }
 
-            const verdict = replyGate.observe({
+            const verdict = read ? { kind: 'reply', reason: '已读完连续消息' } : replyGate.observe({
               conversationId: String(message.conversation),
               senderId: String(message.senderId ?? ''),
               atMe: message.atMe === true,
@@ -15522,6 +15585,21 @@ export async function apply(ctx: Context): Promise<void> {
               }
               logLine('info', `[companion] 这轮不接（${verdict.reason}）`)
               return
+            }
+            if (!read && !resumed) {
+              const scope = scopeOfChat()
+              const command = isOneBot && Object.keys(parseOwnerIntent(message.ownerActionText ?? '')).length !== 0
+              if (runtimeHolder.current?.mergeReplies() && !command && message.senderId && (message.text.trim() || incomingMedia.length)) {
+                const reservation = isOneBot ? { signal: signal ?? new AbortController().signal, done: () => {} }
+                  : deferred.holdForReading(message)
+                if (!reservation) return
+                const pace = planTurnTiming({ incoming: message.text, character: runtimeHolder.current.characterForTurn() })
+                const instant = process.env.DSH_COMPANION_NO_READING_DELAY?.trim() === '1'
+                reading.receive({ message, ...reservation }, scope,
+                  instant ? 0 : Math.min(60_000, pace.readMs), instant ? 0 : pace.thinkMs)
+                return
+              }
+              reading.boundary(message, scope)
             }
             logLine('info', `[companion] 这轮要接（${verdict.reason}）`)
 
@@ -15896,7 +15974,7 @@ export async function apply(ctx: Context): Promise<void> {
                   ? baseText
                   : `${baseText}\n\n${mediaHints.join('\n')}`
 
-              if ((process.env.DSH_COMPANION_NO_READING_DELAY ?? '').trim() !== '1' && message.text.trim() !== '') {
+              if (!read && (process.env.DSH_COMPANION_NO_READING_DELAY ?? '').trim() !== '1' && message.text.trim() !== '') {
                 const timing = planTurnTiming({ incoming: message.text, character: runtimeHolder.current?.characterForTurn() })
                 const remaining = Math.min(60_000, timing.readMs) - (Date.now() - receivedAtMs)
                 if (remaining > 0) await waitForOneBotReply(remaining, signal)
@@ -15945,12 +16023,13 @@ export async function apply(ctx: Context): Promise<void> {
                 ...(resumed === undefined ? {} : { deferredReason: resumed.reason }),
                 verifiedPlatform: {
                   token: VERIFIED_PLATFORM_INGRESS,
+                  ...(read ? { draft: read.draft } : {}),
                   samples: (batch?.sources ?? [message]).map((sample, i) => ({
                     text: sample.text, event: sample.eventId, at: Date.parse(sample.receivedAt),
                     ...('messageId' in sample && sample.messageId ? { messageId: sample.messageId } : {}),
                     speaker: String(sample.senderId), ...(i === 0 ? { pages: attachmentFindings } : {}),
                   })),
-                  ...(message.platform === 'wechat' && signal !== undefined ? { signal } : {}),
+                  ...(signal !== undefined ? { signal } : {}),
                   ...('senderAlias' in message && typeof message.senderAlias === 'string' ? { senderAlias: message.senderAlias } : {}),
                 },
                 ...(isOneBot ? { verifiedOneBot: {
@@ -16091,6 +16170,7 @@ export async function apply(ctx: Context): Promise<void> {
             }
 
             if (turnStarted) return 'accepted'
+            if (read && !read.draft.beginFallback()) return 'accepted'
             if (signal?.aborted) return
             if (waitDuringBusy()) return 'waiting'
             if (resumed !== undefined) replyText = deferredReplyReason(resumed.reason) + '，' + replyText
@@ -16231,6 +16311,8 @@ export async function apply(ctx: Context): Promise<void> {
       if (oneBot !== undefined) {
         const { createInboundSource, config, token } = oneBot
         const qqInbox = createOneBotReplyIngress({
+          // Keep QQ deduplication and recall, with one shared reading window for every platform.
+          quietMs: 0,
           deliver: async (batch) => { await handleInbound(batch.message, batch) },
           standalone: (message) => Object.keys(parseOwnerIntent(message.ownerActionText ?? '')).length !== 0,
           onError: (error) => logLine('warn', `[companion] QQ 合批入站处理失败：${error instanceof Error ? error.message : String(error)}`),
@@ -16789,7 +16871,7 @@ export async function apply(ctx: Context): Promise<void> {
             tiebaClient.start()
             startOneBot?.()
           },
-          disposeDeferred: () => deferred.dispose(),
+          disposeDeferred: () => { reading.dispose(); deferred.dispose() },
           deferredStatus: deferred.status,
           flushDeferred: () => { void deferred.drain() },
           ...(oneBot === undefined ? {} : {

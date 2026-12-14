@@ -298,7 +298,7 @@ function StatusDot({ tone, text }: { readonly tone: 'ok' | 'warn' | 'idle' | 'da
 }
 
 /** 开关。 */
-function Toggle({
+export function Toggle({
   checked,
   onChange,
   label,
@@ -319,6 +319,7 @@ function Toggle({
       </span>
       <input
         type="checkbox"
+        role="switch" aria-label={label}
         checked={checked}
         disabled={disabled}
         onChange={(event) => {

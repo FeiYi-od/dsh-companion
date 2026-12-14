@@ -267,7 +267,7 @@ export function createChannelClient(deps: ChannelClientDeps): ChannelClient {
         web.kind === 'ok'
           ? undefined
           : web.kind === 'paused'
-            ? `知乎网页通道被风控：${web.reason ?? '等一段时间再试，不要重启服务'}`
+            ? `知乎网页通道暂停：${web.reason ?? '等一段时间再试，不要重启服务'}`
             : `知乎通道未登录：${web.reason ?? '去面板扫码或贴 Cookie'}`
 
       const poll = await doFetch(

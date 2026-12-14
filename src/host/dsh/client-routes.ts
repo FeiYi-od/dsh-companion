@@ -581,6 +581,7 @@ export interface PanelApi {
   readonly pluginCatalog?: ReturnType<typeof createPluginCatalog>
   readonly runtimeLogs?: Pick<RuntimeLogStore, 'recent'>
   readonly language?: { monitor(): LanguageMonitor | undefined; change(input: LanguageChange): LanguageMonitor | undefined }
+  readonly platformActivity?: (site: 'zhihu' | 'douyin', change?: unknown) => unknown
   readonly quickCapabilities?: {
     read(): QuickCapabilities
     save(toggle: CapabilityToggle): QuickCapabilities | undefined
@@ -1676,7 +1677,8 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
   const privateChannelLogin = (request.path === PANEL_ROUTES.zhihuProxy || request.path === PANEL_ROUTES.wechatProxy ||
     request.path === PANEL_ROUTES.xiaoheiheProxy || request.path === PANEL_ROUTES.bilibiliProxy) &&
     String((request.body as { path?: unknown } | undefined)?.path ?? '').startsWith('/login/')
-  const ownerOnly = privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
+  const activitySite = request.path === PANEL_ROUTES.zhihuProxy ? 'zhihu' : request.path === PANEL_ROUTES.douyinProxy ? 'douyin' : undefined
+  const ownerOnly = !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||
     isOwnerSettingsWrite(request.path) || request.path === PANEL_ROUTES.platformsPluginsInstallation || request.path === PANEL_ROUTES.platformsPluginsDownload
   if (ownerOnly && !(authz.role === 'owner' && (
@@ -1685,6 +1687,15 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
       deps.auth.isExplicitOwnerSession?.(request.sessionId) === true)
   ))) {
     return finish(errorBody(403, 'FORBIDDEN_SCOPE', '此操作需要已验证的主人会话'))
+  }
+  if (activitySite) {
+    const payload = request.body as { method?: unknown; path?: unknown; body?: unknown } | undefined
+    if (payload?.path === '/agent/activity') {
+      if (payload.method !== 'GET' && (payload.method !== 'POST' || !payload.body)) return finish(errorBody(400, 'INVALID_ARGUMENT', '无效的记录操作'))
+      const data = deps.api.platformActivity?.(activitySite, payload.method === 'GET' ? undefined : payload.body)
+      return finish(data ? { status: 200, body: { data }, headers: { 'cache-control': 'no-store' } }
+        : errorBody(400, 'INVALID_ARGUMENT', '请刷新记录后重试'))
+    }
   }
   const privateWorkspace = request.path === PANEL_ROUTES.workspaceRead ||
     request.path === PANEL_ROUTES.workspaceOverview || request.path === PANEL_ROUTES.workspaceRaw

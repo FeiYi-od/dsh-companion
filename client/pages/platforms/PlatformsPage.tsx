@@ -20,6 +20,7 @@ import { WechatPanel } from './WechatPanel.tsx'
 import { ChannelLogin, isScanPlatform, type ScanPlatform } from './ChannelLogin.tsx'
 import { TiebaPanel } from './TiebaPanel.tsx'
 import { XiaoheihePanel } from './XiaoheihePanel.tsx'
+import { ActivityPanel } from './ActivityPanel.tsx'
 import { ZhihuPanel } from './ZhihuPanel.tsx'
 import { Button, Notice } from '../../design-system/components/index.ts'
 import { BrandIcon, BRAND_TINT, type PlatformBrand } from '../../design-system/components/BrandIcon.tsx'
@@ -82,7 +83,7 @@ const isBlocked = (state: PlatformState): boolean => state.kind === 'not-impleme
  * 所以只用它回答一个问题：「这个平台有没有管理面板」，
  * 具体渲染哪个组件在渲染期用 if 决定。
  */
-const PANEL_FOR: ReadonlySet<string> = new Set(['bilibili', 'qq', 'zhihu', 'wechat', 'xiaoheihe', 'tieba'])
+const PANEL_FOR: ReadonlySet<string> = new Set(['bilibili', 'qq', 'douyin', 'zhihu', 'wechat', 'xiaoheihe', 'tieba'])
 
 const BRANDS: Readonly<Record<string, PlatformBrand>> = {
   qq: 'qq', bilibili: 'bilibili', wechat: 'wechat', xiaohongshu: 'xiaohongshu',
@@ -594,9 +595,9 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                       </Button>
                     )
                   ) : null}
-                  {canScan || (scan === 'douyin' && transport && state.kind === 'connected') ? (
+                  {canScan ? (
                     <Button size="sm" variant="secondary" onClick={showLogin}>
-                      {state.kind === 'connected' ? '管理' : '扫码登录'}
+                      扫码登录
                     </Button>
                   ) : null}
                   {PANEL_FOR.has(platform.id) ? (
@@ -609,6 +610,7 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                       title={
                         platform.id === 'bilibili'
                           ? '账号、私信、弹幕、风控、流水'
+                          : platform.id === 'zhihu' || platform.id === 'douyin' ? '管理账号、消息、浏览记录和互动'
                           : platform.id === 'wechat'
                             ? '后端配置、扫码登录、联系人、群聊与原生表情'
                             : platform.id === 'xiaoheihe'
@@ -659,6 +661,8 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
             */}
           {expanded === 'bilibili' ? (
             <BilibiliPanel autoQrSeed={autoQrSeed} onAuthChanged={reload} {...(transport === undefined ? {} : { transport })} />
+          ) : expanded === 'douyin' && transport ? (
+            <ActivityPanel site="douyin" transport={transport} onChanged={reload} login={() => setLogin('douyin')} />
           ) : expanded === 'zhihu' ? (
             <ZhihuPanel {...(transport === undefined ? {} : { transport })} />
           ) : expanded === 'wechat' ? (

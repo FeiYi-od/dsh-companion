@@ -1,5 +1,5 @@
 /** Boolean settings available from the quick configuration page. */
-export const QUICK_CAPABILITIES = ['qqTyping', 'proactiveShare', 'lifeStudy', 'lifeEvents', 'webRead', 'onlineStudy', 'languageLearning'] as const
+export const QUICK_CAPABILITIES = ['mergeReplies', 'qqTyping', 'proactiveShare', 'lifeStudy', 'lifeEvents', 'webRead', 'onlineStudy', 'languageLearning'] as const
 /** Stable key identifying an individual quick setting. */
 export type QuickCapability = (typeof QUICK_CAPABILITIES)[number]
 

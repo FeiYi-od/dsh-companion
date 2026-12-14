@@ -262,7 +262,7 @@ export function buildPlatformStatuses(
              */
             reason:
               zhihuProbe.web.kind === 'paused'
-                ? (zhihuProbe.web.reason ?? '知乎网页风控中，等一段时间再试；不要重启服务')
+                ? (zhihuProbe.web.reason ?? '知乎网页通道暂时暂停，请在管理页查看原因')
                 : (zhihuProbe.web.reason ?? '通道在线，但还没登录知乎（在通道插件里登录）'),
             qrcode: true,
           }

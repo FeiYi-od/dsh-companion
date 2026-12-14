@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
         css.textContent = DESIGN_SYSTEM_CSS
         document.head.appendChild(css)
         window.calls = 0
-        const state = Object.fromEntries(['qqTyping','proactiveShare','lifeStudy','lifeEvents','webRead','onlineStudy','languageLearning']
+        const state = Object.fromEntries(['mergeReplies','qqTyping','proactiveShare','lifeStudy','lifeEvents','webRead','onlineStudy','languageLearning']
           .map(k => [k, { enabled: k !== 'languageLearning', available: true }]))
         const data = {
           settings: { groups: { owner: true, people: true, books: true, screen: true }, intensity: 2, speed: 2 },
@@ -87,4 +87,13 @@ test('关闭期间迟到的查询结果无法恢复监控面板', async ({ page 
   await toggle.click()
   await page.evaluate(() => window.resolveRead())
   await expect(page.locator('.dshc-language')).toHaveCount(0)
+})
+
+test('连续消息合并回复可在通用设置切换', async ({page}) => {
+  const control=page.getByRole('switch',{name:'连续消息合并回复'})
+  await expect(control).toBeChecked()
+  await control.click()
+  await expect(control).not.toBeChecked()
+  await control.click()
+  await expect(control).toBeChecked()
 })

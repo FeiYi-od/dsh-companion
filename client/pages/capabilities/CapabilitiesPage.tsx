@@ -7,6 +7,7 @@ import { LanguagePanel } from './LanguagePanel.tsx'
 import { PageShell } from '../PageShell.tsx'
 
 const CONTROLS = [
+  { key: 'mergeReplies', title: '连续消息合并回复', detail: '阅读和思考时，等同一个人说完再一起回复。开始打字后收到的消息留到下一轮。' },
   { key: 'qqTyping', title: 'QQ 私聊输入提示', detail: '回复准备期间显示正在输入。' },
   { key: 'proactiveShare', title: '主动消息', detail: '关闭后不再主动发独立消息，但仍会继续日常浏览、学习并在聊天中自然回应。' },
   { key: 'lifeStudy', title: '日程自主学习', detail: '为阅读和整理资料预留时段。次日生效。' },

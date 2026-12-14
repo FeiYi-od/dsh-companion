@@ -19,6 +19,14 @@ function loginStatus(value: unknown) {
 }
 
 const proxy = createCompanionProxy('抖音', [
+  { path: '/state', method: 'GET', project: value => {
+    const d = (value ?? {}) as Record<string, unknown>
+    return { loggedIn: d.loggedIn === true, relay: d.relay === true, uid: d.uid, uname: d.uname, polling: d.polling === true }
+  } },
+  { path: '/stats', method: 'GET' },
+  { path: '/recent', method: 'GET' },
+  { path: '/config', method: 'POST' },
+  { path: '/config', method: 'GET' },
   { path: '/login/qr', method: 'POST', project: loginStatus },
   { path: '/login/qr', method: 'GET', project: loginStatus },
   { path: '/login/sms/request', method: 'POST', project: loginStatus },

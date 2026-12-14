@@ -459,7 +459,12 @@
   cursor: not-allowed;
 }
 
+.dshc-root .dshc-bili-toggle:focus-within {
+  outline: 2px solid var(--pv2-bili-accent);
+  outline-offset: 2px;
+}
 .dshc-root .dshc-bili-toggle input {
+  pointer-events: none;
   position: absolute;
   opacity: 0;
   width: 0;
@@ -864,3 +869,29 @@
 .dshc-root .dshc-bili-history__more:hover {
   text-decoration: underline;
 }
+
+/* Shared channel activity */
+.dshc-root .dshc-activity { display:grid; gap:16px; min-width:0; }
+.dshc-root .dshc-activity__tabs, .dshc-root .dshc-activity__actions {
+  display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+}
+.dshc-root .dshc-activity button[aria-pressed] {
+  display:inline-flex; align-items:center; justify-content:center; border:1px solid var(--pv2-bili-card-bd);
+  background:var(--lg-opaque-fill,transparent); color:var(--pv2-fg-2); font:inherit; font-size:13px;
+  cursor:pointer; padding:6px 11px; min-height:34px; border-radius:13px;
+}
+.dshc-root .dshc-activity button[aria-pressed="true"], .dshc-root .dshc-activity button[aria-pressed]:hover {
+  background:var(--pv2-bili-accent-soft); border-color:var(--pv2-bili-accent); color:var(--pv2-bili-accent);
+}
+.dshc-root .dshc-activity__line {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;
+  padding:12px 0; border-bottom:1px solid var(--pv2-bili-card-bd);
+}
+.dshc-root .dshc-activity__line>div:first-child { min-width:0; flex:1 1 190px; overflow-wrap:anywhere; line-height:1.6; }
+.dshc-root .dshc-activity__line a { color:var(--pv2-bili-accent); text-decoration:none; }
+.dshc-root .dshc-activity__line a:hover { text-decoration:underline; }
+.dshc-root .dshc-activity__line small { display:block; color:var(--pv2-fg-3); }
+.dshc-root .dshc-activity h5 { font-size:14px; margin:18px 0 8px; }
+.dshc-root .dshc-activity__advanced summary { cursor:pointer; padding:12px; color:var(--pv2-bili-accent); }
+.dshc-root .dshc-activity .dshc-bili-metrics { margin-bottom:14px; }
+.dshc-root .dshc-activity .dshc-bili-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); }

@@ -35,9 +35,9 @@ import { type JSX, useCallback, useEffect, useRef, useState } from 'react'
 
 import { Button, Field, Input } from '../../design-system/components/index.ts'
 import { call } from '../../api/transport.ts'
+import { ActivityPanel } from './ActivityPanel.tsx'
 import type { AnyTransport } from '../../api/transport.ts'
 import {
-  ChannelMetric,
   ChannelRow,
   ChannelSection,
   ChannelShell,
@@ -47,11 +47,13 @@ import {
 /* ── 通道形状（对应 dsh-channel-zhihu 的 protocol.ts）─────────────────── */
 
 interface ScopeState {
+  readonly cause?: string
   readonly kind: 'ok' | 'paused' | 'missing'
   readonly reason?: string
 }
 
 interface ChannelState {
+  readonly operations?: readonly { operation: string; status: number; until: string }[]
   readonly loggedIn: boolean
   readonly uid?: string
   readonly uname?: string
@@ -66,15 +68,6 @@ interface ChannelState {
     readonly official: ScopeState
     readonly web: ScopeState
   }
-}
-
-interface ChannelStats {
-  readonly inbound: number
-  readonly outbound: number
-  readonly failed: number
-  readonly inboundDm?: number
-  readonly inboundComment?: number
-  readonly inboundNotice?: number
 }
 
 interface ChannelProfile {
@@ -168,7 +161,8 @@ function ScopeRow({
 }): JSX.Element {
   const kind = scope?.kind ?? 'missing'
   const tone = kind === 'ok' ? 'ok' : kind === 'paused' ? 'warn' : 'danger'
-  const text = kind === 'ok' ? '可用' : kind === 'paused' ? '风控中' : '不可用'
+  const names: Record<string, string> = { risk: '账号受限', rate: '请求过频', forbidden: '访问被拒绝', signature_required: '需要验证' }
+  const text = kind === 'ok' ? '可用' : kind === 'paused' ? names[scope?.cause ?? ''] ?? '请求暂停' : '未配置'
   /*
    * 不用 `ChannelRow` —— 它的 `value` 只收 `string`，
    * 而这里要放一个状态徽章 + 原因文本。
@@ -212,7 +206,6 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
   const refreshRequest = useRef(0)
 
   const [state, setState] = useState<ChannelState | undefined>(undefined)
-  const [stats, setStats] = useState<ChannelStats | undefined>(undefined)
   const [profile, setProfile] = useState<ChannelProfile | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
@@ -227,11 +220,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
 
   const refresh = useCallback(async (): Promise<void> => {
     const request = ++refreshRequest.current
-    const [nextState, nextStats, nextProfile] = await Promise.all([
-      channel<ChannelState>(transport, '/state'),
-      channel<ChannelStats>(transport, '/stats'),
-      channel<ChannelProfile>(transport, '/profile'),
-    ])
+    const nextState = await channel<ChannelState>(transport, '/state')
     if (request !== refreshRequest.current) return
     if (nextState.ok) {
       setState(nextState.data)
@@ -240,12 +229,9 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
     } else {
       setError(nextState.reason)
     }
-    if (nextStats.ok) setStats(nextStats.data)
-    if (nextProfile.ok && nextProfile.data.loggedIn !== false) {
-      setProfile(nextProfile.data)
-    } else if (nextProfile.ok && nextProfile.data.loggedIn === false) {
-      setProfile(undefined)
-    }
+    // The account was verified when scanning. A passive panel refresh should
+    // not ask the platform for a remote profile on every visit.
+    if (nextState.ok) setProfile(nextState.data.uname ? { nickname: nextState.data.uname } : undefined)
   }, [transport])
 
   useEffect(() => {
@@ -411,17 +397,19 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
         ) : null}
         <ScopeRow label="网页通道（私信/通知/评论）" scope={state.accessScopes.web} />
         <ScopeRow label="官方通道（搜索/热榜）" scope={state.accessScopes.official} />
+        {state.operations?.map(item =>
+          <ChannelRow key={item.operation} label={item.operation + '暂不可用'} value={'HTTP ' + item.status + ' · 暂停至 ' + new Date(item.until).toLocaleTimeString('zh-CN')} />)}
         <ChannelRow label="轮询" value={state.polling ? '在跑' : '停着'} />
         <ChannelRow
           label="间隔"
           value={state.intervalMs === undefined ? '—' : `${String(Math.round(state.intervalMs / 1000))} 秒`}
         />
         {state.backoffUntil === undefined ? null : (
-          <ChannelRow label="风控退避到" value={state.backoffUntil} />
+          <ChannelRow label="请求暂停至" value={new Date(state.backoffUntil).toLocaleString('zh-CN')} />
         )}
 
         <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-          <Button variant="primary" size="sm" loading={busy} onClick={() => void startQr()}>
+          <Button variant="primary" size="sm" disabled={state.accessScopes.web.kind === 'paused'} loading={busy} onClick={() => void startQr()}>
             扫码登录
           </Button>
           <Button variant="ghost" size="sm" loading={busy} onClick={() => void refresh()}>
@@ -456,7 +444,9 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
         </ChannelSection>
       )}
 
-      {/* ③ 手贴 Cookie */}
+      <ActivityPanel site="zhihu" transport={transport} accountKey={state.uid ?? ''} />
+      {notice ? <p role="status">{notice}</p> : null}
+      <details className="dshc-activity__advanced"><summary>高级接入设置</summary>
       <ChannelSection
         title="手贴 Cookie"
         hint="扫码不可用时的退路 · 必须含 z_c0"
@@ -468,7 +458,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
             <Input
               id={inputId}
               {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
-              value={cookieDraft}
+              type="password" value={cookieDraft}
               placeholder="复制 zhihu.com 的完整 Cookie 串"
               onChange={(event) => setCookieDraft(event.target.value)}
             />
@@ -491,7 +481,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
             <Input
               id={inputId}
               {...(describedBy === undefined ? {} : { 'aria-describedby': describedBy })}
-              value={secretDraft}
+              type="password" value={secretDraft}
               placeholder="在 developer.zhihu.com/profile 新建一个"
               onChange={(event) => setSecretDraft(event.target.value)}
             />
@@ -504,18 +494,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
         </div>
       </ChannelSection>
 
-      {/* ⑤ 统计 */}
-      <ChannelSection title="今日统计" hint={`端口 ${String(state.port)}`}>
-        <div style={{ display: 'flex', gap: 20, flexWrap: 'wrap' }}>
-          <ChannelMetric label="收到" value={String(stats?.inbound ?? 0)} />
-          <ChannelMetric label="发出" value={String(stats?.outbound ?? 0)} />
-          <ChannelMetric label="失败" value={String(stats?.failed ?? 0)} />
-          <ChannelMetric label="待取" value={String(state.pending)} />
-        </div>
-        {notice === undefined ? null : (
-          <p style={{ marginTop: 10, color: 'var(--pv2-bili-muted)' }}>{notice}</p>
-        )}
-      </ChannelSection>
+      </details>
     </ChannelShell>
   )
 }
