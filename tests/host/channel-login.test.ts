@@ -39,14 +39,22 @@ test('Douyin relay only delivers addressed events and replies under the signed-i
       const path = new URL(String(url)).pathname
       const ok = (data: unknown) => Response.json({ ok: true, data })
       if (path === '/state') return ok({ loggedIn: true, uid: '999', port: 6732, relay: true })
-      if (path === '/messages') return ok({ messages: [row, { ...row, senderId: '999' }, { ...row, atMe: false }] })
+      if (path === '/messages') return ok({ messages: [
+        row, { ...row, senderId: '999' }, { ...row, atMe: false },
+        { ...row, id: 'direct', kind: 'dm', conversation: 'douyin:dm:0:1:123:999' },
+        { ...row, id: 'reversed', kind: 'dm', conversation: 'douyin:dm:0:1:999:123' },
+        { ...row, id: 'wrong-self', conversation: 'douyin:dm:0:1:123:777' },
+        { ...row, id: 'wrong-peer', conversation: 'douyin:dm:0:1:456:999' },
+        { ...row, id: 'wrong-type', kind: 'group', conversation: 'douyin:dm:0:1:123:999' },
+      ] })
       sent.push(JSON.parse(String(init?.body)))
       return ok({ chunks: 1 })
     },
   })
   client.start()
   await new Promise(resolve => setImmediate(resolve))
-  assert.deepEqual(incoming.map(m => m.conversation), ['douyin:dm:999:123'])
+  assert.deepEqual(incoming.map(m => m.eventId), ['test', 'direct', 'reversed'])
+  assert.ok(incoming.every(m => m.conversation === 'douyin:dm:999:123'))
   assert.equal((await client.send({ conversation: 'douyin:dm:777:123', text: 'hi' })).ok, false)
   assert.equal((await client.send({ conversation: 'douyin:dm:999:123', text: 'hi' })).ok, true)
   assert.deepEqual(sent, [{ uid: '999', conversation: 'douyin:dm:123', text: 'hi' }])

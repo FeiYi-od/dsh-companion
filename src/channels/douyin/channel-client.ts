@@ -21,6 +21,7 @@ export function douyinConnection() {
 
 interface Entry {
   id: string
+  kind?: string
   conversation: string
   senderId: string
   senderName: string
@@ -30,6 +31,23 @@ interface Entry {
 }
 
 interface Status { loggedIn: boolean; uid?: string; relay?: boolean; port?: number }
+
+// The SDK's private thread id can contain two numeric prefixes and both user ids.
+// Only the validated sender uid is a valid pickFriend target.
+function destination(row: Entry, uid: string) {
+  if (!row.text || !row.id || typeof row.senderId !== 'string' || !/^\d{1,24}$/u.test(row.senderId) ||
+      row.senderId === uid || !row.atMe || typeof row.conversation !== 'string') return undefined
+  const simple = /^douyin:(dm|group):([a-zA-Z0-9_-]{1,100})$/u.exec(row.conversation)
+  if (simple && (!row.kind || simple[1] === row.kind)) {
+    return { kind: simple[1], peer: simple[1] === 'dm' ? row.senderId : simple[2] }
+  }
+  const pair = /^douyin:dm:\d{1,10}:\d{1,10}:(\d{1,24}):(\d{1,24})$/u.exec(row.conversation)
+  if (pair && (!row.kind || row.kind === 'dm') &&
+    ((pair[1] === row.senderId && pair[2] === uid) || (pair[2] === row.senderId && pair[1] === uid))) {
+    return { kind: 'dm', peer: row.senderId }
+  }
+  return undefined
+}
 
 export function createDouyinClient(input: {
   onMessage: (message: DouyinInbound) => Promise<void>
@@ -67,15 +85,13 @@ export function createDouyinClient(input: {
       const batch = await request<{ messages: Entry[] }>('/messages?since=0&waitMs=20000&uid=' + uid, signal, 26_000)
       for (const row of batch.messages) {
         if (signal.aborted) return
-        const match = /^douyin:(dm|group):([a-zA-Z0-9_-]{1,100})$/u.exec(row.conversation)
-        if (!match || !row.text || !row.id || !/^\d{1,24}$/u.test(row.senderId) ||
-            row.senderId === uid || !row.atMe) continue
-        // pickFriend needs the sender's UID, never an IM thread ID.
-        const target = match[1] === 'dm' ? row.senderId : match[2]
+        const target = destination(row, uid)
+        if (!target) continue
+        const { kind, peer } = target
         await input.onMessage({
           platform: 'douyin', eventId: row.id, endpointId: 'douyin-' + uid, botUin: uid,
           senderId: row.senderId, senderName: row.senderName,
-          conversation: 'douyin:' + match[1] + ':' + uid + ':' + target,
+          conversation: 'douyin:' + kind + ':' + uid + ':' + peer,
           atMe: row.atMe, text: row.text, receivedAt: row.at, raw: row,
         })
       }
