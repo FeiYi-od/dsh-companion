@@ -81,6 +81,7 @@ export interface ArchiveMeta {
  */
 const MODE_QUALITY: Readonly<Record<string, KnowledgeSummaryQuality>> = {
   'subtitle-llm': 'high',
+  'video-timeline': 'high',
   'subtitle-extract': 'medium',
   'vision-storyboard': 'medium',
   'metadata-llm': 'medium',

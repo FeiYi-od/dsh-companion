@@ -77,8 +77,8 @@ function watchStatusBadge(item: WatchQueueItemModel): { readonly label: string; 
       tone: 'info',
     },
     watching: { label: '正在观看', tone: 'info' },
-    watched: { label: item.platform === 'douyin' ? '已分析' : '已看完', tone: 'ready' },
-    failed: { label: '拉取失败', tone: 'error' },
+    watched: { label: ['douyin','bilibili'].includes(item.platform) && !item.summary?.startsWith('【全程分段分析') ? '已有摘要' : '已看完', tone: 'ready' },
+    failed: { label: '未完成', tone: 'error' },
   }
   return map[item.status] ?? { label: item.status, tone: 'empty' }
 }
@@ -363,9 +363,10 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
                       <Button size="sm" variant="secondary" disabled={retrying||queueLoading||submitting||!!removingId}
                         onClick={()=>{void retry(item.queueId,true)}}>看下一集</Button>
                     ):null}
-                    {item.platform === 'douyin' && item.status === 'failed' && api?.addSharingWatchLink ? (
+                    {['douyin','bilibili'].includes(item.platform) && (item.status === 'failed' ||
+                      (item.status==='watched' && !item.summary?.startsWith('【全程分段分析'))) && api?.addSharingWatchLink ? (
                       <Button size="sm" variant="secondary" disabled={retrying || queueLoading || submitting || !!removingId}
-                        onClick={() => { void retry(item.queueId) }}>重新分析</Button>
+                        onClick={() => { void retry(item.queueId) }}>完整观看</Button>
                     ) : null}
                     {api?.removeSharingWatchLink ? (
                       <Button

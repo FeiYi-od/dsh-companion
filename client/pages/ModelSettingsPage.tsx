@@ -122,7 +122,7 @@ const TASKS: readonly {
   {
     id: 'video',
     name: '视频理解',
-    purpose: '看视频时优先总结字幕和文案。没有字幕时可分析关键帧或封面，请选择支持图片输入的模型。留空沿用原有的文字和识图设置。',
+    purpose: '看抖音和 B 站公开视频时，OpenCode Go 的 MiMo 或支持 video_url 的自定义端点可接收连续的画面和音轨。按片段计费。无法连续播放时只分析可用的字幕或画面，留空沿用文字和识图设置。',
   },
 ]
 
@@ -532,7 +532,7 @@ export function ModelSettingsPage(): JSX.Element {
                     onChange={(event) => {
                       const parsed = Number(event.target.value)
                       edit(task.id, {
-                        maxTokens: Number.isFinite(parsed) ? Math.min(32_000, Math.max(0, Math.round(parsed))) : 0,
+                        maxTokens: Number.isFinite(parsed) ? Math.min(128_000, Math.max(0, Math.round(parsed))) : 0,
                       })
                     }}
                   />

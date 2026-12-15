@@ -42,7 +42,7 @@ export function createDeferredDelivery(options: {
   readonly availability: () => ReplyAvailability | undefined
   readonly canDeliver: (message: PlatformInbound) => boolean
   readonly scope?: () => string
-  readonly deliver: (message: PlatformInbound, reason: DeferredReason, signal: AbortSignal) => Promise<DeliveryResult>
+  readonly deliver: (message: PlatformInbound, reason: DeferredReason, signal: AbortSignal, sources: readonly PlatformInbound[]) => Promise<DeliveryResult>
   readonly onFault: (problem: 'storage' | 'full' | 'delivery' | 'account', error?: unknown) => void
   readonly mergeReplies?: () => boolean
   readonly now?: () => number
@@ -274,7 +274,7 @@ export function createDeferredDelivery(options: {
               pending.set(item.id, { source: sourceOf(item.payload), active })
             }
             try {
-              const result = await options.deliver(message, first.holdReason, controller.signal)
+              const result = await options.deliver(message, first.holdReason, controller.signal, batch.map(item => item.payload))
               if (result === 'review' && store.transition) {
                 store.transition(ids, 'review')
                 for (const id of ids) pending.delete(id)

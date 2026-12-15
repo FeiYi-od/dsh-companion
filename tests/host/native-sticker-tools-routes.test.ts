@@ -513,8 +513,16 @@ test('workspace storage overview and raw files are served through the owner-auth
   })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  const address = server.address()
+  let address = server.address()
   assert.ok(address !== null && typeof address !== 'string')
+  // Some Windows hosts allocate dynamic ports in the browser's restricted range.
+  for (let i=0; i<10 && address.port<11000; i++){
+    await new Promise<void>(resolve=>server.close(()=>resolve()))
+    server.listen(0,'127.0.0.1')
+    await once(server,'listening')
+    address=server.address()
+    assert.ok(address!==null&&typeof address!=='string')
+  }
   const origin = 'http://127.0.0.1:' + address.port
   const get = (path: string, query: Record<string, string> = {}, range?: string, owner = true) =>
     fetch(origin + path + '?' + new URLSearchParams(query), {

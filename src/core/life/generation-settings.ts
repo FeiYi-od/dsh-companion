@@ -85,6 +85,8 @@ export const EXTENDED_LEISURE_DEFAULTS: ResolvedLeisureWeights = Object.freeze({
  * 原有字段保持必填，避免残缺数据被默认值悄悄覆盖。
  */
 export interface LifeScheduleSettings {
+  readonly rotateBrowsePlatforms?: boolean
+  readonly allowPublicBrowsing?: boolean
   /** 一天排多满。 */
   readonly rhythm: LifeRhythm
   /** 是否在事件描述里写感官细节（气味、光线、温度……）。 */
@@ -138,6 +140,8 @@ const REQUIRED_FIELD_NAMES = [
 ] as const
 const OPTIONAL_BOOLEAN_FIELD_NAMES = [
   'enableBilibiliBrowsing',
+  'rotateBrowsePlatforms',
+  'allowPublicBrowsing',
   'enableZhihuBrowsing',
   'enableDouyinBrowsing',
   'enableXiaoheiheBrowsing',

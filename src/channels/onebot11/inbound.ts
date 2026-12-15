@@ -23,6 +23,7 @@ export interface InboundMessage {
   readonly eventId: string;
   /** Original platform ID used by recall notices. Synthetic events may omit it. */
   readonly messageId?: string;
+  readonly quoteId?: string;
   /** OneBot event time for ordering a short burst. */
   readonly sentAt?: number;
   readonly platform: 'qq-napcat' | 'qq-snowluma';
@@ -127,8 +128,24 @@ function wireId(value: unknown): string {
  * 原来的实现只认 `text` 和 `at`，于是主人发的视频变成 `0 字`。
  * 现在换成 `[分享卡片] 标题 ｜ 简介 https://...`，链接才进得了视频理解。
  */
-function extractText(event: { raw_message?: unknown; message?: unknown }): string {
+export function replyId(event: { raw_message?: unknown; message?: unknown }) {
+  if (Array.isArray(event.message)) {
+    const reply = event.message.find(part => part?.type === 'reply')?.data
+    const id = wireId(reply?.id ?? reply?.message_id)
+    if (id) return id
+  }
+  for (const raw of [event.message, event.raw_message]) {
+    if (typeof raw !== 'string') continue
+    const data = /\[CQ:reply(,[^\]]*)\]/iu.exec(raw)?.[1]
+    const id = wireId(data?.match(/,id=(-?\d+)(?:,|$)/iu)?.[1])
+    if (id) return id
+  }
+  return undefined
+}
+
+export function extractText(event: { raw_message?: unknown; message?: unknown }): string {
   if (typeof event.raw_message === 'string' && event.raw_message !== '') return event.raw_message;
+  if (typeof event.message === 'string') return event.message;
   const segments = Array.isArray(event.message) ? event.message : [];
   const parts: string[] = [];
   for (const segment of segments) {
@@ -156,6 +173,7 @@ function extractText(event: { raw_message?: unknown; message?: unknown }): strin
  * 卡片正文只进 `message.text`（给模型看），不进 `ownerActionText`（决定能不能执行）。
  */
 export function directOneBotActionText(event: { raw_message?: unknown; message?: unknown }): string {
+  if (replyId(event)) return ''
   if (Array.isArray(event.message)) {
     const parts: string[] = []
     for (const part of event.message) {
@@ -629,10 +647,12 @@ export function createInboundSource(options: InboundSourceOptions): InboundSourc
     if (isGroup && onlyFile && !remember(`group-file|${String(targetId)}|${media[0]?.fileId}`)) return;
 
     const recallMessageId = wireId(envelope.message_id);
+    const quoteId = replyId(envelope);
     const sentAt = Number(wireId(envelope.time) || NaN) * 1000;
     const message: InboundMessage = {
       eventId,
       ...(recallMessageId === '' ? {} : { messageId: recallMessageId }),
+      ...(quoteId ? { quoteId } : {}),
       ...(Number.isSafeInteger(sentAt) ? { sentAt } : {}),
       platform,
       endpointId,

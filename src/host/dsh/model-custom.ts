@@ -89,7 +89,7 @@ export function looksLocal(raw: string): boolean {
  */
 export async function callCustomEndpoint(
   config: CustomEndpointConfig,
-  input: { readonly system?: string; readonly user: string; readonly imageDataUrl?: string },
+  input: { readonly system?: string; readonly user: string; readonly imageDataUrl?: string; readonly videoDataUrl?: string },
   signal?: AbortSignal,
 ): Promise<CustomOutcome> {
   const baseUrl = normalizeCustomBaseUrl(config.baseUrl)
@@ -126,6 +126,7 @@ export async function callCustomEndpoint(
 
   try {
     const headers: Record<string, string> = { 'content-type': 'application/json' }
+    if(input.videoDataUrl && baseUrl==='https://opencode.ai/inference/go/openai') headers['x-opencode-session']='companion-video'
     if (typeof config.apiKey === 'string' && config.apiKey.trim().length > 0) {
       headers['authorization'] = `Bearer ${config.apiKey.trim()}`
     }
@@ -133,12 +134,16 @@ export async function callCustomEndpoint(
     const body = {
       model: config.model.trim(),
       stream: false,
+      ...(input.videoDataUrl && /^mimo-/iu.test(config.model) ? {thinking:{type:'disabled'}} : {}),
       ...(config.maxTokens !== undefined && config.maxTokens > 0 ? { max_tokens: config.maxTokens } : {}),
       messages: [
         ...(input.system === undefined || input.system.length === 0
           ? []
           : [{ role: 'system' as const, content: input.system }]),
-        { role: 'user' as const, content: input.imageDataUrl === undefined ? input.user : [
+        { role: 'user' as const, content: input.videoDataUrl ? [
+          { type: 'video_url', video_url: { url: input.videoDataUrl }, fps: 2 },
+          { type: 'text', text: input.user },
+        ] : input.imageDataUrl === undefined ? input.user : [
           { type: 'text', text: input.user },
           { type: 'image_url', image_url: { url: input.imageDataUrl } },
         ] },

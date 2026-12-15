@@ -55,8 +55,7 @@ test('完整字幕优先交给文本模型，提示保留全片首中尾，跳�
   })
   const summarizeText = t.mock.fn(async ({ prompt }: { prompt: string }) => {
     const sampled = prompt.split('[字幕]\n')[1]?.split('\n\n[补充资料]')[0] ?? ''
-    assert.ok(sampled.length <= 6000)
-    for (const part of ['开场', '中段', '结尾', '节选']) assert.ok(sampled.includes(part))
+    assert.equal(sampled,subtitle)
     return summary
   })
   const describeImage = t.mock.fn(async () => summary)
@@ -191,7 +190,7 @@ test('多 P 观看记录转发 page/cid/progressSec，并准确回传上报状�
       // 选中 P2：时长必须跟着 cid 走，不能拿 P1 的 230。
       assert.equal(body['durationSec'], 185)
       // 有完整字幕 = 实际看完这一 P 的全片。
-      assert.equal(body['progressSec'], 185)
+      assert.equal(body['progressSec'], 0, '只读字幕不能上报完播')
       assert.equal(body['reportToBilibili'], item.reportUpstream)
       assert.equal(body['reportUpstream'], item.reportUpstream)
       return Response.json(item.response)

@@ -57,6 +57,8 @@ export const OWNER_ONLY_TOOLS: ReadonlySet<string> = new Set([
   'terminal',
   'shell',
   'run_code',
+  'companion_run_code',
+  'companion_write_code',
   'shell_command',
   'execute_command',
   /* 代码解释器 */

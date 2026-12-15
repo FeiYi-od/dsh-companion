@@ -17,6 +17,7 @@ export interface PlatformBrowseItem {
 }
 
 export interface PlatformBrowseInput {
+  readonly seen?: ReadonlySet<string>
   readonly topic?: string
   readonly topics?: readonly string[]
   readonly signal?: AbortSignal
@@ -424,6 +425,7 @@ export function createXiaoheiheBrowse(deps: PlatformBrowseDeps = {}): PlatformBr
     for (const hit of hits) {
       const url = safePublicHttpsUrl(hit.url)
       if (url === undefined) continue
+      if (!/^(?:www\.)?xiaoheihe\.cn$/u.test(new URL(url).hostname)) continue
       const title = clean(hit.title, 160) || clean(hit.snippet, 120)
       if (title === '') continue
       found.push({

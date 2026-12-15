@@ -358,8 +358,8 @@ export function createSharedLinkInbox(db: DatabaseSync) {
     /** Only at service startup. An interrupted browser session cannot be resumed. */
     recoverInterruptedDouyin(): void {
       db.prepare(`UPDATE ${TABLE} SET status = 'failed', error_reason = ?, updated_at = ?
-        WHERE platform = 'douyin' AND status = 'watching'`)
-        .run('上次抖音分析中断，可重新分析', iso(Date.now()))
+        WHERE platform IN ('douyin','bilibili') AND status = 'watching'`)
+        .run('上次视频分析中断，可重新分析', iso(Date.now()))
     },
 
     /** Queue every link carried by the message; returns the first (de-duplicated) item. */

@@ -95,7 +95,7 @@ export function guardWorkspaceCommand(
 ): { readonly ok: true; readonly command: string; readonly args: readonly string[] } | { readonly ok: false; readonly message: string } {
   if (typeof command !== 'string' || command.length === 0) return { ok: false, message: 'command 必须是非空字符串' }
   if (command.includes('/') || command.includes('\\')) return { ok: false, message: `command 只接受可执行名，不接受路径：${command}` }
-  const rule = COMMAND_WHITELIST[command]
+  const rule = Object.hasOwn(COMMAND_WHITELIST,command) ? COMMAND_WHITELIST[command] : undefined
   if (rule === undefined) {
     return { ok: false, message: `命令不在白名单内：${command}（允许：${Object.keys(COMMAND_WHITELIST).join(' / ')}）` }
   }
@@ -146,7 +146,7 @@ export function installWorkspaceTools(ctx: Context, options: WorkspaceToolsOptio
       defineTool({
         name: WORKSPACE_TOOL_NAMES.write,
         description:
-          '在**她的工作区**里写一个文件（不写本机、不执行）。路径必须是项目内相对路径，单文件 ≤64KB、项目总量 ≤50MB。' +
+          '在独立项目工作区内保存一个文件，不立即执行。路径必须是项目内相对路径，单文件 ≤64KB。' +
           '产物只给人看：返回的引用里 `executable` 恒为 false。',
         parameters: {
           projectSlug: { type: 'string', required: true, description: '项目短名（小写字母数字与连字符）' },
@@ -167,7 +167,7 @@ export function installWorkspaceTools(ctx: Context, options: WorkspaceToolsOptio
           const existing = await options.port.listArtifacts({ projectSlug: args.projectSlug })
           if (existing.ok) {
             const total = existing.value.reduce((sum, artifact) => sum + artifact.bytes, 0)
-            if (total + bytes > WORKSPACE_MAX_PROJECT_BYTES) {
+            if (total - (existing.value.find(f=>f.path===guarded.path)?.bytes??0) + bytes > WORKSPACE_MAX_PROJECT_BYTES) {
               return deny('QUOTA_EXCEEDED', `项目总量超限：${total + bytes} > ${WORKSPACE_MAX_PROJECT_BYTES} 字节`)
             }
           }
@@ -183,12 +183,12 @@ export function installWorkspaceTools(ctx: Context, options: WorkspaceToolsOptio
     ctx.tools.register(
       defineTool({
         name: WORKSPACE_TOOL_NAMES.run,
-        description:
-          '在**她的工作区**里跑一条白名单命令（node <file> / npm test / npm run build / git status / git diff）。' +
-          '禁止 shell 拼接；输出截断 8KB；超时 60 秒；**首版不接网络**。',
+        description: options.port.kind==='docker'
+          ? '在无网络的临时容器中运行项目内 Node.js 脚本。用 node 和一个相对文件名。失败时尝试一次修复和隔离复验，仅复验通过才保存。每次限时 18 秒，输出上限 8 KiB。'
+          : '当前未连接隔离执行服务，不能执行代码。',
         parameters: {
           projectSlug: { type: 'string', required: true, description: '项目短名' },
-          command: { type: 'string', required: true, description: '可执行名（node / npm / git）' },
+          command: { type: 'string', required: true, description: '可执行名，使用 node' },
           args: { type: 'array', items: { type: 'string' }, description: '参数数组（逐段传参，不拼字符串）' },
         },
         output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -205,7 +205,7 @@ export function installWorkspaceTools(ctx: Context, options: WorkspaceToolsOptio
             ...result.value,
             stdout: clipped,
             truncated: result.value.truncated || clipped.length < result.value.stdout.length,
-            timeoutMs: WORKSPACE_EXEC_TIMEOUT_MS,
+            timeoutMs: options.port.kind==='docker'?18_000:WORKSPACE_EXEC_TIMEOUT_MS,
           })
         },
       }),

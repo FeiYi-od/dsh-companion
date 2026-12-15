@@ -7,7 +7,8 @@ import { fetchVideoBrief } from '../../core/media/bilibili-video.ts'
 import { hostname, publicAddress, targetUrl } from './public-web.ts'
 import { douyinVideoTarget, type DouyinFrames } from './douyin-video.ts'
 
-export type VideoUnderstandingMode = 'subtitle-llm' | 'subtitle-extract' | 'vision-storyboard' | 'vision-cover' | 'metadata-llm' | 'metadata-fallback'
+import type { Timeline } from './continuous-video.ts'
+export type VideoUnderstandingMode = 'video-timeline' | 'subtitle-llm' | 'subtitle-extract' | 'vision-storyboard' | 'vision-cover' | 'metadata-llm' | 'metadata-fallback'
 
 /**
  * 观看记录写回结果（本地通道是否落库、是否上报到 B 站账号）。
@@ -49,6 +50,7 @@ export interface UnderstoodVideo {
 export type VideoUnderstandingResult = UnderstoodVideo
 
 export interface VideoUnderstandingDeps {
+  readonly play?: (url:string,signal:AbortSignal)=>Promise<Timeline|undefined>
   readonly onWatching?: () => (item: UnderstoodVideo, page: number, total: number) => void
   readonly bilibiliEndpoint?: () => { readonly port: number; readonly token?: string }
   readonly summarizeText?: (input: { readonly system: string; readonly prompt: string; readonly signal?: AbortSignal }) => Promise<string | undefined>
@@ -59,6 +61,7 @@ export interface VideoUnderstandingDeps {
 }
 
 const labels: Record<VideoUnderstandingMode, string> = {
+  'video-timeline':'全程分段分析',
   'subtitle-llm': '完整字幕总结',
   'subtitle-extract': '字幕摘录',
   'vision-storyboard': '关键帧视觉模型总结',
@@ -215,6 +218,7 @@ function parseVideo(value: unknown, page?: number, fromChannel = false) {
     danmaku: strings(data['danmakuSamples'], ['text', 'content'], 8),
     comments: strings(data['topComments'], ['text', 'content', 'message'], 5),
     transcript: rawText(data['subtitleText']),
+    truncated: data['subtitleTruncated']===true,
     subtitle: clean(data['subtitleText']),
     // 公开接口有 pages 但没写分 P 时长时，不能退回顶层 P1 时长；通道响应直接用顶层。
     durationSec: trustChannelTopLevel ? durationSec : (pageEntry === undefined ? durationSec : pageDuration),
@@ -435,7 +439,7 @@ function imageDimensions(bytes: Buffer): ImageDimensions | undefined {
 function result(mode: VideoUnderstandingMode, summary: string) {
   return {
     mode, modeLabel: labels[mode], summary: excerpt(summary, 400), keyPoints: extractKeyPoints(summary),
-    subtitleUsed: mode.startsWith('subtitle-'), visionUsed: mode.startsWith('vision-'),
+    subtitleUsed: mode.startsWith('subtitle-'), visionUsed: mode.startsWith('vision-') || mode==='video-timeline',
   }
 }
 
@@ -513,8 +517,29 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
     return summary ? result('metadata-llm', summary) : result('metadata-fallback', fallback)
   }
 
+  async function timeline(url:string,signal:AbortSignal,expected?:number) {
+    const movie=await deps.play?.(url,signal).catch(()=>undefined)
+    if(!movie || !movie.notes.length || signal.aborted || (expected && Math.abs(expected-movie.duration)>Math.max(2,expected*0.01)))return
+    const title=videoTitle(movie.title)
+    if(!title)return
+    const notes=movie.notes.join('\n')
+    const summary=movie.notes.length>1 ? await summarize('以下是按时间排列的连续视频片段笔记，相邻片段略有重叠。保留人物、起因、变化和结局，合并重复处。'+summaryFormat+'\n'+notes,title,signal) : movie.notes[0]
+    if(signal.aborted)return
+    return {...result('video-timeline',summary || evidenceExcerpt('逐段笔记',notes)),
+      modeLabel:'全程分段分析 · '+movie.notes.length+' 段 · '+Math.round(movie.duration)+' 秒'+(movie.audio?' · 含音轨':' · 音轨不完整'),
+      archiveEvidence:'[连续视频笔记]\n'+notes,title,durationSec:Math.round(movie.duration)}
+  }
+
   return {
+    async playDouyin(value:string,signal:AbortSignal):Promise<UnderstoodVideo|undefined>{
+      const url=douyinVideoTarget(value)
+      if(!url || signal.aborted)return
+      const played=await timeline(url,signal)
+      if(!played)return
+      return {...played,platform:'douyin',url,author:'',watchedAt:new Date(now()).toISOString(),recordedToHistory:false,reportStatus:'skipped'}
+    },
     async understandBilibiliVideo(bvid: string, options?: {
+      readonly continuous?:boolean
       readonly recordWatch?: boolean
       /** 多 P 视频的分 P 序号（从 1 开始）；>1 时随 `/video/inspect` 转发。 */
       readonly page?: number
@@ -550,11 +575,26 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
       const author = video.author || line(options?.fallbackAuthor, 100)
       const evidence = [video.description && `简介：${video.description}`, video.pages.length && `分集：${video.pages.join('、')}`,
         video.danmaku.length && `弹幕：${video.danmaku.join('；')}`, video.comments.length && `评论：${video.comments.join('；')}`].filter(Boolean).join('\n')
-      let understanding: ReturnType<typeof result> | undefined
-      if (video.subtitle.trim().length >= 80) {
-        const summary = await summarize(`请根据字幕总结《${title}》。${summaryFormat}\n\n[字幕]\n${sample(video.subtitle, 6000)}\n\n[补充资料]\n${evidence}`, title, signal)
+      const url='https://www.bilibili.com/video/'+bvid+'/'+(video.page>1?'?p='+video.page:'')
+      const played=options?.continuous && video.pageConfirmed && (!page || page===video.page)
+        ? await timeline(url,signal??AbortSignal.timeout(3*60*60_000),video.durationSec) : undefined
+      if(signal?.aborted)return
+      let understanding: ReturnType<typeof result> | undefined = played && {
+        ...result('video-timeline',played.summary), modeLabel:played.modeLabel,
+      }
+      if (!understanding && video.subtitle.trim().length >= 80) {
+        const parts=video.subtitle.match(/[\s\S]{1,16000}/gu)??[]
+        const notes:string[]=[]
+        for(const part of parts.slice(0,32)){
+          const note=await summarize('请根据字幕总结《'+title+'》。'+summaryFormat+'\n\n[字幕]\n'+part+'\n\n[补充资料]\n'+evidence,title,signal)
+          if(!note)break
+          notes.push(note)
+        }
+        const summary=notes.length!==parts.length?undefined:notes.length===1?notes[0]:
+          await summarize('请按次序合并所有分段字幕笔记，保留结局。'+summaryFormat+'\n'+notes.join('\n'),title,signal)
         understanding = summary ? result('subtitle-llm', summary) : result('subtitle-extract', evidenceExcerpt('字幕摘录', video.subtitle))
-      } else {
+        if(video.truncated && summary)understanding.modeLabel='部分字幕总结'
+      } else if (!understanding) {
         const images = [
           ...video.storyboards.slice(0, 2).map((image) =>
             ['vision-storyboard', image, '这是官方关键帧时间轴拼图（从左到右、从上到下按播放顺序排列）。根据画面变化和可见文字概述内容与阶段。'] as const),
@@ -579,7 +619,7 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
         ...(video.durationSec === undefined ? {} : { durationSec: video.durationSec }),
         ...(video.category ? { category: video.category } : {}), ...understanding, watchedAt, recordedToHistory: false,
         ...(video.transcript ? { transcript: video.transcript } : {}),
-        ...(evidence ? { archiveEvidence: evidence } : {}),
+        ...(played || evidence ? { archiveEvidence: [played?.archiveEvidence,evidence].filter(Boolean).join('\n') } : {}),
       }
       if (!options?.recordWatch || !deps.bilibiliEndpoint) return output
 
@@ -598,8 +638,7 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
       const pageConfirmed = video.pageConfirmed
       try {
         if (endpoint && pageConfirmed) {
-          const fullWatch = understanding.mode === 'subtitle-llm' || understanding.mode === 'subtitle-extract' ||
-            understanding.mode === 'vision-storyboard'
+          const fullWatch = understanding.mode === 'video-timeline'
           const progressSec = fullWatch ? video.durationSec ?? 0 : 0
           const cover = imageUrl(video.cover)
           const response = await local(endpoint, '/history/record', deadline(5_000, signal), {

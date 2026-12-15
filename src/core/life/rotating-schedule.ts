@@ -483,8 +483,11 @@ function extendedLeisureBlocks(
     const chosen = new Set<LeisureKey>()
     const usedSplitIds = new Set<string>()
 
+    const rotation = options.generation?.rotateBrowsePlatforms
+      ? rotatingPlatforms(day, slots, weights) : []
     for (let slot = 0; slot < slots; slot += 1) {
-      const key = pickWeightedLeisure(LEISURE_KEYS, weights, chosen, random())
+      const draw = random()
+      const key = rotation[slot] ?? pickWeightedLeisure(LEISURE_KEYS, weights, chosen, draw)
       if (key === undefined) break
       chosen.add(key)
       const affinity = BROWSE_PLATFORM_SET.has(key) ? options.platformAffinity?.[key as BrowsePlatformKey] : undefined
@@ -607,6 +610,17 @@ function leisureBlocks(
     }
     return []
   })
+}
+
+/** Anchor the rotation to the calendar, so previews, adjacent weeks and restarts agree. */
+export function rotatingPlatforms(day: string, slots: number, weights: ResolvedLeisureWeights): BrowsePlatformKey[] {
+  const pool = BROWSE_PLATFORM_KEYS.filter(key => weights[key] > 0)
+  if (!pool.length || slots < 1) return []
+  const ordinal = Math.floor(Date.parse(day + 'T00:00:00Z') / DAY_MS)
+  if (!Number.isFinite(ordinal)) return []
+  const count = Math.min(pool.length, slots >= 3 ? 2 : 1)
+  const start = ((ordinal * count) % pool.length + pool.length) % pool.length
+  return Array.from({length: count}, (_, index) => pool[(start + index) % pool.length]!)
 }
 
 export function buildRotatingWeek(input: {
@@ -744,9 +758,9 @@ export function buildRotatingWeek(input: {
       }
       const browseWeight = (platform: BrowsePlatformKey): number => {
         const toggle = toggleOf(platform)
-        if (toggle === false) return 0
+        if (toggle === false || resolved[platform] === 0) return 0
         const boost = boostOf(platform)
-        if (connectedSet.has(platform) || toggle === true) {
+        if (connectedSet.has(platform) || (toggle === true && generation?.allowPublicBrowsing !== false)) {
           return resolved[platform] > 0 || boost > 0 ? resolved[platform] + boost : 0
         }
         return 0

@@ -2510,7 +2510,7 @@ async function dispatchPanelRequest(
           return errorBody(400, 'INVALID_ARGUMENT', '创作模式只接受 next 或 continue')
         }
         if (perRunTokenLimit !== undefined && !isPerRunTokenLimit(perRunTokenLimit)) {
-          return errorBody(400, 'INVALID_ARGUMENT', '单次创作 Token 上限须为 4000–128000 的整数')
+          return errorBody(400, 'INVALID_ARGUMENT', '单次创作 Token 上限须为 4000–256000 的整数')
         }
         if (runAsync !== undefined && typeof runAsync !== 'boolean') {
           return errorBody(400, 'INVALID_ARGUMENT', 'async 须为布尔值')
@@ -2526,7 +2526,7 @@ async function dispatchPanelRequest(
         }
         const perRunTokenLimit = (request.body as Record<string, unknown> | undefined)?.['perRunTokenLimit']
         if (!isPerRunTokenLimit(perRunTokenLimit)) {
-          return errorBody(400, 'INVALID_ARGUMENT', '单次创作 Token 上限须为 4000–128000 的整数')
+          return errorBody(400, 'INVALID_ARGUMENT', '单次创作 Token 上限须为 4000–256000 的整数')
         }
         return { status: 200, body: { data: deps.api.life.creativeSettings(perRunTokenLimit) } }
       }

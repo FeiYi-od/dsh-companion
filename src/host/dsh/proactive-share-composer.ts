@@ -80,6 +80,7 @@ export function isRoboticShareDraft(text: string): boolean {
   if (trimmed.length === 0) return false
 
   const roboticPatterns: readonly RegExp[] = [
+    /^(?:我)?刚看完(?:你之前发我的|你发的|你给我的)?《|(?:你当时附言|细节|关联背景|原始素材|视频标题|视频摘要)\s*[:：]|关键帧|未逐秒观看/u,
     /(?:^|[，,。.\s])(?:我)?刚从.{1,35}(?:看到|读到|刷到|获悉|了解到)《/u,
     /^据.{1,25}(?:报道|消息|称)[，,：:]/u,
     /(?:摘要如下|内容摘要|核心要点|主要内容|要点总结|重点整理|内容概览|关键信息|一句话总结|看点如下|省流版)\s*[:：]/u,
@@ -94,6 +95,19 @@ export function isRoboticShareDraft(text: string): boolean {
   ]
 
   return roboticPatterns.some((pattern) => pattern.test(trimmed))
+}
+
+/** Only a complete, independent conversational line is eligible for the outbox. */
+export function naturalShare(text: string | undefined, material: string): string | undefined {
+  const draft = text?.trim()
+  if (!draft || Array.from(draft).length > 72 || isRoboticShareDraft(draft) ||
+    /[\r\n]|https?:\/\/|<\/?(?:think|system|tool)|\x60{3}|^[[{]|^《/iu.test(draft)) return
+  const compact = (s: string) => s.normalize('NFKC').replace(/[\p{Z}\p{C}\p{P}]/gu,'').toLowerCase()
+  const speech = compact(draft)
+  const source = compact(material)
+  if (speech.length < 2 || source.includes(speech)) return
+  for (let i=0;i+16<=speech.length;i++) if (source.includes(speech.slice(i,i+16))) return
+  return draft
 }
 
 /**
@@ -189,7 +203,7 @@ export function composeProactiveSharePrompt(ctx: ProactiveShareContext): string 
     '【说话要求】',
     '1. 像活人发消息那样带着你自己的感受、小吐槽、意外感或生活联想说出来；绝对不要干巴巴甩完标题和摘要就不管了。',
     ctx.fromOwnerLink === true
-      ? `2. 因为是回应「${ownerName}」之前发来的链接，要带出“我刚看完你丢给我的那个……”的接茬感，回应对方附言里的点或讲讲你看到后的第一反应。`
+      ? '2. 对方知道自己分享过什么，只聊一个有感觉的细节。不要复述标题、概括情节或宣称看完了全片。'
       : '2. 挑一个最让你有感觉的切入点聊开，用你自己的口吻转述，不要机械照抄标题。',
     '3. 句尾留一个自然可接话的尾音（比如一句半开玩笑的感慨、轻巧的反问或把话题自然递给对方），不要像客服或问卷那样生硬发问。',
     '4. 严禁出现「刚从 XX 看到《...》」「摘要如下：」「核心要点：」「重点整理：」「【快讯】」「进度 100%」等新闻播报体或系统格式词。',

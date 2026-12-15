@@ -34,7 +34,7 @@ const STAGE_LABELS: Readonly<Record<string, string>> = {
   failed: '未通过/失败',
 }
 
-const TOKEN_PRESETS = [12_000, 24_000, 48_000, 64_000] as const
+const TOKEN_PRESETS = [24_000, 64_000, 128_000, 192_000, 256_000] as const
 
 const dateTimeFmt = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 const tokenFmt = new Intl.NumberFormat('zh-CN')
@@ -272,7 +272,7 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined)
   const [submittingProjectId, setSubmittingProjectId] = useState<string | undefined>(undefined)
   const [runNotice, setRunNotice] = useState<{ readonly kind: 'info' | 'danger'; readonly text: string } | undefined>(undefined)
-  const [tokenInput, setTokenInput] = useState<string>('24000')
+  const [tokenInput, setTokenInput] = useState<string>('64000')
   const [savingBudget, setSavingBudget] = useState(false)
   const [tickNow, setTickNow] = useState(() => Date.now())
   const seenJobStates = useRef<Map<string, string>>(new Map())
@@ -407,7 +407,7 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
   const saveBudget = async (value?: number) => {
     if (!api?.saveLifeCreativeSettings) return
     const min = data?.settings?.minPerRunTokenLimit ?? 4_000
-    const max = data?.settings?.maxPerRunTokenLimit ?? 128_000
+    const max = data?.settings?.maxPerRunTokenLimit ?? 256_000
     const parsed = value ?? Number(tokenInput)
     if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
       setRunNotice({ kind: 'danger', text: `单次运行 Token 上限需为 ${tokenFmt.format(min)} 至 ${tokenFmt.format(max)} 之间的整数。` })
@@ -531,7 +531,7 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
               <div className="dshc-hub-kpi">
                 <span className="dshc-hub-kpi__label">单次运行预算上限</span>
                 <strong className="dshc-hub-kpi__value">
-                  {tokenFmt.format(data.settings?.perRunTokenLimit ?? 24_000)}
+                  {tokenFmt.format(data.settings?.perRunTokenLimit ?? 64_000)}
                 </strong>
                 <span className="dshc-hub-kpi__sub">仅限单次消耗 · 同一项目不限续写次数</span>
               </div>
@@ -551,14 +551,14 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
                 <div className="dshc-creative-budget__info">
                   <strong>单次运行 Token 上限</strong>
                   <span className="dshc-read__meta">
-                    限制单次调用消耗（4,000–128,000），不限制项目总创作或续写次数；复杂作品可分多天、数周持续「继续打磨当前稿」直到完成。
+                    每次创作可用 4,000–256,000 Token，包含提示词、输出与重试。单次输出仍受作品类型、模型及渠道限制。
                   </span>
                 </div>
                 <div className="dshc-creative-budget__controls">
                   {TOKEN_PRESETS.map((preset) => (
                     <Button
                       key={preset}
-                      variant={(data.settings?.perRunTokenLimit ?? 24_000) === preset ? 'primary' : 'ghost'}
+                      variant={(data.settings?.perRunTokenLimit ?? 64_000) === preset ? 'primary' : 'ghost'}
                       size="sm"
                       disabled={savingBudget}
                       onClick={() => void saveBudget(preset)}
@@ -571,7 +571,7 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
                     className="dshc-input dshc-creative-budget__input"
                     aria-label="自定义单次 Token 上限"
                     min={data.settings?.minPerRunTokenLimit ?? 4_000}
-                    max={data.settings?.maxPerRunTokenLimit ?? 128_000}
+                    max={data.settings?.maxPerRunTokenLimit ?? 256_000}
                     step={1}
                     value={tokenInput}
                     onChange={(event) => setTokenInput(event.currentTarget.value)}

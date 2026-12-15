@@ -7,8 +7,8 @@ import { redactText } from '../../security/index.ts'
 import { CREATIVE_CALL_TIMEOUT_MS, creativeCallCost, creativeOutputLimit } from './creative-writer.ts'
 
 export const MIN_PER_RUN_TOKEN_LIMIT = 4_000
-export const DEFAULT_PER_RUN_TOKEN_LIMIT = 24_000
-export const MAX_PER_RUN_TOKEN_LIMIT = 128_000
+export const DEFAULT_PER_RUN_TOKEN_LIMIT = 64_000
+export const MAX_PER_RUN_TOKEN_LIMIT = 256_000
 
 export function isPerRunTokenLimit(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) &&
@@ -495,7 +495,7 @@ export function createCreativeRuns(db: DatabaseSync, options: {
     },
     settings,
     saveSettings(perRunTokenLimit: number) {
-      if (!isPerRunTokenLimit(perRunTokenLimit)) throw new RangeError('单次创作 Token 上限须为 4000–128000 的整数')
+      if (!isPerRunTokenLimit(perRunTokenLimit)) throw new RangeError('单次创作 Token 上限须为 4000–256000 的整数')
       setSetting.run(perRunTokenLimit)
       return settings()
     },
@@ -522,7 +522,7 @@ export function createCreativeRuns(db: DatabaseSync, options: {
     start(input: CreativeRunInput, config: { readonly mode?: CreativeMode; readonly perRunTokenLimit?: number; readonly model?: string } = {}): StartedCreativeJob {
       if (!validInput(input)) return { state: 'failed', reason: '创作请求无效或服务已关闭' }
       if (config.perRunTokenLimit !== undefined && !isPerRunTokenLimit(config.perRunTokenLimit)) {
-        return { state: 'failed', reason: '单次创作 Token 上限须为 4000–128000 的整数' }
+        return { state: 'failed', reason: '单次创作 Token 上限须为 4000–256000 的整数' }
       }
       const { identity, project } = input
       const mode = config.mode ?? 'next'

@@ -215,13 +215,14 @@ test('0.1.0-m136 动态平台调度、抖音/贴吧装配、兴趣聚焦与自�
   })
 
   try {
-    // 1) 保存旧版 3 键权重配置；未配置新键时由 connectedBrowsePlatforms 动态启用已接入平台
+    // 关闭公开浏览时，只安排已连接平台。权重仍兼容旧的 3 键格式。
     const saveRes = await host.request(PANEL_ROUTES.saveLifeScheduleSettings, {
       rhythm: 'balanced',
       sensoryDetails: true,
       enableStudy: true,
       enableWorldEvents: true,
       leisureWeights: { bilibili: 9, news: 6, offline: 3 },
+      allowPublicBrowsing: false,
     })
     assert.equal(saveRes.status, 200)
 

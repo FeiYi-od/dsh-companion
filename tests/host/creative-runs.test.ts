@@ -246,10 +246,10 @@ test('后台任务在调用模型前可查询，同项目去重并持久化阶�
       return await new Promise<CreativeWriteResult>((resolve) => { release = resolve })
     },
   })
-  assert.equal(runs.settings().perRunTokenLimit, 24_000)
+  assert.equal(runs.settings().perRunTokenLimit, 64_000)
   assert.equal(runs.saveSettings(4000).perRunTokenLimit, 4000)
   assert.throws(() => runs.saveSettings(3999), /4000/u)
-  assert.throws(() => runs.saveSettings(128001), /128000/u)
+  assert.throws(() => runs.saveSettings(256001), /256000/u)
   const started = runs.start(input, { model: 'fixture/configured' })
   assert.equal(started.state, 'running')
   assert.ok(started.completion)
@@ -354,8 +354,8 @@ test('多周续写保留旧版本并传入最近的修订，新一期继续编�
   assert.equal(JSON.parse(requests[1]!.user).previous.body, original.body)
   assert.equal(JSON.parse(requests[2]!.user).previous.body, revision.body)
   assert.equal(JSON.parse(requests[3]!.user).previous.body, revisedAgain.body)
-  assert.deepEqual(requests.map(({ attemptTokenBudget }) => attemptTokenBudget), [24_000, 4000, 128_000, 24_000])
-  assert.equal(runs.settings().perRunTokenLimit, 24_000)
+  assert.deepEqual(requests.map(({ attemptTokenBudget }) => attemptTokenBudget), [64_000, 4000, 128_000, 64_000])
+  assert.equal(runs.settings().perRunTokenLimit, 64_000)
   assert.equal(runs.progress(input.identity).get(input.project.projectId), 2)
 })
 

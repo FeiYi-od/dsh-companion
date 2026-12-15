@@ -16,7 +16,7 @@ const MIN_OUTPUT_TOKENS = 256
 const TRUNCATED = '模型返回截断（达到输出 Token 上限）'
 
 export function creativeOutputLimit(kind: CreativeWriteRequest['artifactKind']): number {
-  return kind === 'script' || kind === 'game' ? 16_384 : 8_192
+  return kind === 'script' || kind === 'game' ? 32_768 : 16_384
 }
 
 function observedTokens(usage: TokenUsage | undefined): number {

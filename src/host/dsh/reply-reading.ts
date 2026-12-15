@@ -6,6 +6,8 @@ export interface ReplyDraft {
   beginFallback(): boolean
   finish(): void
   readonly continuation: boolean
+  readonly unanswered?: readonly PlatformInbound[]
+  trace?: string | undefined
 }
 export interface ReadBatch {
   scope: string
@@ -24,6 +26,9 @@ interface Window {
   scope: string
   speaker: string
   parts: Part[]
+  context?: Part[]
+  count: number
+  chars: number
   timer?: ReturnType<typeof setTimeout>
   stage: 'reading' | 'thinking' | 'typing' | 'done'
   prior?: Window
@@ -54,6 +59,7 @@ export function createReplyReading(options: {
   function draftOf(w: Window): ReplyDraft {
     return {
       continuation: !!w.prior,
+      get unanswered() { return (w.context ?? []).filter(p => !p.signal.aborted).map(p => p.message) },
       // Synchronous fallback runs inside the admission queue. Waiting for a
       // successor here would deadlock that same queue.
       beginFallback() {
@@ -106,6 +112,9 @@ export function createReplyReading(options: {
       const sources = live.map(part => part.message)
       const first = sources[0]
       if (!first || closed) return false
+      // Carry only the dialogue into the replacement draft. The original
+      // messages must not run actions, media imports or language learning twice.
+      w.context = [...(w.prior?.context ?? []), ...live].filter(p => !p.signal.aborted)
       const combined = { text: sources.map(m => m.text).join('\n'), atMe: sources.some(m => m.atMe) }
       const message: PlatformInbound = sources.length === 1 ? first
         : first.platform === 'qq-napcat' || first.platform === 'qq-snowluma'
@@ -131,8 +140,7 @@ export function createReplyReading(options: {
       const speaker = JSON.stringify([m.senderId, 'senderAlias' in m ? m.senderAlias : undefined])
       let w = current.get(key)
       const at = now()
-      if (w && (w.speaker !== speaker || w.parts.length >= 24 ||
-        w.parts.reduce((n, p) => n + p.message.text.length, m.text.length) > 24000)) {
+      if (w && (w.speaker !== speaker || w.count >= 24 || w.chars + m.text.length > 24000)) {
         boundary(m, scope)
         w = undefined
       }
@@ -144,11 +152,14 @@ export function createReplyReading(options: {
         const prior = w?.stage === 'thinking' ? w : undefined
         let resolve!: (ok: boolean) => void
         const admitted = new Promise<boolean>(yes => { resolve = yes })
-        w = { key, scope, speaker, parts: [], stage: 'reading', admitted, resolve, started: at, readUntil: at }
+        w = { key, scope, speaker, parts: [], count: prior?.count ?? 0, chars: prior?.chars ?? 0,
+          stage: 'reading', admitted, resolve, started: at, readUntil: at }
         if (prior) { prior.next = w; w.prior = prior }
         current.set(key, w)
       }
       w.parts.push(part)
+      w.count++
+      w.chars += m.text.length
       clearTimeout(w.timer)
       w.readUntil = Math.max(at, w.readUntil) + readMs
       const window = w

@@ -207,7 +207,7 @@ export function createOneBotTransport(options: OneBotTransportOptions): OneBotTr
      * 因为只有它知道当前 bot 是谁、要改的是哪个群。
      */
     async callAction(action, params) {
-      return client.call(action, params ?? {});
+      return (action === 'get_msg' ? quickClient : client).call(action, params ?? {});
     },
   };
 }

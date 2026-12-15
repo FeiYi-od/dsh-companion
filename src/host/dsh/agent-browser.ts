@@ -5,6 +5,7 @@ import { browserTarget, createBrowserNetwork } from './browser-network.ts'
 import { randomUUID } from 'node:crypto'
 import { douyinVideoTarget, samplePublicPlayer, validateSamples, type DouyinRead } from './douyin-video.ts'
 import { publicVideoLinks, directoryOf, type Directory } from './douyin-series.ts'
+import { recordPlayerClip, readTimeline, type ClipReader } from './continuous-video.ts'
 
 const MAX_SESSIONS = 4
 const SESSION_IDLE_MS = 5 * 60_000
@@ -381,6 +382,41 @@ export function createAgentBrowser(options: Options = {}) {
     finally{await remove(id)}
   }
 
+  async function playVideo(value:string, describe:ClipReader, caller:AbortSignal, progress:(end:number,total:number)=>void) {
+    const dy=douyinVideoTarget(value)
+    if(!dy && !/^https:\/\/www\.bilibili\.com\/video\/BV[1-9A-HJ-NP-Za-km-z]{10}\/(?:\?p=[1-9]\d{0,3})?$/u.test(value))return
+    const target=dy??value
+    const control=new AbortController()
+    const signal=AbortSignal.any([caller,control.signal,AbortSignal.timeout(3*60*60_000)])
+    const id='video-public-'+randomUUID()
+    operations.set(id,control)
+    try{
+      return await bounded(async()=>{
+        const {page}=await getPage(id,signal)
+        const response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:15000})
+        if(!response || response.status()>=400)return
+        const here=new URL(page.url())
+        const safe=()=>{
+          const loc=new URL(page.url())
+          if(dy)return loc.origin==='https://www.douyin.com' && /^\/video\/\d{6,24}\/?$/u.test(loc.pathname) &&
+            loc.pathname===here.pathname && douyinVideoTarget(loc.href)===loc.origin+loc.pathname.replace(/\/$/u,'') &&
+            (target.startsWith('https://v.douyin.com/') || douyinVideoTarget(loc.href)===target)
+          const expected=new URL(target)
+          return loc.origin===expected.origin && loc.pathname===expected.pathname &&
+            (loc.searchParams.get('p')||'1')===(expected.searchParams.get('p')||'1')
+        }
+        if(!safe())return
+        return readTimeline({site:dy?'douyin':'bilibili',path:here.pathname,page:Number(here.searchParams.get('p')||1)},
+          async request=>{
+            if(!safe())return
+            const result=await bounded(()=>page.evaluate(recordPlayerClip,request),AbortSignal.any([signal,AbortSignal.timeout(82000)]))
+            return safe()?result:undefined
+          },describe,signal,progress)
+      },signal)
+    }catch{return undefined}
+    finally{control.abort();operations.delete(id);await remove(id)}
+  }
+
   async function readDouyin(value: string, caller: AbortSignal): Promise<DouyinRead> {
     const target = douyinVideoTarget(value)
     if (!target) return { ok: false, reason: '请提供抖音单条公开视频链接或分享短链' }
@@ -416,6 +452,7 @@ export function createAgentBrowser(options: Options = {}) {
   return {
     execute,
     douyinDirectory,
+    playVideo,
     readDouyin,
     closeSession,
     async dispose(): Promise<void> {

@@ -36,6 +36,7 @@ export interface ArtifactRef {
 
 /** 一次命令执行的结果（只回文本，不回句柄）。 */
 export interface RunResult {
+  readonly repaired?: boolean
   readonly exitCode: number
   /** stdout，**截断到 8KB**（由端口实现负责截断，工具层再兜一次）。 */
   readonly stdout: string

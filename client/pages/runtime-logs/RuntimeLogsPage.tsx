@@ -152,7 +152,10 @@ function LogLine({ entry, focus }: { readonly entry: RuntimeLog; readonly focus:
         {entry.trace ? <button className="dshc-runtime-logs__trace" title="只看这条消息的处理过程"
           onClick={() => focus(entry.trace!)}>#{entry.trace}</button> : null}
         <span className="dshc-runtime-logs__message">{entry.message}</span>
-        {entry.body ? <div className="dshc-runtime-logs__body">{entry.body}</div> : null}
+        {entry.body ? <div className="dshc-runtime-logs__body"><strong>{
+          entry.code === 'DM_INBOUND' ? '来信' : entry.code === 'DM_QUOTE' ? '引用原文' :
+          entry.code === 'DM_DRAFT' ? '草稿' : entry.code === 'DM_SENT' ? '已发出' : '尝试发送'
+        }</strong>　{entry.body}</div> : null}
         <span className="dshc-sr-only">　{CATEGORY_LABELS[entry.category]}</span>
       </div>
     </div>
@@ -333,7 +336,7 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
           </div>
           {flow ? <label className="dshc-runtime-logs__auto">
             <input type="checkbox" checked={details} onChange={e => { setCursors([]); setDetails(e.currentTarget.checked) }} />
-            显示收发正文
+            显示收发正文与引用
           </label> : null}
         </div>
         {flow ? <div className="dshc-runtime-logs__sites">
@@ -411,7 +414,7 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
           </Notice>
         )}
         <p className="dshc-runtime-logs__privacy dshc-read__meta">
-          {flow ? '点击编号追踪同一次收发。仅主人可见，保留最近 24 小时内最多 500 条事件。正文最多 1,200 字，隐藏常见敏感信息，复制日志时不带正文。' :
+          {flow ? '点击编号查看本轮来信、引用、合并、模型与工具处理、草稿和平台回执。仅主人可见，保留最近 24 小时内最多 500 条事件。正文最多 1,200 字，隐藏常见敏感信息，复制日志时不带正文。' :
             '此视图只显示脱敏的运行事件。收件、模型调用、工具执行和回发结果可在「消息与连接」中核对。'}
         </p>
         <div className="dshc-runtime-logs__console">

@@ -96,7 +96,7 @@ export interface ModelRoutePolicy extends ModelRoute {
   readonly maxAttempts?: number
   /** 单次请求超时（毫秒）。默认 15000，范围 1000-120000。 */
   readonly timeoutMs?: number
-  /** 单次 Token 上限。0 = 不限制（默认 0）。范围 0-32000。 */
+  /** 单次 Token 上限。0 = 不限制（默认 0）。范围 0-128000。 */
   readonly maxTokens?: number
 }
 
@@ -306,7 +306,7 @@ export function validateModelRoutes(value: unknown): ModelRoutes {
         : {}),
       maxAttempts: clampInt(fields.maxAttempts, DEFAULT_MAX_ATTEMPTS, 1, 20),
       timeoutMs: clampInt(fields.timeoutMs, DEFAULT_CALL_TIMEOUT_MS, 1000, 120_000),
-      maxTokens: clampInt(fields.maxTokens, DEFAULT_MAX_TOKENS, 0, 32_000),
+      maxTokens: clampInt(fields.maxTokens, DEFAULT_MAX_TOKENS, 0, 128_000),
     }
   }
 

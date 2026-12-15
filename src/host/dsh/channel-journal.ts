@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import type { RuntimeLogCategory, RuntimeLogEntry, RuntimeLogPage, RuntimeLogQuery } from './runtime-logs.ts'
 
 const stages = {
+  quote:['channels','解析 QQ 引用'], merged:['agent','合并未答来信'], processing:['agent','开始处理'],
+  superseded:['agent','收到补充，旧草稿未发出'], typing:['agent','开始打字'], proactive:['agent','主动分享'],
+  video:['agent','分析视频'], skipped:['agent','跳过本次发送'],
   start: ['channels', '启动接入插件'], online: ['channels', '账号已登录，收件监听运行中'],
   offline: ['channels', '通道不可用或账号未登录'], paused: ['channels', '已登录，转发关闭'],
   web: ['channels', '官方网页会话'], inbound: ['channels', '收到消息'], blocked: ['channels', '联系人已屏蔽'],
@@ -74,20 +77,40 @@ export function createChannelJournal(options: { directory?: string; now?: () => 
     }
   }
   const routes = new Map<string,{trace:string; at:number}>()
+  const inboundTraces = new Map<string,string>()
+  const sourceKey = (conversation:string,id:string) => digest(JSON.stringify([conversation,id]))
+  function inbound(platform:string, conversation:string, detail:string, body:string, id:string) {
+    const trace = event(platform,conversation,'inbound',detail,body)
+    if (trace) inboundTraces.set(sourceKey(conversation,id),trace)
+    if(inboundTraces.size>capacity) inboundTraces.delete(inboundTraces.keys().next().value!)
+    return trace
+  }
+  function link(conversation:string, ids:readonly string[]) {
+    const route = digest(conversation)
+    const keys = new Set(ids.map(id=>inboundTraces.get(sourceKey(conversation,id))).filter(x=>x!==undefined))
+    const trace = keys.values().next().value
+    if (!trace) return undefined
+    if (keys.size>1) {
+      records=records.map(row=>row.route===route && keys.has(row.trace)?{...row,trace}:row)
+      for(const id of ids) inboundTraces.set(sourceKey(conversation,id),trace)
+      if(keys.has(routes.get(route)?.trace??'')) routes.set(route,{trace,at:clock()})
+    }
+    return trace
+  }
   function event(platform:string, conversation:string, stage:Stage, detail='', body?:string, trace?:string) {
     if (!Object.hasOwn(names,platform)) return
     const component=names[platform]!
     const at=clock()
     const route=digest(conversation || 'connect:'+platform)
     const old=routes.get(route)
-    const key=trace ?? (old && at-old.at<10*60_000 && stage!=='inbound' ? old.trace : randomUUID().slice(0,8)+randomUUID().slice(0,2))
-    routes.set(route,{trace:key,at})
+    const key=trace ?? (old && at-old.at<10*60_000 && stage!=='inbound' && stage!=='proactive' ? old.trace : randomUUID().slice(0,8)+randomUUID().slice(0,2))
+    if(stage!=='proactive' && (!trace || old?.trace===key)) routes.set(route,{trace:key,at})
     if(routes.size>capacity)routes.delete(routes.keys().next().value!)
     const [category,label]=stages[stage]
     records.push({ id:next++,time:new Date(at).toISOString(),stage,trace:key,route,component,
       level:stage==='error'||stage==='failed'?'error':stage==='offline'||stage==='uncertain'?'warn':'info',
       code:'DM_'+stage.toUpperCase(),category,message:label+(detail?' · '+privatePreview(detail, true).slice(0,180):''),
-      ...(body && ['inbound','draft','sending','sent','failed','uncertain'].includes(stage) ? {body:privatePreview(body)} : {}) })
+      ...(body && ['inbound','quote','draft','sending','sent','failed','uncertain'].includes(stage) ? {body:privatePreview(body)} : {}) })
     prune()
     if(file&&!pending){pending=setTimeout(flush,600);pending.unref()}
     return key
@@ -121,5 +144,5 @@ export function createChannelJournal(options: { directory?: string; now?: () => 
   }
   const cleanup=file?setInterval(flush,30*60_000):undefined
   cleanup?.unref()
-  return {event, recent, delivery, flush, dispose(){clearInterval(cleanup);flush()}}
+  return {event, inbound, link, recent, delivery, flush, dispose(){clearInterval(cleanup);flush()}}
 }

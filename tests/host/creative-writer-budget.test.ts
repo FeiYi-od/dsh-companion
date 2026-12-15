@@ -117,7 +117,7 @@ test('累计记录多个模型上报的用量，单次输出越限即中止', as
   assert.match(result.reason, /超.*输出上限/u)
 })
 
-test('按产物类型开放单次输出额度，脚本和小游戏 16K，文字作品 8K', async () => {
+test('按产物类型开放单次输出额度，脚本和小游戏 32K，文字作品 16K', async () => {
   const limits: number[] = []
   const game = '<!doctype html><html><head></head><body><script>console.log(1)</script></body></html>'
   for (const artifactKind of ['script', 'game', 'fiction', 'essay', 'cultivation'] as const) {
@@ -131,7 +131,7 @@ test('按产物类型开放单次输出额度，脚本和小游戏 16K，文字�
     })
     assert.ok(result.ok)
   }
-  assert.deepEqual(limits, [16_384, 16_384, 8_192, 8_192, 8_192])
+  assert.deepEqual(limits, [32_000, 32_000, 16_384, 16_384, 16_384])
 })
 
 test('截断后在同一模型接续，保留接缝空白，单独计时并按实报超出预留的部分扣减下次额度', async (t) => {

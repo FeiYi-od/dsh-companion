@@ -218,6 +218,8 @@ const RHYTHM = [
 const OPTIONS = [
   { key: 'sensoryDetails', title: '日常细节', note: '在安排中写出具体的动作和场景。' },
   { key: 'enableStudy', title: '自主学习', note: '在合适的空档给阅读和学习留时间。' },
+  { key: 'rotateBrowsePlatforms', title: '自主轮换平台', note: '每天留出 1 个休闲时段轮换平台，设置 3 次及以上时留出 2 个。其余时段按兴趣和权重分配。' },
+  { key: 'allowPublicBrowsing', title: '浏览未接入平台', note: '未登录的站点只浏览公开内容，不代替账号登录、点赞或发言。需要开启网页读取。' },
   { key: 'enableBilibiliBrowsing', title: '浏览 B 站', note: '在休闲时段安排刷 B 站，结合人设兴趣看视频。' },
   { key: 'enableZhihuBrowsing', title: '刷知乎', note: '在休闲时段翻翻感兴趣的话题和问答。' },
   { key: 'enableDouyinBrowsing', title: '刷抖音', note: '在休闲时段刷刷感兴趣的短视频和短剧动态。' },
@@ -391,8 +393,8 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
             ))}
             <div className="dshc-calendar__weight-head">
               <h4>平台冲浪与看小说频率</h4>
-              <p>权重越高，安排机会越多，设为 0 可停用该项；平台与看小说需同时开启上方对应开关。</p>
-              <p>未单独关闭时，系统会自动在当前已接入的平台里随机安排每日娱乐；你聊到某平台作品或加入待看单时会自动提高对应倾向，看完后恢复均衡。</p>
+              <p>权重为 0 或关闭对应开关后，该项目退出自动安排。权重越高，额外分到休闲时段的机会越多。</p>
+              <p>聊到某个平台的作品或加入待看单，会暂时提高对应平台的权重。</p>
             </div>
             {LEISURE_OPTIONS.map(({ key, label }) => (
               <div className="dshc-calendar__setting dshc-calendar__weight" key={key}>
