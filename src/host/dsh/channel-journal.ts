@@ -7,6 +7,7 @@ const stages = {
   quote:['channels','解析 QQ 引用'], merged:['agent','合并未答来信'], processing:['agent','开始处理'],
   superseded:['agent','收到补充，旧草稿未发出'], typing:['agent','开始打字'], proactive:['agent','主动分享'],
   video:['agent','分析视频'], skipped:['agent','跳过本次发送'],
+  coverage:['agent','核对多话题回复'],
   start: ['channels', '启动接入插件'], online: ['channels', '账号已登录，收件监听运行中'],
   offline: ['channels', '通道不可用或账号未登录'], paused: ['channels', '已登录，转发关闭'],
   web: ['channels', '官方网页会话'], inbound: ['channels', '收到消息'], blocked: ['channels', '联系人已屏蔽'],

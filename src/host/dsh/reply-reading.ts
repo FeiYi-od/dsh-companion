@@ -8,6 +8,9 @@ export interface ReplyDraft {
   readonly continuation: boolean
   readonly unanswered?: readonly PlatformInbound[]
   trace?: string | undefined
+  readonly carry?: Map<string,string>
+  readonly replaced?: boolean
+  quotes?: Map<string,string>
 }
 export interface ReadBatch {
   scope: string
@@ -27,6 +30,7 @@ interface Window {
   speaker: string
   parts: Part[]
   context?: Part[]
+  carry: Map<string,string>
   count: number
   chars: number
   timer?: ReturnType<typeof setTimeout>
@@ -59,6 +63,8 @@ export function createReplyReading(options: {
   function draftOf(w: Window): ReplyDraft {
     return {
       continuation: !!w.prior,
+      carry:w.carry,
+      get replaced(){return !!w.next},
       get unanswered() { return (w.context ?? []).filter(p => !p.signal.aborted).map(p => p.message) },
       // Synchronous fallback runs inside the admission queue. Waiting for a
       // successor here would deadlock that same queue.
@@ -152,7 +158,7 @@ export function createReplyReading(options: {
         const prior = w?.stage === 'thinking' ? w : undefined
         let resolve!: (ok: boolean) => void
         const admitted = new Promise<boolean>(yes => { resolve = yes })
-        w = { key, scope, speaker, parts: [], count: prior?.count ?? 0, chars: prior?.chars ?? 0,
+        w = { key, scope, speaker, parts: [], carry:prior?.carry??new Map(), count: prior?.count ?? 0, chars: prior?.chars ?? 0,
           stage: 'reading', admitted, resolve, started: at, readUntil: at }
         if (prior) { prior.next = w; w.prior = prior }
         current.set(key, w)

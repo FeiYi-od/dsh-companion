@@ -75,6 +75,7 @@ import { oneBotMessageSegments, parseJsonCard, parseShareSegment } from './chann
 import { createPlatformActivity } from './host/dsh/platform-activity.ts'
 import { createReplyReading, createDraftTracker, type ReadBatch, type ReplyDraft } from './host/dsh/reply-reading.ts'
 import { createDialogueContext } from './host/dsh/dialogue-context.ts'
+import { reviewReply } from './host/dsh/reply-coverage.ts'
 import { createDeferredDelivery, deferredReplyReason, type DeferredReason, type PlatformInbound } from './host/dsh/deferred-delivery.ts'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { createFileLogger } from './infrastructure/log-file.ts'
@@ -2802,12 +2803,12 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   })
   contentArchiverRef.current = contentArchiver
 
-  async function generateIsolatedText(task:'proactive'|'repair',system:string,user:string,limit:number){
-    const route=(task==='repair'?modelRoutes.selectWriting():modelRoutes.select('proactive')) ??
+  async function generateIsolatedText(task:'proactive'|'repair'|'coverage',system:string,user:string,limit:number){
+    const route=(task==='repair'?modelRoutes.selectWriting():modelRoutes.select(task==='coverage'?'chat':'proactive')) ??
       modelRoutes.select('chat') ?? modelRoutes.selectDefault()
     if (!route) return
     const maxTokens=Math.min(route.maxTokens||limit,limit)
-    const timeoutMs=Math.min(route.timeoutMs||45_000,45_000)
+    const timeoutMs=Math.min(route.timeoutMs||45_000,task==='coverage'?14000:45000)
     const signal=AbortSignal.timeout(timeoutMs)
     try {
       if(route.provider===CUSTOM_PROVIDER){
@@ -4749,13 +4750,19 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
            *
            * 拆分的判据与边界见 `core/turn/reply-split.ts`。
            */
+          const reviewed=draft && await reviewReply(draft,displayText,(system,user)=>generateIsolatedText('coverage',system,user,1024))
+          if(reviewed)runtimeLogs.journal?.event(inferPlatform(destination),destination,'coverage',
+            (reviewed.requested?(reviewed.checked?'已逐项核对':'核对未完成，保留原答'):'已核对引用')+
+            ' · 补答 '+reviewed.count+' 项',undefined,draft?.trace)
           if (draft && !(await draft.beginTyping())) {
+            const prior=draft.unanswered
+            if(prior?.length===1 && !signal?.aborted && displayText.length<=500)draft.carry?.set(prior[0]!.eventId,displayText)
             runtimeLogs.journal?.event(inferPlatform(destination),destination,'superseded','',undefined,draft.trace)
             return
           }
           runtimeLogs.journal?.event(inferPlatform(destination),destination,'typing','',undefined,draft?.trace)
           const messages = splitReplyIntoMessages(
-            normalizeSocialReply(displayText, bound.platform, { emojiPolicy: storagePolicyStore.get().emojiPolicy }),
+            normalizeSocialReply(reviewed?.text??displayText, bound.platform, { emojiPolicy: storagePolicyStore.get().emojiPolicy }),
           )
 
           /*
@@ -16664,7 +16671,10 @@ export async function apply(ctx: Context): Promise<void> {
               const stage = (type:'quote'|'merged', label:string, body?:string)=>
                 runtimeLogs.journal?.event(message.platform,message.conversation,type,label,body,trace)
               if(unanswered.length>1) stage('merged',unanswered.length+' 条 · '+(read?.draft.continuation?'思考中收到补充':resumed?'待收队列':'连续阅读'))
-              const context = await dialogue.compose(unanswered,(label,body)=>stage('quote',label,body))
+              const context = await dialogue.compose(unanswered,(label,body,id)=>{
+                if(read && body)(read.draft.quotes??=new Map()).set(id,body)
+                stage('quote',label,body)
+              })
               const chatText = context && (kind==='group'?'['+speakerLabel+'] ':'')+context+
                 (mediaHints.length?'\n\n'+mediaHints.join('\n'):'')
 
