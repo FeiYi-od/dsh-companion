@@ -872,6 +872,37 @@
 
 /* Shared channel activity */
 .dshc-root .dshc-activity { display:grid; gap:16px; min-width:0; }
+.dshc-root .dshc-reply-auth {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:center;
+  padding:var(--dshc-s-4);
+  gap:var(--dshc-s-4);
+  margin-block-start:var(--dshc-s-3);
+  background:var(--pv2-bili-accent-soft);
+  border:1px solid var(--pv2-bili-card-bd);
+  border-radius:var(--dshc-r-lg);
+  scroll-margin-block:16px;
+}
+.dshc-root .dshc-reply-auth__qr {
+  display:block;
+  flex:none;
+  inline-size:min(240px,100%);
+  block-size:auto;
+  aspect-ratio:1;
+  image-rendering:pixelated;
+  object-fit:contain;
+  border-radius:var(--dshc-r-sm);
+}
+.dshc-root .dshc-reply-auth__body {
+  display:grid;
+  flex:1 1 230px;
+  gap:var(--dshc-s-3);
+  min-inline-size:0;
+  overflow-wrap:anywhere;
+}
+.dshc-root .dshc-reply-auth__body .dshc-input { inline-size:min(100%,260px); }
 .dshc-root .dshc-activity__tabs, .dshc-root .dshc-activity__actions {
   display:flex; align-items:center; gap:6px; flex-wrap:wrap;
 }

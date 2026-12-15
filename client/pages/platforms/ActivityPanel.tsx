@@ -7,6 +7,11 @@ import { ChannelMetric, ChannelSection, ChannelShell, ChannelStatus } from './Ch
 import { DouyinReplyLogin } from './DouyinReplyLogin.tsx'
 
 type Site = 'zhihu' | 'douyin'
+type ReplyStatus = {
+  enabled:boolean;last:string;bound?:boolean;matched?:boolean;receivedAt?:string;delivery?:string;upgradeRequired?:boolean
+}
+const outcomes:Record<string,string>={waiting:'待处理',accepted:'处理中',draft:'已生成回复',sent:'平台已确认发送',
+  failed:'发送失败',uncertain:'已提交，结果待核对',inbound:'已收件'}
 type Activity = { title: string; url: string; source: string; at: string }
 type Mark = Activity & { kind: 'like' | 'save'; actor: 'agent' | 'owner' }
 type Library = { history: Activity[]; marks: Mark[]; auto: boolean }
@@ -51,7 +56,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
   const [tab, setTab] = useState<Tab>('浏览记录')
   const [limit, setLimit] = useState(8)
   const [account, setAccount] = useState<Account | undefined>(undefined)
-  const [web,setWeb] = useState<{enabled:boolean;last:string}|undefined>(undefined)
+  const [web,setWeb] = useState<ReplyStatus|undefined>(undefined)
   const [checking,setChecking] = useState(false)
   const [library, setLibrary] = useState<Library | undefined>(undefined)
   const [stats, setStats] = useState<Stats | undefined>(undefined)
@@ -93,7 +98,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
       dy ? send<Account>('/state').catch(() => undefined) : undefined,
       send<Stats>('/stats').catch(() => undefined),
       send<{ items: RecordItem[] }>('/recent').catch(() => undefined),
-      dy ? send<{enabled:boolean;last:string}>('/agent/web').catch(()=>undefined) : undefined,
+      dy ? send<ReplyStatus>('/agent/web').catch(()=>undefined) : undefined,
     ])
     if (revision !== request.current) return
     setLibrary(local?.history && local.marks ? local : undefined)
@@ -142,9 +147,14 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
           : <Button size="sm" onClick={login}>扫码登录抖音</Button>}
       </div>
       {account?.loggedIn && <div className="dshc-activity__line">
-        <span className="dshc-read__meta">主人私信回发 · {!web?.enabled?'待验证':web.last==='check'?'请重新验证':
-          web.last==='uncertain'?'回执待核对':web.last==='verified'?'官网已验证':'已配置，发送时核对'}</span>
-        <Button variant="ghost" size="sm" disabled={busy || checking} onClick={()=>setChecking(true)}>验证私信回发</Button>
+        <div aria-live="polite">
+          {web?.bound!==undefined&&<strong>{!web.bound?'尚未绑定主人':web.matched?'主人已绑定 · 私信身份已匹配':'主人已绑定 · 等待匹配私信'}</strong>}
+          <small>私信回发 · {checking?'验证面板已打开':!web?'状态不可用':!web.enabled?'待验证':web.last==='check'?'请重新验证':
+            web.last==='uncertain'?'回执待核对':web.last==='verified'?'官网已验证':'已配置，发送时核对'}</small>
+          {web?.receivedAt&&<small>最近收件 {date(web.receivedAt)} · {outcomes[web.delivery??'']??'处理中'}
+            {web.upgradeRequired?'（10509，旧通道要求升级）':''}</small>}
+        </div>
+        {!checking&&<Button variant="ghost" size="sm" disabled={busy} onClick={()=>setChecking(true)}>验证私信回发</Button>}
       </div>}
       {checking && <DouyinReplyLogin transport={transport} close={()=>{setChecking(false);void refresh()}} />}
     </ChannelSection> : null}

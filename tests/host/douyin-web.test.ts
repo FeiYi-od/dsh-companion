@@ -66,3 +66,50 @@ test('扫码遇短信验证只自动请求一次，限时允许重发，验证�
     assert.equal(submitted,1)
   }finally{await login.cancel()}
 })
+
+test('扫码前官网连接重置仅重连一次，页面临时跳转保留验证会话，日志不含二维码和验证凭据',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']})
+  const events:string[]=[]
+  let starts=0,dialogs=0
+  const page={
+    url:()=> 'https://www.douyin.com/user/self',
+    frames:()=>[{url:()=>''}],
+    evaluate:async()=>{
+      if(++dialogs===1)throw Error('Execution context was destroyed during navigation')
+      return {text:'扫码登录',qr:'private-image',match:false}
+    },
+  } as unknown as Page
+  const login=createWebLogin({
+    report:m=>events.push(m),account:async()=>({uid:'1',uname:'test'}),
+    launch:async()=>{if(++starts===1)throw Error('net::ERR_CONNECTION_RESET private-token');return page},
+    close:async()=>{},ready:async()=>assert.fail(),
+  })
+  try{
+    const started=login.action({kind:'start'})
+    await new Promise<void>(r=>setImmediate(r))
+    t.mock.timers.tick(901)
+    const {key}=await started
+    assert.ok(key)
+    assert.equal(starts,2)
+    const poll=()=>login.action({kind:'poll',key})
+    assert.equal((await poll()).phase,'loading')
+    assert.equal((await poll()).image,'private-image')
+    await poll()
+    assert.deepEqual(events,['首次打开官网失败，重新连接一次','正在加载登录页','等待扫码'])
+    assert.equal(login.active(),true)
+  }finally{await login.cancel()}
+})
+
+test('浏览器启动失败后立即释放会话，错误码和日志均不复述浏览器原始错误',async()=>{
+  let attempts=0,closed=0
+  const events:string[]=[]
+  const login=createWebLogin({
+    report:m=>events.push(m),account:async()=>({uid:'1',uname:'test'}),
+    launch:async()=>{attempts++;throw Error('browser launch failed private-token')},
+    close:async()=>{closed++},ready:async()=>assert.fail(),
+  })
+  assert.deepEqual(await login.action({kind:'start'}),{phase:'error',reason:'launch'})
+  assert.equal(login.active(),false)
+  assert.deepEqual([attempts,closed],[1,1])
+  assert.deepEqual(events,['启动浏览器或打开官网失败'])
+})

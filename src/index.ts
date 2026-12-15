@@ -9440,7 +9440,16 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       runtimeLogs,
       language: { monitor: language.monitor, change: language.change },
       platformActivity: platformActivity.query,
-      douyinWeb: douyinWeb.panel,
+      douyinWeb: async action=>{
+        if(action!==undefined)return douyinWeb.panel(action)
+        const status=await douyinWeb.panel(undefined)
+        const owner=ownerBindingsRef?.list().find(b=>b.platform==='douyin' && b.state==='verified')
+        const bot=douyinClientRef.current?.status().uid
+        const route=owner&&bot?'douyin:dm:'+bot+':'+owner.accountId:''
+        const latest=route?runtimeLogs.journal?.delivery(route):undefined
+        return {...status,bound:!!owner,matched:!!route&&platformSessionMap.lookupContact(route)==='p-owner',
+          ...(latest?{receivedAt:latest.time,delivery:latest.stage??'inbound',upgradeRequired:latest.message?.includes('10509')===true}:{})}
+      },
       douyinWebLogout: douyinWeb.logout,
       quickCapabilities: {
         read: readQuickCapabilities,

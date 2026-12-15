@@ -109,14 +109,13 @@ export function createDouyinWeb(options:{
     idle=setTimeout(()=>{void close()},30*60_000)
     idle.unref()
   }
-  const login=createWebLogin({account,launch,close,ready:async uid=>{
+  const login=createWebLogin({account,launch,close,report:detail=>options.log('',detail),ready:async uid=>{
     const live=await account()
     if(uid!==live.uid||disposed)throw Error()
     writeFileSync(marker,JSON.stringify({uid}),{mode:0o600})
     enabled=uid
     last='verified'
     keep()
-    options.log('','登录校验通过')
   }})
   async function send(source:Proof, text:string) {
     const route=source.conversation
@@ -181,7 +180,7 @@ export function createDouyinWeb(options:{
       return task
     },
     async panel(action:unknown){
-      if(action===undefined)return {enabled:!!enabled,last,busy}
+      if(action===undefined)return {enabled:!!enabled,last,busy:busy||login.active()}
       if(busy||disposed)return {phase:'busy'}
       return login.action(action)
     },
