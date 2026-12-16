@@ -1,4 +1,5 @@
 import type { DiaryStream } from './diary-writer.ts'
+import { backgroundSession } from './background-model.ts'
 import type { CreativeWriteRequest } from './creative-runs.ts'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import { diagnoseCreativeArtifact, validateCreativeArtifact } from '../../core/life/creative-artifacts.ts'
@@ -58,6 +59,7 @@ async function readDraftPart(
   let bytes = 0
   let finish: string | undefined
   for await (const chunk of stream({
+    sessionId: backgroundSession('creative'),
     provider: target.provider, model: target.model, system: input.system,
     messages: [{ role: 'user', content: [{ type: 'text', text: input.user }] }],
     tools: [], signal, maxTokens,

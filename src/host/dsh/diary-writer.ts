@@ -18,6 +18,7 @@
  */
 
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { backgroundSession } from './background-model.ts'
 
 import type { LifeFact } from '../../contracts/life-events.ts'
 import { localDateOf } from '../../core/life/diary-schedule.ts'
@@ -119,6 +120,7 @@ async function readDiaryStream(
 ): Promise<string | undefined> {
   let output = ''
   for await (const chunk of stream({
+    sessionId: backgroundSession('diary'),
     provider: target.provider,
     model: target.model,
     system: DIARY_SYSTEM_PROMPT,

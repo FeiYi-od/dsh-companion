@@ -50,7 +50,7 @@ export interface UnderstoodVideo {
 export type VideoUnderstandingResult = UnderstoodVideo
 
 export interface VideoUnderstandingDeps {
-  readonly play?: (url:string,signal:AbortSignal)=>Promise<Timeline|undefined>
+  readonly play?: (url:string,signal:AbortSignal,onIncomplete?:(reason:string)=>void)=>Promise<Timeline|undefined>
   readonly onWatching?: () => (item: UnderstoodVideo, page: number, total: number) => void
   readonly bilibiliEndpoint?: () => { readonly port: number; readonly token?: string }
   readonly summarizeText?: (input: { readonly system: string; readonly prompt: string; readonly signal?: AbortSignal }) => Promise<string | undefined>
@@ -517,9 +517,13 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
     return summary ? result('metadata-llm', summary) : result('metadata-fallback', fallback)
   }
 
-  async function timeline(url:string,signal:AbortSignal,expected?:number) {
-    const movie=await deps.play?.(url,signal).catch(()=>undefined)
-    if(!movie || !movie.notes.length || signal.aborted || (expected && Math.abs(expected-movie.duration)>Math.max(2,expected*0.01)))return
+  async function timeline(url:string,signal:AbortSignal,onIncomplete?: (reason:string)=>void,expected?:number) {
+    const movie=await deps.play?.(url,signal,onIncomplete).catch(()=>undefined)
+    if(!movie || !movie.notes.length || signal.aborted)return
+    if(expected && Math.abs(expected-movie.duration)>Math.max(2,expected*0.01)){
+      onIncomplete?.('播放器时长与视频信息不符')
+      return
+    }
     const title=videoTitle(movie.title)
     if(!title)return
     const notes=movie.notes.join('\n')
@@ -531,15 +535,16 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
   }
 
   return {
-    async playDouyin(value:string,signal:AbortSignal):Promise<UnderstoodVideo|undefined>{
+    async playDouyin(value:string,signal:AbortSignal,onIncomplete?:(reason:string)=>void):Promise<UnderstoodVideo|undefined>{
       const url=douyinVideoTarget(value)
       if(!url || signal.aborted)return
-      const played=await timeline(url,signal)
+      const played=await timeline(url,signal,onIncomplete)
       if(!played)return
       return {...played,platform:'douyin',url,author:'',watchedAt:new Date(now()).toISOString(),recordedToHistory:false,reportStatus:'skipped'}
     },
     async understandBilibiliVideo(bvid: string, options?: {
       readonly continuous?:boolean
+      readonly onIncomplete?:(reason:string)=>void
       readonly recordWatch?: boolean
       /** 多 P 视频的分 P 序号（从 1 开始）；>1 时随 `/video/inspect` 转发。 */
       readonly page?: number
@@ -577,7 +582,7 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
         video.danmaku.length && `弹幕：${video.danmaku.join('；')}`, video.comments.length && `评论：${video.comments.join('；')}`].filter(Boolean).join('\n')
       const url='https://www.bilibili.com/video/'+bvid+'/'+(video.page>1?'?p='+video.page:'')
       const played=options?.continuous && video.pageConfirmed && (!page || page===video.page)
-        ? await timeline(url,signal??AbortSignal.timeout(3*60*60_000),video.durationSec) : undefined
+        ? await timeline(url,signal??AbortSignal.timeout(3*60*60_000),options.onIncomplete,video.durationSec) : undefined
       if(signal?.aborted)return
       let understanding: ReturnType<typeof result> | undefined = played && {
         ...result('video-timeline',played.summary), modeLabel:played.modeLabel,

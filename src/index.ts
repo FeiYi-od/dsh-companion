@@ -76,6 +76,7 @@ import { createPlatformActivity } from './host/dsh/platform-activity.ts'
 import { createReplyReading, createDraftTracker, type ReadBatch, type ReplyDraft } from './host/dsh/reply-reading.ts'
 import { createDialogueContext } from './host/dsh/dialogue-context.ts'
 import { reviewReply } from './host/dsh/reply-coverage.ts'
+import { backgroundSession, isolatedAnswer, type GenerationIssue } from './host/dsh/background-model.ts'
 import { createDeferredDelivery, deferredReplyReason, type DeferredReason, type PlatformInbound } from './host/dsh/deferred-delivery.ts'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { createFileLogger } from './infrastructure/log-file.ts'
@@ -1964,6 +1965,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     douyinWeb.dispose()
   })
   const agentBrowser = createAgentBrowser({
+    bilibiliPlayer:()=>process.env['DSH_BILIBILI_PLAYER_LOGIN']==='off' ? undefined : bilibiliClientRef.current?.status(),
     ...(browserModule ? { modulePath: browserModule } : {}),
     ...(browserExecutable ? { executablePath: browserExecutable } : {}),
     proxy: () => searchConfigStore.read().webProxy || proxyFromEnvironment() || '',
@@ -2803,10 +2805,11 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   })
   contentArchiverRef.current = contentArchiver
 
-  async function generateIsolatedText(task:'proactive'|'repair'|'coverage',system:string,user:string,limit:number){
+  async function generateIsolatedText(task:'proactive'|'repair'|'coverage',system:string,user:string,limit:number,
+    onIssue?:(reason:GenerationIssue)=>void){
     const route=(task==='repair'?modelRoutes.selectWriting():modelRoutes.select(task==='coverage'?'chat':'proactive')) ??
       modelRoutes.select('chat') ?? modelRoutes.selectDefault()
-    if (!route) return
+    if (!route) {onIssue?.('没有有效正文');return}
     const maxTokens=Math.min(route.maxTokens||limit,limit)
     const timeoutMs=Math.min(route.timeoutMs||45_000,task==='coverage'?14000:45000)
     const signal=AbortSignal.timeout(timeoutMs)
@@ -2815,19 +2818,17 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
         if(!route.baseUrl)return
         const res=await callCustomEndpoint({baseUrl:route.baseUrl,model:route.model,apiKey:route.apiKey,
           timeoutMs,maxTokens,requireComplete:true,onUsage:recordCustomUsage},{system,user},signal)
-        return res.ok?res.text.trim():undefined
+        if(res.ok)return res.text.trim()
+        onIssue?.(signal.aborted?'超时或取消':'服务拒绝')
+        return
       }
       const llm=ctx.get('llm',false) as {stream?:DiaryStreamLike}|undefined
-      if(!llm?.stream)return
-      let text=''
-      for await(const chunk of llm.stream({provider:route.provider,model:route.model,system,
-        messages:[{role:'user',content:[{type:'text',text:user}]}],tools:[],signal,maxTokens})){
-        if(signal.aborted)return
-        if(chunk.type==='text-delta')text+=chunk.text
-        if(text.length>32_768)return
-        if(chunk.type==='finish')return chunk.reason.kind==='stop'?text.trim():undefined
-      }
-    }catch{log('warn',signal.aborted?'[companion] 独立生成超时 '+task:'[companion] 独立生成失败 '+task)}
+      if(!llm?.stream){onIssue?.('服务拒绝');return}
+      return await isolatedAnswer(llm.stream.bind(llm),task,{provider:route.provider,model:route.model,system,user,signal,maxTokens},reason=>{
+        onIssue?.(reason)
+        log('warn','[companion] 独立生成 '+task+' · '+reason)
+      })
+    }catch{onIssue?.('服务拒绝');log('warn',signal.aborted?'[companion] 独立生成超时 '+task:'[companion] 独立生成失败 '+task)}
     return
   }
 
@@ -2874,7 +2875,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
           system: input.system,
           maxTokens,
           signal: deadline,
-          sessionId: SessionId('companion-video-' + randomUUID()),
+          sessionId: backgroundSession('video'),
           messages: [{ role: 'user', content: [{ type: 'text', text: input.prompt }] }],
         })) {
           if (chunk.type === 'text-delta') content = (content + chunk.text).slice(0, 4000)
@@ -2894,33 +2895,49 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     return !!route && (route.provider===CUSTOM_PROVIDER || (['opencode-go-vision','opencode-go'].includes(route.provider) && /^mimo-v2\.6-(flash|pro)$/u.test(route.model)))
   }
   const videoProgress = new Map<string,string>()
+  function playbackStatus(){
+    let reason=''
+    return {
+      onIncomplete:(label:string)=>{reason=label},
+      explain:(fallback:string)=>reason?'未看完，'+reason+'。'+fallback.replace(/^未看完，/u,''):fallback,
+    }
+  }
   const videoUnderstanding = createVideoUnderstanding({
-    async play(url,signal){
+    async play(url,signal,onIncomplete){
       if(watchQueueDisposed || signal.aborted || searchConfigStore.read().webReadEnabled===false)return
       const route=modelRoutes.select('video')
-      if(!route)return
+      if(!route){onIncomplete?.('未配置视频模型');return}
       const go=['opencode-go-vision','opencode-go'].includes(route.provider) && /^mimo-v2\.6-(flash|pro)$/u.test(route.model)
       const baseUrl=go?'https://opencode.ai/inference/go/openai':route.provider===CUSTOM_PROVIDER?route.baseUrl:undefined
-      if(!baseUrl || videoProgress.has(url) || videoProgress.size>=2)return
+      if(!baseUrl){onIncomplete?.('视频模型未配置连续播放接口');return}
+      if(videoProgress.has(url) || videoProgress.size>=2){onIncomplete?.('播放器忙，请稍后重试');return}
       const apiKey=go?hostKeyOf(dataDir,'OPENCODE_GO_API_KEY'):route.apiKey
-      if(go && !apiKey)return
+      if(go && !apiKey){onIncomplete?.('视频模型缺少授权');return}
       const identity=worldIdentity()
       const site=url.includes('douyin.com/')?'douyin':'bilibili'
       const journal=runtimeLogs.journal
       const trace=journal?.event(site,'movie:'+url,'video','开始连续播放')
-      videoProgress.set(url,'正在打开公开播放器')
+      videoProgress.set(url,'正在打开播放器')
+      let failure=''
+      const report=(reason:string)=>{
+        if(reason.startsWith('使用'))videoProgress.set(url,reason)
+        else if(!failure)failure=reason
+        else return
+        journal?.event(site,'movie:'+url,'video',reason,undefined,trace)
+      }
       const active=()=>!watchQueueDisposed && !signal.aborted && identity===worldIdentity() && searchConfigStore.read().webReadEnabled!==false
       try{
         const movie=await agentBrowser.playVideo(url,async(clip,deadline)=>{
           if(!active())return
           return describeClip({baseUrl,model:route.model,...(apiKey?{apiKey}:{}),
             timeoutMs:route.timeoutMs??60000,maxTokens:route.maxTokens||3072,
-            onUsage:(model,usage)=>measuredUsage?.record(route.provider,model,usage)},clip,deadline)
+            onUsage:(model,usage)=>measuredUsage?.record(route.provider,model,usage)},clip,deadline,report)
         },AbortSignal.any([signal,watchQueueAbort.signal]),(end,total)=>{
           const label='已分析 '+Math.floor(end)+' / '+Math.ceil(total)+' 秒'
           videoProgress.set(url,label)
           journal?.event(site,'movie:'+url,'video',label,undefined,trace)
-        })
+        },report)
+        if(!movie)onIncomplete?.(failure||'视频时段未能连续覆盖')
         journal?.event(site,'movie:'+url,'video',movie?'已覆盖全部播放时段':'连续播放或分析未完成',undefined,trace)
         if(active())return movie
       }finally{videoProgress.delete(url)}
@@ -4750,10 +4767,12 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
            *
            * 拆分的判据与边界见 `core/turn/reply-split.ts`。
            */
-          const reviewed=draft && await reviewReply(draft,displayText,(system,user)=>generateIsolatedText('coverage',system,user,1024))
+          let issue:GenerationIssue|undefined
+          const startedReview=Date.now()
+          const reviewed=draft && await reviewReply(draft,displayText,(system,user)=>generateIsolatedText('coverage',system,user,2048,reason=>{issue=reason}))
           if(reviewed)runtimeLogs.journal?.event(inferPlatform(destination),destination,'coverage',
-            (reviewed.requested?(reviewed.checked?'已逐项核对':'核对未完成，保留原答'):'已核对引用')+
-            ' · 补答 '+reviewed.count+' 项',undefined,draft?.trace)
+            (reviewed.requested?(reviewed.checked?'已逐项核对':'核对未完成，保留原答 · '+(issue??'格式无效')):'已核对引用')+
+            ' · 补答 '+reviewed.count+' 项 · '+(Date.now()-startedReview)+' ms',undefined,draft?.trace)
           if (draft && !(await draft.beginTyping())) {
             const prior=draft.unanswered
             if(prior?.length===1 && !signal?.aborted && displayText.length<=500)draft.carry?.set(prior[0]!.eventId,displayText)
@@ -5796,14 +5815,15 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     watchQueueInFlight.add(item.queueId)
     try {
       if (!watchQueue.markWatching(item.queueId)) return failed('待看项已移除')
-      let video = await videoUnderstanding.playDouyin(item.url,signal)
+      const playback=playbackStatus()
+      let video = await videoUnderstanding.playDouyin(item.url,signal,playback.onIncomplete)
       if (!video && current() && !signal.aborted && searchConfigStore.read().webReadEnabled !== false) {
         const read = await agentBrowser.readDouyin(item.url, signal)
-        if (!read.ok) return stop(read.reason)
+        if (!read.ok) return stop(playback.explain(read.reason))
         if (!current() || signal.aborted || searchConfigStore.read().webReadEnabled === false) return stop('抖音视频读取已取消')
         video = await videoUnderstanding.understandDouyinFrames(read.frames, signal)
       }
-      if (!video) return stop('已取得抖音关键帧，视频模型未返回有效总结。请检查视频理解设置或稍后重试')
+      if (!video) return stop(playback.explain(signal.aborted?'播放已取消':'关键帧未能生成有效总结，请检查视频理解设置或稍后重试'))
       if (!current() || signal.aborted) return stop('抖音视频分析已取消')
       const full=video.mode==='video-timeline'
       const summary = '【' + video.modeLabel + (full?'】':'，未看完】') + video.summary
@@ -5811,7 +5831,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       if (!current()) return failed('待看记录已变更')
       const watchedAt = now()
       if(full)watchQueue.markWatched(item.queueId, { title: video.title, summary, watchedAt })
-      else watchQueue.markFailed(item.queueId,'未看完，仅获得关键帧。可重试连续播放。')
+      else watchQueue.markFailed(item.queueId,playback.explain('未看完，仅获得关键帧。可重试连续播放。'))
       if (scheduled && full) enqueueWatchedDiscovery({ item, title: video.title, url: video.url, source: '抖音',
         summary, keyPoints: video.keyPoints, kind: 'news' }, watchedAt)
       return { ok: true as const, title: video.title, author: '', modeLabel: video.modeLabel, summary,
@@ -5848,21 +5868,23 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     if(item.status==='watched'&&item.summary?.startsWith('【全程分段分析'))return {ok:true as const,title:item.resolvedTitle||'B 站视频',author:'',
       modeLabel:'已有视频分析',summary:item.summary,keyPoints:extractKeyPoints(item.summary),archived:false,recordedToHistory:false}
     if(watchQueueInFlight.has(item.queueId)||!watchQueue.markWatching(item.queueId))return fail('视频正在分析中')
+    const playback=playbackStatus()
     watchQueueInFlight.add(item.queueId)
     try{
       const signal=caller?AbortSignal.any([caller,watchSignal(longWatchMs)]):watchSignal(longWatchMs)
       const bvid=extractBvids(item.url)[0]??(await fetchSharedBilibiliVideos(item.url,{signal}))[0]?.bvid
-      const video=bvid&&await videoUnderstanding.understandBilibiliVideo(bvid,{continuous:true,recordWatch:false,page:bilibiliPage(item.url),signal})
+      const video=bvid&&await videoUnderstanding.understandBilibiliVideo(bvid,{continuous:true,onIncomplete:playback.onIncomplete,recordWatch:false,page:bilibiliPage(item.url),signal})
       if(!video||signal.aborted||item.identity!==worldIdentity()||!watchQueue.get(item.queueId))throw Error()
       const full=video.mode==='video-timeline'
       const archived=await contentArchiver.archiveVideoSummary(video,{replaceExisting:full}).catch(()=>({saved:0}))
       if(full)watchQueue.markWatched(item.queueId,{title:video.title,summary:'【'+video.modeLabel+'】'+video.summary,watchedAt:now()})
-      else watchQueue.markFailed(item.queueId,'未看完，仅获得'+video.modeLabel)
+      else watchQueue.markFailed(item.queueId,playback.explain('未看完，仅获得'+video.modeLabel))
       return {ok:true as const,title:video.title,author:video.author,modeLabel:video.modeLabel,summary:video.summary,
         keyPoints:video.keyPoints,archived:archived.saved>0,recordedToHistory:false}
     }catch{
-      if(!watchQueueDisposed)watchQueue.markFailed(item.queueId,'未能读取该 B 站视频，请稍后重试')
-      return fail('未能读取该 B 站视频，请稍后重试')
+      const reason=playback.explain('未能读取该 B 站视频，请稍后重试')
+      if(!watchQueueDisposed)watchQueue.markFailed(item.queueId,reason)
+      return fail(reason)
     }finally{watchQueueInFlight.delete(item.queueId)}
   }
 
@@ -5883,6 +5905,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       const webProxy = searchConfigStore.read().webProxy || proxyFromEnvironment() || ''
       const finishedAt = Math.max(nowMs, now())
       if (item.platform === 'bilibili') {
+        const playback=playbackStatus()
         let bvid = extractBvids(item.url)[0]
         let briefTitle: string | undefined
         let briefOwner: string | undefined
@@ -5899,14 +5922,14 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
             page:bilibiliPage(item.url),
             ...(briefTitle ?? item.titleHint ? { fallbackTitle: briefTitle ?? item.titleHint } : {}),
             ...(briefOwner ? { fallbackAuthor: briefOwner } : {}),
-            continuous:true,signal: watchSignal(longWatchMs),
+            continuous:true,onIncomplete:playback.onIncomplete,signal: watchSignal(longWatchMs),
           })
           if (watchQueueDisposed) return
           if (understood !== undefined) {
             await contentArchiver.archiveVideoSummary(understood,{replaceExisting:understood.mode==='video-timeline'}).catch(() => undefined)
             if (watchQueueDisposed || !watchQueue.get(item.queueId) || item.identity!==worldIdentity()) return
             if(understood.mode!=='video-timeline'){
-              watchQueue.markFailed(item.queueId,'未看完，仅获得'+understood.modeLabel)
+              watchQueue.markFailed(item.queueId,playback.explain('未看完，仅获得'+understood.modeLabel))
               return
             }
             watchQueue.markWatched(item.queueId, {
@@ -5940,11 +5963,11 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
             observedAt: new Date(finishedAt).toISOString(),
           }).catch(() => undefined)
           if (watchQueueDisposed) return
-          watchQueue.markFailed(item.queueId,'仅获得 B 站网页，未看完视频')
+          watchQueue.markFailed(item.queueId,playback.explain('未看完，仅获得 B 站网页'))
           return
         }
         if (watchQueueDisposed) return
-        watchQueue.markFailed(item.queueId, '未能读取该 B 站视频的内容或字幕')
+        watchQueue.markFailed(item.queueId, playback.explain('未能读取该 B 站视频的内容或字幕'))
         return
       }
 

@@ -186,7 +186,7 @@ export async function callCustomEndpoint(
      * `fetch failed` 是 WHATWG fetch 的兜底文案 —— 对用户等于没说。
      * 这条路上失败几乎只有两种原因，逐一翻译：
      */
-    const reason = /abort|timeout/i.test(message)
+    const reason = controller.signal.aborted || /abort|timeout/i.test(message)
       ? `连接自定义端点超时（${String(timeoutMs)}ms）`
       : /fetch failed|ECONNREFUSED|ENOTFOUND/i.test(message)
         ? '连不上自定义端点，请检查服务和地址'

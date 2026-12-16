@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { douyinVideoTarget, samplePublicPlayer, validateSamples, type DouyinRead } from './douyin-video.ts'
 import { publicVideoLinks, directoryOf, type Directory } from './douyin-series.ts'
 import { recordPlayerClip, readTimeline, type ClipReader } from './continuous-video.ts'
+import { bindPlayerLogin } from '../../channels/bilibili/player-login.ts'
 
 const MAX_SESSIONS = 4
 const SESSION_IDLE_MS = 5 * 60_000
@@ -14,6 +15,7 @@ const MAX_LINKS = 36
 const MAX_TEXT = 10_000
 
 interface Options {
+  readonly bilibiliPlayer?:Parameters<typeof bindPlayerLogin>[1]
   readonly modulePath?: string
   readonly executablePath?: string
   readonly proxy?: () => string
@@ -44,6 +46,7 @@ interface BrowserRoute {
 }
 
 interface BrowserContext {
+  addCookies:Parameters<typeof bindPlayerLogin>[0]['addCookies']
   route(pattern: string, listener: (route: BrowserRoute) => Promise<void>): Promise<void>
   routeWebSocket(pattern: string, listener: (socket: { close(): Promise<void> }) => Promise<void>): Promise<void>
   newPage(): Promise<Page>
@@ -382,7 +385,8 @@ export function createAgentBrowser(options: Options = {}) {
     finally{await remove(id)}
   }
 
-  async function playVideo(value:string, describe:ClipReader, caller:AbortSignal, progress:(end:number,total:number)=>void) {
+  async function playVideo(value:string, describe:ClipReader, caller:AbortSignal, progress:(end:number,total:number)=>void,
+    report?:(reason:string)=>void) {
     const dy=douyinVideoTarget(value)
     if(!dy && !/^https:\/\/www\.bilibili\.com\/video\/BV[1-9A-HJ-NP-Za-km-z]{10}\/(?:\?p=[1-9]\d{0,3})?$/u.test(value))return
     const target=dy??value
@@ -392,11 +396,15 @@ export function createAgentBrowser(options: Options = {}) {
     operations.set(id,control)
     try{
       return await bounded(async()=>{
-        const {page}=await getPage(id,signal)
+        const {page,context}=await getPage(id,signal)
+        const signedIn=!dy && options.bilibiliPlayer?await bindPlayerLogin(context,options.bilibiliPlayer):undefined
+        if(signedIn && !signedIn())return
+        report?.(signedIn?'使用当前 B 站账号只读播放':'使用公开播放器')
         const response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:15000})
-        if(!response || response.status()>=400)return
+        if(!response || response.status()>=400){report?.('播放页不可用');return}
         const here=new URL(page.url())
         const safe=()=>{
+          if(signedIn && !signedIn())return false
           const loc=new URL(page.url())
           if(dy)return loc.origin==='https://www.douyin.com' && /^\/video\/\d{6,24}\/?$/u.test(loc.pathname) &&
             loc.pathname===here.pathname && douyinVideoTarget(loc.href)===loc.origin+loc.pathname.replace(/\/$/u,'') &&
@@ -408,12 +416,26 @@ export function createAgentBrowser(options: Options = {}) {
         if(!safe())return
         return readTimeline({site:dy?'douyin':'bilibili',path:here.pathname,page:Number(here.searchParams.get('p')||1)},
           async request=>{
-            if(!safe())return
+            if(!safe()){report?.('播放页或登录账号发生变化');return}
             const result=await bounded(()=>page.evaluate(recordPlayerClip,request),AbortSignal.any([signal,AbortSignal.timeout(82000)]))
+            if(!result && safe()){
+              const reason=await page.evaluate(()=>{
+                const visible=[...document.querySelectorAll<HTMLElement>('[role=dialog], [class*=login], [class*=mask], [class*=popup]')]
+                  .filter(e=>e.clientHeight>120&&e.clientWidth>180).map(e=>e.innerText).join('')
+                return /验证|安全检查/u.test(visible)?'平台要求验证':/登录|扫码/u.test(visible)?'官网要求登录':
+                  /购买|付费|会员专享/u.test(visible)?'内容受限':'播放中断或片段不可用'
+              },null)
+              report?.(reason)
+            }
             return safe()?result:undefined
-          },describe,signal,progress)
+          },async(clip,deadline)=>{
+            if(!safe())return
+            const note=await describe(clip,deadline)
+            if(!note)report?.('视频模型未完成本段分析')
+            return safe()?note:undefined
+          },signal,progress)
       },signal)
-    }catch{return undefined}
+    }catch{report?.(signal.aborted?'播放取消或超时':'播放器未完成本段读取');return undefined}
     finally{control.abort();operations.delete(id);await remove(id)}
   }
 

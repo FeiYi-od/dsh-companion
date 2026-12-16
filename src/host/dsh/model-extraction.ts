@@ -1,4 +1,5 @@
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { backgroundSession } from './background-model.ts'
 
 import { raceAgainstAbort, runWithFallback, withTimeout } from './model-fallback.ts'
 import { callCustomEndpoint, type CustomUsageObserver } from './model-custom.ts'
@@ -59,6 +60,7 @@ async function extractOnce(
   let finished = false
 
   for await (const chunk of stream({
+    sessionId: backgroundSession('memory'),
     provider: route.provider,
     model: route.model,
     system: SYSTEM_PROMPT,
