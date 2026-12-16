@@ -1871,6 +1871,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
             atMs: nowMs,
           })
         } else if (action === 'comment') {
+          if (init.enableOutbound === false || init.enableProactive === false) continue
           const prompt = buildHumanCommentPrompt({
             persona,
             platform: input.platform,
@@ -4342,6 +4343,20 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
 
             log('warn', `[companion] 时钟回夹：超前 ${driftMin} 分钟 → 已钳回真实时间`)
 
+          }
+
+          // **僵尸活动自愈（m153）**：恢复出来的快照里可能残留几天前就该收束、
+          // 却仍标记 `in-progress` 的活动（旧版本把 replan 链卡死在 `replan-link-*`）。
+          // 不收掉它会**永久劫持**"当前在做的事"，并且挡住今天真实活动的推进。
+          // 必须放在首次快照保存**之前**，这样第一次落盘就是干净状态。
+          const closedStaleCount = created.value.closeStaleActivities(now())
+
+          if (closedStaleCount > 0) {
+            proactiveFaults.push({
+              step: 'stale-activity-close',
+              message: `恢复快照时发现 ${closedStaleCount} 条已过期却仍标记进行中的活动，已自动收束（僵尸 in-progress 自愈）`,
+            })
+            log('warn', `[companion] 僵尸活动自愈：收束 ${closedStaleCount} 条过期未收束的活动`)
           }
 
           saveLifeSnapshot(db, personaHash, created.value.snapshot())
@@ -12832,9 +12847,30 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           // 面板时间一律按**引擎时钟**算（没有引擎才退回真实时间）
 
           const engineNowMsForView = engine === undefined ? now() : engine.nowMsValue
-          const runningActivity = (snapshot?.activities ?? []).find(
-            (activity) => activity.state === 'in-progress' || activity.state === 'paused',
-          )
+          // **僵尸活动防线（m153）**：老快照可能残留几天前就该收束却仍是
+          // `in-progress` 的记录（例如 `replan-link-*` 卡死）。直接 `find` 会被它劫持，
+          // 于是"她正在做的事"永远停在三天前。这里先过滤掉
+          // "计划结束时刻 + 5 分钟宽限 <= 当前引擎时刻"的僵尸，再按开始时刻
+          // （实际开始优先，回退计划开始）降序取最新一条。
+          const staleGraceMsForPanel = 5 * 60_000
+          const activityStartedMsForPanel = (
+            activity: NonNullable<typeof snapshot>['activities'][number],
+          ): number => {
+            const actualMs = Date.parse(activity.actual?.startedAt ?? '')
+            if (Number.isFinite(actualMs)) return actualMs
+            const plannedMs = Date.parse(activity.plan.plannedStart ?? '')
+            return Number.isFinite(plannedMs) ? plannedMs : Number.NEGATIVE_INFINITY
+          }
+          const runningActivity = (snapshot?.activities ?? [])
+            .filter((activity) => activity.state === 'in-progress' || activity.state === 'paused')
+            .filter((activity) => {
+              const plannedStartMs = Date.parse(activity.plan.plannedStart ?? '')
+              // 没有计划开始时刻就无法判定过期，保守保留（收束交给引擎的宽限规则）。
+              if (!Number.isFinite(plannedStartMs)) return true
+              const durationMin = Math.max(1, activity.plan.plannedDurationMin ?? 60)
+              return plannedStartMs + durationMin * 60_000 + staleGraceMsForPanel > engineNowMsForView
+            })
+            .sort((a, b) => activityStartedMsForPanel(b) - activityStartedMsForPanel(a))[0]
           const activeBlockForNow =
             (runningActivity !== undefined ? plansById.get(String(runningActivity.activityId)) : undefined) ??
             blocks.find((block) => {

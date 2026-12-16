@@ -262,7 +262,10 @@ test('未来块保持 planned 不剧透细节，到点后推演出截然不同�
 
   const firstDay = synth.value.days[0]!
   for (const blk of firstDay.blocks) {
-    assert.ok(blk.plannedTitle && /^(?:打算|准备)/u.test(blk.plannedTitle), `plannedTitle 应为自然打算: ${blk.plannedTitle}`)
+    assert.ok(
+      blk.plannedTitle && !/^(?:打算|准备|计划)/u.test(blk.plannedTitle),
+      `plannedTitle 应为简洁自然表达、不带机械前缀: ${blk.plannedTitle}`,
+    )
     assert.equal((blk.description ?? '').includes('中途被打断'), false)
     assert.equal((blk.description ?? '').includes('只推进了一部分'), false)
   }
@@ -414,7 +417,11 @@ test('4 类突发重排（owner-chat / shared-link / disruption / whim）守住�
   assert.equal(chatRes.changed, true)
   assert.equal(chatRes.replanTrigger, 'owner-chat')
   assert.match(chatRes.replanReason, /[\u4e00-\u9fa5]/u)
-  assert.ok(chatRes.blocks.some((b) => b.expectedOutput.includes('古琴减字谱') && b.replanTrigger === 'owner-chat'))
+  const chatBlock = chatRes.blocks.find((b) => b.replanTrigger === 'owner-chat')
+  assert.ok(chatBlock !== undefined)
+  assert.equal(chatBlock.expectedOutput.includes('古琴减字谱'), false)
+  assert.ok(chatBlock.expectedOutput.includes('查找资料') || chatBlock.expectedOutput.includes('琢磨一下'))
+  assert.ok((chatBlock.description ?? '').includes('古琴减字谱'))
   assertScheduleInvariants(base, chatRes.blocks, nowMs)
 
   // 2) shared-link：排入 watch-shared-link 并保留 queueId
@@ -435,7 +442,10 @@ test('4 类突发重排（owner-chat / shared-link / disruption / whim）守住�
   assert.match(linkRes.replanReason, /[\u4e00-\u9fa5]/u)
   const linkBlock = linkRes.blocks.find((b) => b.activityKind === 'watch-shared-link')
   assert.ok(linkBlock, '应排入 watch-shared-link 块')
-  assert.equal(linkBlock.expectedOutput, '前往 B站 看看 手工修复老挂钟')
+  assert.equal(linkBlock.expectedOutput, '看看收到的分享')
+  assert.equal(linkBlock.plannedTitle, '逛逛收到的分享')
+  assert.ok((linkBlock.description ?? '').includes('B站'))
+  assert.ok((linkBlock.description ?? '').includes('手工修复老挂钟'))
   assert.equal(linkBlock.queueId, 'queue-link-99')
   assertScheduleInvariants(base, linkRes.blocks, nowMs)
 

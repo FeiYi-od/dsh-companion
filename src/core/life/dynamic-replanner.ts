@@ -353,8 +353,8 @@ function replanOwnerChat(
         effort: 1,
         socialLoad: 0,
         preconditions: [],
-        expectedOutput: `顺着聊到的「${topic}」查查资料`,
-        plannedTitle: `打算顺着刚才聊到的「${topic}」查查资料`,
+        expectedOutput: '顺着话题查找资料',
+        plannedTitle: '顺着话题查找资料',
         description: `刚才聊起「${topic}」挺有意思的，趁现在有空仔细琢磨并查点资料`,
         failMode: 'none',
         conflictIds: [],
@@ -397,8 +397,8 @@ function replanOwnerChat(
         effort: 1,
         socialLoad: 0,
         preconditions: [],
-        expectedOutput: `顺着聊到的「${topic}」琢磨一下`,
-        plannedTitle: `打算顺着聊到的「${topic}」琢磨一下`,
+        expectedOutput: '顺着话题琢磨一下',
+        plannedTitle: '顺着话题琢磨一下',
         description: `从原本的空档里匀出一点时间，把刚才聊到的「${topic}」梳理清楚`,
         failMode: 'none',
         conflictIds: [],
@@ -450,8 +450,8 @@ function replanOwnerChat(
           effort: 1,
           socialLoad: 0,
           preconditions: [],
-          expectedOutput: `顺着聊到的「${topic}」查查资料`,
-          plannedTitle: `打算顺着聊到的「${topic}」查查资料`,
+          expectedOutput: '顺着话题查找资料',
+          plannedTitle: '顺着话题查找资料',
           description: `把接下来的安排顺延了一小段，先琢磨一下刚才聊起的「${topic}」`,
           failMode: 'none',
           conflictIds: [],
@@ -483,8 +483,8 @@ function replanOwnerChat(
         topic
           ? {
               ...flex,
-              expectedOutput: `顺着聊到的「${topic}」琢磨一下`,
-              plannedTitle: `打算顺着聊到的「${topic}」琢磨一下`,
+              expectedOutput: '顺着话题琢磨一下',
+              plannedTitle: '顺着话题琢磨一下',
               description: `把原本这段时间改成琢磨刚才聊起的「${topic}」`,
               replacedTitle: flex.plannedTitle ?? flex.expectedOutput,
             }
@@ -528,8 +528,19 @@ function replanSharedLink(
   const titleHint = cleanShort(event.titleHint ?? '刚收到的分享内容', 32) || '刚收到的分享内容'
   const durMin = clamp(Math.round(event.durationMin ?? 30), 15, 45)
   const homePlaceId = inferHomePlaceId(sorted, event.homePlaceId)
-  const title = `前往 ${platform} 看看 ${titleHint}`
-  const plannedTitle = `准备前往 ${platform} 看看 ${titleHint}`
+  // 联调测试 / 自动清理留下的占位分享一律不排进来，避免生成测试垃圾日程
+  if (/联调测试|自动清理|smoke[-_\s]?test/iu.test(`${platform} ${titleHint}`)) {
+    return {
+      blocks: [...sorted],
+      changed: false,
+      replanTrigger: 'shared-link',
+      replanReason: '收到的分享标题像联调测试或自动清理留下的占位内容，不排进行程',
+      affectedBlockIds: [],
+      skippedReason: '这条分享像联调测试 / 自动清理留下的占位内容，未排进行程',
+    }
+  }
+  const title = '看看收到的分享'
+  const plannedTitle = '逛逛收到的分享'
   const reason = `收到来自 ${platform} 的「${titleHint}」，排到下一个空闲时段去看看`
 
   const buildLinkBlock = (startMs: number, endMs: number): ScheduleBlock => ({
@@ -656,7 +667,7 @@ function replanDisruption(
           activityKind: b.activityKind === 'practice' ? 'practice' : alt.kind,
           effort: Math.min(b.effort, 1),
           expectedOutput: nextTitle,
-          plannedTitle: `打算${nextTitle}`,
+          plannedTitle: nextTitle,
           description: `因为下雨不宜出门，改留在${indoorName}安静地做替代安排`,
           replacedTitle: b.plannedTitle ?? b.expectedOutput,
         },
@@ -683,7 +694,7 @@ function replanDisruption(
           placeId: indoorPlaceId,
           effort: 0,
           expectedOutput: `留在${indoorName}听雨歇息`,
-          plannedTitle: `打算留在${indoorName}听雨歇息`,
+          plannedTitle: `留在${indoorName}听雨歇息`,
           description: `窗外下着雨，留在${indoorName}放慢节奏歇一歇`,
           replacedTitle: fallbackFlex.plannedTitle ?? fallbackFlex.expectedOutput,
         },
@@ -723,7 +734,7 @@ function replanDisruption(
       socialLoad: 0,
       preconditions: [],
       expectedOutput: '临时小睡一会儿',
-      plannedTitle: '打算先闭眼小睡一会儿缓过来',
+      plannedTitle: '小睡一会儿缓过来',
       description: '人实在是困得撑不住了，留在安静的地方闭眼小眯一阵',
       failMode: 'none',
       conflictIds: [],
@@ -1020,9 +1031,12 @@ function immediateFallbackTitle(event: ScheduleDisruptionEvent): string {
   if (custom) return custom
   switch (event.trigger) {
     case 'owner-chat':
-      return event.topic ? `顺着聊到的「${cleanShort(event.topic, 18)}」看看` : '按主人说的临时换件事做'
-    case 'shared-link':
-      return event.titleHint ? `先去看看「${cleanShort(event.titleHint, 18)}」` : '先点开分享链接看看'
+      return event.topic ? '顺着话题查查资料' : '按主人说的临时换件事做'
+    case 'shared-link': {
+      const hint = event.titleHint?.trim() ?? ''
+      if (/联调测试|自动清理|smoke[-_\s]?test/iu.test(hint)) return '看看收到的分享'
+      return hint ? '看看收到的分享' : '看看收到的分享'
+    }
     case 'disruption':
       return event.reason ? `先处理：${cleanShort(event.reason, 18)}` : '临时处理突发小插曲'
     case 'whim':

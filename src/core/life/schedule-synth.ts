@@ -127,6 +127,31 @@ function cleanText(value: string, limit = 130): string {
   return value.replace(/\s+/gu, ' ').trim().slice(0, limit).replace(/[。！？；，]+$/u, '')
 }
 
+/**
+ * `occupation` 有时是角色自述 / 身份设定（例如「住在主人电脑里的蓝鲸娘 / 贴身赛博搭档」），
+ * 这种值绝不能直接当日程标题或拼进 `X · 日常推进`。
+ * 只有简洁职业名（≤ 8 字、无 `/`、无空格、无设定类词）才允许保留。
+ */
+function isBioLikeOccupation(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed === '') return true
+  if (trimmed.length > 10) return true
+  if (/[\/／|｜]/u.test(trimmed)) return true
+  if (/\s/u.test(trimmed)) return true
+  if (/娘|搭档|里的|人设|口癖|说话方式|赛博/u.test(trimmed)) return true
+  return false
+}
+
+/**
+ * 伪兴趣（m153）：性格 / 口癖 / 人设设定被误当成爱好时，会排出
+ * 「玩梗与接梗」「打算住在主人电脑里的蓝鲸娘」这类毫无意义的日程——一律不当具体日程排。
+ */
+const PSEUDO_INTEREST_PATTERN = /玩梗|接梗|吐槽|嘴硬|毒舌|蓝鲸娘|赛博搭档|贴身|人设|口癖|说话方式/u
+
+function isPseudoInterest(interest: { readonly name: string; readonly practice: string }): boolean {
+  return PSEUDO_INTEREST_PATTERN.test(interest.name) || PSEUDO_INTEREST_PATTERN.test(interest.practice)
+}
+
 function normalizeTitleStem(raw: string): string {
   return raw
     .replace(/^(?:打算先|打算|准备先|准备|计划|随手折腾|临时起意折腾一下|改在室内|留在室内|去)/gu, '')
@@ -135,15 +160,24 @@ function normalizeTitleStem(raw: string): string {
     .trim()
 }
 
+/**
+ * 计划态标题（m153）：只表达「要去做什么」，不机械加「打算 / 准备」前缀，
+ * 也不提前剧透地点、人名或结果——那些留给 `placeId` 胶囊与发生后的 `description`。
+ */
 function toPlannedIntention(title: string, activityKind: string): string {
   const clean = title.trim()
-  if (clean === '') return '打算做点手头的事'
-  if (/^(?:打算|准备|计划|想)/u.test(clean)) return clean
-  if (activityKind === 'sleep') return `准备${clean}`
-  if (activityKind === 'meal') return `准备吃${clean.replace(/^去.+吃/u, (m) => m)}`
-  if (clean.startsWith('去')) return `准备${clean}`
-  if (clean.startsWith('和')) return `打算${clean}`
-  return `打算${clean}`
+  if (activityKind === 'meal') {
+    if (/早饭|早餐/u.test(clean)) return '早饭'
+    if (/午饭|午餐/u.test(clean)) return '午饭'
+    if (/晚饭|晚餐/u.test(clean)) return '晚饭'
+    return '吃顿饭'
+  }
+  if (activityKind === 'sleep') return '睡觉'
+  if (activityKind === 'social') return '和熟人见面'
+  if (activityKind === 'goal-review') return '整理近期计划'
+  if (clean === '') return '做点手头的事'
+  const stripped = clean.replace(/^(?:打算先|打算|准备先|准备|计划)/u, '').trim()
+  return stripped === '' ? clean : stripped
 }
 
 function pickWeighted<T>(
@@ -416,7 +450,7 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
   const isStudent = occupation !== undefined &&
     /学生|高中生|大学生|中学生|小学生|本科生|研究生|在读|student|undergraduate/iu.test(occupation) &&
     !/教师|老师|辅导员|学生工作|teacher|counselor/iu.test(occupation)
-  const interests = readInterests(character)
+  const interests = readInterests(character).filter((interest) => !isPseudoInterest(interest))
   const flexibleInterests = interests.filter((interest) => interest.fixedWeekday === undefined)
   const goals = asArray(asRecord(character['v2'])['longTermGoals'] ?? character['longTermGoals']).flatMap((value) => {
     const goal = asRecord(value)
@@ -554,19 +588,19 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
 
     // ① 骨架：三餐（早/午/晚，随 chronotype 与每日微扰动平移，部分午/晚餐可去世界书餐饮地点）
     const breakfastDetails = [
-      '泡杯热饮配点简单早饭，吃完再盘算上午的安排',
-      '给自己留一顿早饭的工夫，慢慢清醒过来再开工',
-      '热了点吃的填填肚子，顺便理一理今天要办的事',
+      '热了点昨晚剩下的粥配个蛋，吃完整个人清醒过来，顺手把碗洗了',
+      '给自己留一顿早饭的工夫，慢慢喝了杯热的，出门前把碗筷收拾干净',
+      '煮了点简单吃的填填肚子，边吃边理了理今天要办的事，饭后把桌子擦了',
     ]
     const lunchDetails = [
-      '把手头的事搁一搁，踏实吃过午饭再接下午的节奏',
-      '趁午间歇口气吃顿热乎饭，顺便让脑子放空一会儿',
-      '选了顿清淡顺口的午饭，吃完缓十分钟再继续',
+      '把手头的事搁一搁，踏实吃过午饭，吃完顺手把碗洗了再接下午的节奏',
+      '趁午间歇口气吃顿热乎的，吃得很满足，顺便让脑子放空一会儿，起身把台面收拾干净',
+      '选了顿清淡顺口的午饭，吃完缓十分钟，把用过的碗碟洗净归位再继续',
     ]
     const dinnerDetails = [
-      '慢慢吃顿晚饭，把白天的紧绷卸下来一点',
-      '认真吃好晚饭再收拾台面，让晚上的时间松快些',
-      '热乎乎吃过晚饭，晚上就能按自己的节奏来',
+      '慢慢吃顿晚饭，吃得舒坦，把白天的紧绷卸下来一点，饭后顺手把碗洗了',
+      '认真吃好晚饭，热乎乎的挺踏实，收拾碗筷擦了桌子，晚上就能松快些',
+      '热乎乎吃过晚饭，觉得一天总算落定，把厨房收拾干净后按自己的节奏过晚上',
     ]
     const scheduleMealAt = (
       meal: { readonly at: number; readonly duration: number; readonly title: string; readonly detail: string; readonly allowOutside: boolean },
@@ -589,7 +623,7 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
       const finalPlaceId = fits(placeId, at, at + meal.duration) ? placeId : model.homePlaceId
       const finalPlaceName = finalPlaceId === placeId ? placeName : homeName
       const outsideNote = finalPlaceId !== model.homePlaceId
-        ? `出门去${finalPlaceName}吃顿${meal.title}，换换口味顺便透透气`
+        ? `出门去${finalPlaceName}吃${meal.title}，换换口味顺便透透气，吃完慢慢走回来`
         : `在${finalPlaceName}${meal.detail}`
       push(
         {
@@ -597,7 +631,8 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
           end: hhmmOf(at + meal.duration),
           activityKind: 'meal',
           placeId: finalPlaceId,
-          title: finalPlaceId !== model.homePlaceId ? `去${cleanText(finalPlaceName, 14)}吃${meal.title}` : meal.title,
+          // 标题永远是规范餐名；地点由 placeId 与地点胶囊展示，不重复塞进标题
+          title: meal.title,
           description: outsideNote,
           effort: 0,
           socialLoad: finalPlaceId !== model.homePlaceId ? 1 : 0,
@@ -637,6 +672,8 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
 
     // ① 骨架：工作（工作日至少安排核心推进块；若高峰在晚间或白天大段空闲，也合理拆出白班专注段）
     const workPlace = workplace ?? { placeId: model.homePlaceId, name: homeName }
+    // occupation 是人设自述（长句 / 身份设定）时，不能拿它当日程标题
+    const bioLikeOccupation = occupation !== undefined && isBioLikeOccupation(occupation)
     if (isWorkday && occupation !== undefined) {
       const peak = model.peakFocusWindows[0] ?? '09:00-11:00'
       const [from] = peak.split('-')
@@ -659,10 +696,10 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
             end: hhmmOf(startMin + primaryDur),
             activityKind: isStudent ? 'class' : 'work',
             placeId: workPlace.placeId,
-            title: isStudent ? '上课' : occupation,
+            title: isStudent ? '上课' : (bioLikeOccupation ? '处理手头工作' : occupation),
             description: isStudent
               ? `在${workPlace.name}按课程安排上课，把听不明白的地方记下来`
-              : `在${workPlace.name}处理${organization === undefined || organization === occupation ? '' : `${organization}的`}本职安排（${occupation}）。${[
+              : `在${workPlace.name}处理${organization === undefined || organization === occupation ? '' : `${organization}的`}本职安排${bioLikeOccupation ? '' : `（${occupation}）`}。${[
                 '先理出今天最关键的两件事，选一件能稳妥推进的开始',
                 '把手上的工作按轻重排一遍，腾出一段连续时间集中处理',
                 '抽空回看进度，把卡住的环节记下来逐项梳理',
@@ -698,7 +735,7 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
                 end: hhmmOf(secStart + secDur),
                 activityKind: isStudent ? 'study' : 'work',
                 placeId: workPlace.placeId,
-                title: isStudent ? '预习与整理笔记' : `${cleanText(occupation, 14)} · 日常推进`,
+                title: isStudent ? '预习与整理笔记' : (bioLikeOccupation ? '日常工作推进' : `${cleanText(occupation, 14)} · 日常推进`),
                 description: isStudent
                   ? `在${workPlace.name}把课前要看的内容过一遍，顺手整理前几天的课堂笔记`
                   : `在${workPlace.name}趁白天思路还清，先清掉一批手头的常规任务和待核对事项`,
@@ -998,10 +1035,12 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
               end: hhmmOf(slot + socialDur),
               activityKind: 'social',
               placeId: meetPlace.placeId,
+              // 计划态只显示「和熟人见面」，不提前剧透碰见谁、在哪碰见；发生后再由 description 展示细节
+              plannedTitle: '和熟人见面',
               title: isHomeMeet ? `和${peer.name}聊会儿天` : `在${cleanText(meetPlace.name, 10)}碰见${peer.name}`,
               description: isHomeMeet
                 ? `抽空和${peer.name}发消息或语音聊上一阵，问问对方最近手头在忙什么`
-                : `在${meetPlace.name}留出一点时间和${peer.name}碰面，顺带交换最近的新鲜事`,
+                : `在${meetPlace.name}碰见了${peer.name}，顺口交换了最近的新鲜事`,
               effort: 1,
               socialLoad: 2,
             },
@@ -1124,7 +1163,7 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
       if (goal !== undefined && at !== undefined) {
         push({
           start: hhmmOf(at), end: hhmmOf(at + 25), activityKind: 'goal-review', placeId: model.homePlaceId,
-          title: '回看自己的一个长期目标',
+          title: '整理近期计划',
           description: '在' + homeName + '回看「' + cleanText(goal.title, 68) + '」。对照「' +
             cleanText(goal.signal, 82) + '」写一条已有证据，留下下一步可以做的小事。',
           effort: 1, socialLoad: 0,
@@ -1177,7 +1216,7 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
       ['午后小眯一觉', '定个短闹钟闭眼眯一小觉，让下午思路更清亮'],
       ['翻两页闲书', '随手翻几页收藏的文字或杂志，不带任务感地慢看'],
       ['拉伸活动一下', '起身伸展下背和手腕，顺便看看窗外光线变化'],
-      ['记几笔随想', '把刚刚冒出来的零散念头记两句，不强求写长'],
+      ['记录随笔', '趁有空记下几句零散念头和最近想到的事，不强求写长'],
     ] as const
     const rainyCozyPool = [
       ['听着雨声歇一歇', '外面天气不太适合乱跑，干脆留在室内听着动静喝口热的'],
@@ -1211,9 +1250,8 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
           const outDur = Math.min(60, Math.max(40, avail))
           const end = at + outDur
           if (fits(outing.placeId, at, end)) {
-            const outingTitle = outing.indoor
-              ? `去${cleanText(outing.name, 16)}坐一会儿`
-              : `去${cleanText(outing.name, 16)}走走`
+            // 标题不再塞冗长地点名（地点由 placeId 胶囊展示），具体地点留在 description
+            const outingTitle = outing.indoor ? '出去坐一会儿' : '出门走走'
             push(
               {
                 start: hhmmOf(at), end: hhmmOf(end), activityKind: 'rest', placeId: outing.placeId,

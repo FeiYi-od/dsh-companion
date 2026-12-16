@@ -5,6 +5,7 @@ import { resolveLeisureWeights } from '../../../src/core/life/generation-setting
 import type { LifeBlock, LifeCalendarModel, LifeSchedulePreview, LifeScheduleSettings, PanelApi } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
 import { PageShell } from '../PageShell.tsx'
+import { dayOf, pointOf, toRows, type ScheduleRow } from './calendar-rows.ts'
 
 export interface LifeCalendarPageProps {
   readonly api?: PanelApi
@@ -12,24 +13,6 @@ export interface LifeCalendarPageProps {
 }
 
 type Range = 'today' | 'week'
-type Tone = 'plan' | 'active' | 'done' | 'event' | 'stopped'
-
-interface ScheduleRow {
-  readonly id: string
-  readonly day?: string
-  readonly start?: string
-  readonly end?: string
-  readonly title: string
-  readonly description?: string
-  readonly sources?: LifeBlock['sources']
-  readonly place?: string
-  readonly tone: Tone
-  readonly status: string
-  readonly isPlannedSkeleton?: boolean
-  readonly replanReason?: string
-  readonly replanTrigger?: LifeBlock['replanTrigger']
-  readonly replacedTitle?: string
-}
 
 const noCalendar = (data: LifeCalendarModel) =>
   data.blocks.length === 0 && data.activities.length === 0 && data.now === undefined
@@ -53,11 +36,7 @@ function nearbyDate(key: string, delta: number): string {
   return date.toISOString().slice(0, 10)
 }
 
-const startOf = (block: LifeBlock) => block.startedAt ?? block.startIso
-const endOf = (block: LifeBlock) => block.endedAt ?? block.endIso
-const dayOf = (block: LifeBlock) => block.dateKey ?? startOf(block)?.slice(0, 10)
 const timeOf = (iso?: string) => iso && iso.length >= 16 ? iso.slice(11, 16) : '—'
-const pointOf = (iso?: string) => iso === undefined ? Number.NaN : Date.parse(iso)
 
 const REPLAN_TRIGGER_LABELS: Readonly<Record<NonNullable<LifeBlock['replanTrigger']>, string>> = {
   'owner-chat': '主人改期',
@@ -104,109 +83,6 @@ function ReplanTriggerIcon({ trigger }: { readonly trigger: NonNullable<LifeBloc
       <path d="M8 2l1.4 3.8L13.2 7.2 9.4 8.6 8 12.4 6.6 8.6 2.8 7.2l3.8-1.4z" />
     </svg>
   )
-}
-
-function statusOf(
-  planned?: LifeBlock,
-  activity?: LifeBlock,
-  nowIso?: string,
-): Pick<ScheduleRow, 'tone' | 'status' | 'isPlannedSkeleton'> {
-  const phase = activity?.phase ?? planned?.phase
-  const state = activity?.state ?? planned?.state ?? planned?.status
-  if (activity?.kind === 'world-incident') return { tone: 'event', status: '突发事件' }
-  if (activity?.kind === 'world-fragment') return { tone: 'event', status: '生活插曲' }
-  if (activity?.kind === 'self-study') return { tone: 'done', status: '主动学习' }
-  if (activity?.kind === 'bilibili-browse-result') return { tone: 'done', status: 'B 站浏览记录' }
-  if (activity?.kind === 'zhihu-browse-result') return { tone: 'done', status: '知乎浏览记录' }
-  if (activity?.kind === 'douyin-browse-result') return { tone: 'done', status: '抖音浏览记录' }
-  if (activity?.kind === 'xiaoheihe-browse-result') return { tone: 'done', status: '小黑盒浏览记录' }
-  if (activity?.kind === 'tieba-browse-result') return { tone: 'done', status: '贴吧浏览记录' }
-  if (activity?.kind === 'novel-reading-result') return { tone: 'done', status: '追更小说记录' }
-  if (activity?.kind === 'news-browse-result') return { tone: 'done', status: '新闻浏览记录' }
-  if (activity?.kind === 'creative-result') return { tone: 'done', status: '自主创作' }
-  if (phase === 'skipped' || state === 'skipped') return { tone: 'stopped', status: '已跳过' }
-  if (state === 'failed') return { tone: 'stopped', status: '未完成' }
-  if (state === 'cancelled' || state === 'canceled') return { tone: 'stopped', status: '已取消' }
-  if (state === 'missed') return { tone: 'stopped', status: '未发生' }
-  if (state === 'paused') return { tone: 'stopped', status: '已暂停' }
-  if (phase === 'in-progress' || state === 'running' || state === 'in-progress') {
-    return { tone: 'active', status: '正在进行' }
-  }
-  if (phase === 'completed' || activity !== undefined || state === 'done' || state === 'completed') {
-    return { tone: 'done', status: '已发生' }
-  }
-  const nowMs = pointOf(nowIso)
-  const startMs = pointOf(planned?.startIso)
-  const endMs = pointOf(planned?.endIso)
-  if (state === 'due') {
-    if (Number.isFinite(nowMs) && Number.isFinite(startMs) && startMs > nowMs) {
-      return { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
-    }
-    if (Number.isFinite(nowMs) && Number.isFinite(startMs) && Number.isFinite(endMs) && startMs <= nowMs && nowMs <= endMs) {
-      return { tone: 'active', status: '正在进行' }
-    }
-    return { tone: 'active', status: '当前计划' }
-  }
-  if (phase === 'planned' || phase === 'replanned' || state === 'upcoming') {
-    return { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
-  }
-  const isFuture = Number.isFinite(nowMs) && (
-    (Number.isFinite(startMs) && startMs > nowMs) ||
-    (Number.isFinite(endMs) && endMs > nowMs)
-  )
-  if (isFuture || !Number.isFinite(nowMs)) {
-    return { tone: 'plan', status: '计划中', isPlannedSkeleton: true }
-  }
-  return { tone: 'plan', status: '已排定' }
-}
-
-function toRow(id: string, block: LifeBlock, planned?: LifeBlock, activity?: LifeBlock, nowIso?: string): ScheduleRow {
-  const resolved = statusOf(planned, activity, nowIso)
-  const plannedTitle = planned?.plannedTitle ?? activity?.plannedTitle
-  const actualSummary = activity?.actualSummary ?? planned?.actualSummary
-  const replanReason = activity?.replanReason ?? planned?.replanReason
-  const replanTrigger = activity?.replanTrigger ?? planned?.replanTrigger
-  const replacedTitle = activity?.replacedTitle ?? planned?.replacedTitle
-  const title = resolved.isPlannedSkeleton ? (plannedTitle ?? block.title) : block.title
-  const rawDescription = resolved.isPlannedSkeleton
-    ? undefined
-    : (actualSummary ?? activity?.note ?? activity?.description ?? planned?.description ?? planned?.note)
-  return {
-    id,
-    day: planned?.dateKey ?? dayOf(block),
-    start: (planned === undefined ? undefined : startOf(planned)) ?? startOf(block),
-    end: (planned === undefined ? undefined : endOf(planned)) ?? endOf(block),
-    title,
-    place: block.place ?? planned?.place,
-    description: rawDescription !== undefined && rawDescription !== title ? rawDescription : undefined,
-    sources: resolved.isPlannedSkeleton ? undefined : activity?.sources,
-    ...resolved,
-    ...(replanReason === undefined ? {} : { replanReason }),
-    ...(replanTrigger === undefined ? {} : { replanTrigger }),
-    ...(replacedTitle === undefined ? {} : { replacedTitle }),
-  }
-}
-
-function toRows(data: LifeCalendarModel): ScheduleRow[] {
-  const scheduled = new Set(data.blocks.map(({ blockId }) => blockId))
-  const activityById = new Map(data.activities.map((item) => [item.blockId, item]))
-  const coveredDates = new Set(data.dateKeys)
-  const nowIso = data.now?.engineNowIso
-  return [
-    ...data.blocks.map((block) => {
-      const activity = activityById.get(block.blockId)
-      return toRow('plan-' + block.blockId, activity ?? block, block, activity, nowIso)
-    }),
-    ...data.activities.filter(({ blockId }) => !scheduled.has(blockId))
-      .map((activity) => {
-        const row = toRow('record-' + activity.blockId, activity, undefined, activity, nowIso)
-        return coveredDates.size > 0 && row.day !== undefined && !coveredDates.has(row.day)
-          ? { ...row, day: data.dateKeys?.[0] }
-          : row
-      }),
-  ].sort((a, b) => (a.day ?? '').localeCompare(b.day ?? '') ||
-    (a.start === undefined ? Number.MAX_VALUE : pointOf(a.start)) -
-    (b.start === undefined ? Number.MAX_VALUE : pointOf(b.start)))
 }
 
 const RHYTHM = [
@@ -483,11 +359,7 @@ function TimelineRow({ row }: { row: ScheduleRow }) {
       <span className="dshc-calendar__dot" aria-hidden="true" />
       <div className="dshc-calendar__event">
         <h4>{row.title}</h4>
-        {row.isPlannedSkeleton ? (
-          <p className="dshc-calendar__skeleton-hint">到点后按当下状态实时发生</p>
-        ) : row.description ? (
-          <p>{row.description}</p>
-        ) : null}
+        {!row.isPlannedSkeleton && row.description ? <p>{row.description}</p> : null}
         {row.sources?.length ? <ul className="dshc-calendar__video-sources" aria-label="浏览来源">
           {row.sources.map(({ title, url }) => <li key={url}>
             <button type="button" onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>{title}</button>

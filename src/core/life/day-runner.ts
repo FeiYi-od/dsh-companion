@@ -90,6 +90,12 @@ export function runDay(
   } = {}
 ): DayRunSummary {
   const offsetLabel = options.offsetLabel ?? '+08:00'
+  // m153：先把过期 ≥5 分钟的僵尸活动收束掉。
+  // 为什么要在这里做：不在当天 `weekSchedule.blocks` 里的 `in-progress` 活动永远不会被
+  // `runDay` 结算，会以 Map 插入顺序第一条永久劫持 `stateView()` 的 activity* 字段。
+  const staleRefMs =
+    options.untilIso === undefined ? engine.nowMsValue : Date.parse(options.untilIso)
+  engine.closeStaleActivities(Number.isFinite(staleRefMs) ? staleRefMs : engine.nowMsValue)
   // `untilIso`（m21）：**跑到此刻为止**，而不是"跑完一整天 + 推到次日 08:00"。
   //
   // 为什么必须给这个口子：生产 tick 传的是**真实时间**，而原实现在收尾时把引擎推到

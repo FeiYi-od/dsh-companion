@@ -382,11 +382,127 @@ export class LifeEngine {
     return [...this.activities.values()].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
   }
 
+  /**
+   * 收束已过期 ≥5 分钟的僵尸活动（m153）。
+   *
+   * 为什么需要：`in-progress` 活动一旦不在当天 `weekSchedule.blocks` 里，`runDay` 就再也不会
+   * 结算它，于是它以 Map 插入顺序第一条的身份**永久劫持** `stateView()` 的 `activity*` 字段
+   * （线上残留了 3 天前的 `replan-link-2026-12-13-2`）。
+   *
+   * 收束条件（全部满足）：
+   * - `state` 是 `in-progress` / `paused`；
+   * - 计划结束时刻有限且 `plannedEndMs + 5min <= refMs`；
+   * - 不对应任何**尚未结束**的日程块（块结束时刻 `> refMs`）。
+   *
+   * 标题命中联调测试占位（`/联调测试|自动清理/u`）直接 `cancelled`，避免污染生活记录；
+   * 其余收束为 `completed`。返回收束数量。
+   */
+  closeStaleActivities(nowMs?: number): number {
+    const refMs = nowMs ?? this.nowMs
+    if (!Number.isFinite(refMs)) return 0
+    let closed = 0
+    for (const [activityId, record] of [...this.activities.entries()]) {
+      if (record.state !== 'in-progress' && record.state !== 'paused') continue
+      const plannedEndMs = plannedEndMsOf(record)
+      if (!Number.isFinite(plannedEndMs)) continue
+      if (plannedEndMs + STALE_GRACE_MIN * 60_000 > refMs) continue
+      // 仍在进行中的日程块（块还没到结束时刻）是正常活动，不能动。
+      if (this.blockRunningAt(activityId, refMs)) continue
+      if (this.closeStaleRecord(activityId, record, plannedEndMs)) closed += 1
+    }
+    return closed
+  }
+
+  /**
+   * 当前真正还在进行的活动：忽略已过计划时段（≥5 分钟宽限）的僵尸记录；
+   * 同批候选里取开始时刻最新的一条，绝不让旧僵尸劫持当前状态。
+   */
+  private runningActivity(): ActivityRecord | undefined {
+    let best: ActivityRecord | undefined
+    for (const record of this.activities.values()) {
+      if (record.state !== 'in-progress' && record.state !== 'paused') continue
+      const plannedEndMs = plannedEndMsOf(record)
+      if (Number.isFinite(plannedEndMs) && plannedEndMs + STALE_GRACE_MIN * 60_000 <= this.nowMs) continue
+      if (best === undefined) {
+        best = record
+        continue
+      }
+      if (startedMsOf(record) > startedMsOf(best)) best = record
+    }
+    return best
+  }
+
+  /** 该活动是否对应一个尚未结束的日程块（块结束时刻晚于参考时刻）。 */
+  private blockRunningAt(activityId: string, refMs: number): boolean {
+    const blocks = this.weekSchedule?.blocks
+    if (blocks === undefined) return false
+    const block = blocks.find((b) => b.blockId === activityId)
+    if (block === undefined) return false
+    const endMs = Date.parse(block.endIso)
+    return Number.isFinite(endMs) && endMs > refMs
+  }
+
+  /**
+   * 把过期记录直接收束为终态。
+   *
+   * 不走 `transition` 的原因：状态机里 `paused → completed` 非法，而僵尸活动常常停在
+   * `paused`/`in-progress` 上，必须两种都能收束。账本键名仍与 `transition` 保持一致。
+   */
+  private closeStaleRecord(activityId: string, record: ActivityRecord, plannedEndMs: number): boolean {
+    const placeholder = STALE_PLACEHOLDER_PATTERN.test(record.plan.title)
+    const to: ActivityState = placeholder ? 'cancelled' : 'completed'
+    const stamp = toIso(plannedEndMs)
+    const startedMs = startedMsOf(record)
+    const elapsedMin = Number.isFinite(startedMs)
+      ? Math.max(0, Math.round((plannedEndMs - startedMs) / 60_000))
+      : Math.max(1, record.plan.plannedDurationMin ?? 60)
+    const outcome = {
+      ...(record.outcome ?? {}),
+      summary:
+        record.outcome?.summary ??
+        (placeholder ? '联调测试占位活动，已过计划时段自动清理' : '已过计划时段自动收束'),
+      failed: record.outcome?.failed ?? false,
+      progressDelta: record.outcome?.progressDelta ?? 0,
+      followUps: [...(record.outcome?.followUps ?? [])],
+    }
+    const stateFact = this.ledger.commit({
+      kind: 'activity',
+      key: `activity.${activityId}.state`,
+      value: to,
+      validFrom: stamp,
+      source: this.sourceFact('simulated', activityId),
+      visibility: record.visibility,
+    })
+    if (!stateFact.ok) return false
+    this.activities.set(activityId, {
+      ...record,
+      state: to,
+      actual: { ...(record.actual ?? {}), endedAt: stamp, elapsedMin },
+      outcome,
+      revision: stateFact.value.revision,
+      updatedAt: stamp,
+    })
+    const outcomeFact = this.ledger.commit({
+      kind: 'activity',
+      key: `activity.${activityId}.outcome`,
+      value: {
+        state: to,
+        summary: outcome.summary,
+        reason: outcome.reason ?? '',
+        progressDelta: outcome.progressDelta,
+        followUps: [...outcome.followUps],
+      },
+      validFrom: stamp,
+      source: this.sourceFact('simulated', `${activityId}.outcome`),
+      visibility: record.visibility,
+    })
+    return outcomeFact.ok
+  }
+
   /** 给 Prompt 装配用的状态视图。 */
   stateView(): LifeStateView {
-    const running = [...this.activities.values()].find(
-      (a) => a.state === 'in-progress' || a.state === 'paused'
-    )
+    // m153：优先「未过期的、最新开始的」进行中活动；只剩过期僵尸时不返回它。
+    const running = this.runningActivity()
     const nextBlock = this.weekSchedule ? nextBlockAfter(this.weekSchedule, this.nowMs) : undefined
     const overdue = overdueProjects(this.projectList, this.nowMs).map(
       (item) => `${item.project.projectId}/${item.milestone.id} 逾期 ${item.lateByMin} 分钟`
@@ -615,6 +731,9 @@ export class LifeEngine {
     if (!advanceFact.ok) return advanceFact
     const bodyFacts = this.recordBody(toIso(plan.reachedMs), 'offline-advance')
     if (!bodyFacts.ok) return bodyFacts
+
+    // m153：时钟一推进，顺手收束已过期 ≥5 分钟且不在未结束日程块内的僵尸活动。
+    this.closeStaleActivities(this.nowMs)
 
     return {
       ok: true,
@@ -1482,6 +1601,33 @@ function notFound(id: string): Result<never> {
 
 /** 便于外部构造 `FactInput` 的默认来源（与账本同一套可信等级）。 */
 export { defaultTrustFor }
+/* ------------------------- 僵尸活动收束（m153） ------------------------- */
+
+/** 计划结束时刻之后允许的宽限（分钟）：超过它才算"僵尸"。 */
+const STALE_GRACE_MIN = 5
+
+/** 联调测试 / 自动清理留下的占位活动标题（不该污染生活记录）。 */
+const STALE_PLACEHOLDER_PATTERN = /联调测试|自动清理/u
+
+/** 活动的计划结束时刻（ms）；`plannedStart` 缺失时回退到 `actual.startedAt` / `createdAt`，确保无僵尸可绕过收束。 */
+function plannedEndMsOf(record: ActivityRecord): number {
+  const startMs = startedMsOf(record)
+  const fallbackMs = Number.isFinite(startMs) ? startMs : Date.parse(record.createdAt)
+  if (!Number.isFinite(fallbackMs)) return Number.NaN
+  const minutes = Math.max(1, record.plan.plannedDurationMin ?? 60)
+  return fallbackMs + minutes * 60_000
+}
+
+/** 活动的开始时刻（ms）：优先实际开始，其次计划开始；不可解析时为 -Infinity。 */
+function startedMsOf(record: ActivityRecord): number {
+  const actual = record.actual?.startedAt
+  const actualMs = actual === undefined ? Number.NaN : Date.parse(actual)
+  if (Number.isFinite(actualMs)) return actualMs
+  const plannedStart = record.plan.plannedStart
+  const plannedMs = plannedStart === undefined ? Number.NaN : Date.parse(plannedStart)
+  return Number.isFinite(plannedMs) ? plannedMs : Number.NEGATIVE_INFINITY
+}
+
 export type { FactInput, LedgerSnapshot, ProjectState, ScheduleBlock, WeekSchedule }
 export type { BodyState, LifeFact }
 export { isRecord as isPlainRecord }

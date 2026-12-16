@@ -1,6 +1,6 @@
 {
   "name": "dsh-companion",
-  "version": "0.1.0-m152",
+  "version": "0.1.0-m153",
   "private": true,
   "description": "DSH 陪伴底座：单一 Bot 身份、生活账本、记忆服务、通道适配与统一管理面板（M0 契约骨架）",
   "keywords": [
@@ -30,7 +30,7 @@
   ],
   "engines": {
     "node": ">=24.0.0",
-    "dsh": ">=0.2.1-alpha.4 <0.3.0"
+    "dsh": ">=0.2.1-alpha.4 <0.4.0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -59,15 +59,15 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.0.5",
-    "@deepseek-ai/dsh-agent": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-host-webserver": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-scope": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-session": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-settings": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-system-prompt": "0.2.1-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.1-rc.5",
-    "@deepseek-ai/schemastery": "~3.18.5",
+    "@deepseek-ai/cordis": ">=4.0.5 <5.0.0",
+    "@deepseek-ai/dsh-agent": ">=0.2.1-alpha.4 <0.4.0",
+    "@deepseek-ai/dsh-host-webserver": ">=0.2.1-alpha.4 <0.4.0",
+    "@deepseek-ai/dsh-scope": ">=0.2.1-alpha.4 <0.4.0",
+    "@deepseek-ai/dsh-session": ">=0.2.1-alpha.4 <0.4.0",
+    "@deepseek-ai/dsh-settings": ">=0.2.1-alpha.4 <0.4.0",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.1-alpha.4 <0.4.0",
+    "@deepseek-ai/dsh-tools": ">=0.2.1-alpha.4 <0.4.0",
+    "@deepseek-ai/schemastery": ">=3.18.5 <4.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },

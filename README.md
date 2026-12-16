@@ -2,6 +2,12 @@
 
 DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界观、生活日程、忙碌期间延后收件、日记、记忆图谱、知识库、创作、QQ/微信原生表情包双端联动、Emoji 克制与自定义下载/工作区 GB 配额管理。支持 QQ OneBot v11（NapCat / SnowLuma）以及其他可配置的渠道适配器。
 
+## m153 更新
+
+- **生活日程表述自然化与时间轴合并去噪**：重构 `schedule-synth.ts` 与 `dynamic-replanner.ts` 计划标题生成（去掉生硬「打算/准备」前缀、过滤自述型职业与性格口癖类伪兴趣、餐食标题固定为规范餐名、社交计划态统一为「和熟人见面」、随想改为「记录随笔」、话题改期改为「顺着话题查找资料/琢磨一下」且细节仅在发生后展开）；`happenings.ts` 餐后片段口语化为「洗碗 / 收拾碗筷擦桌子」；前端 `calendar-rows.ts` 将常规生活插曲并入所属日程详情、将连续上网娱乐块与浏览回执合并为「上网消遣一下」、并移除计划态卡片多余的「到点后按当下状态实时发生」占位提示。
+- **跨日过期 `in-progress` 活动自动收束**：`LifeEngine` 新增 `closeStaleActivities` 并在启动恢复、时钟推进与 `runDay` 入口自动清理过期僵尸活动（联调测试/自动清理占位归为 `cancelled`），加固 `stateView()`、宿主 `runningActivity` 与前端时间轴，彻底杜绝历史孤儿活动劫持当前状态。
+- **DeepSeek Harness 0.3.0-rc.2 兼容升级**：放宽 `engines.dsh` 与 `@deepseek-ai/dsh-*` / `cordis` / `schemastery` 兼容区间至 `<0.4.0`（同时兼容 `0.2.x` 与 `0.3.0-rc.2`），并补充自主评论外发守卫（`enableOutbound`/`enableProactive` 关闭时不发起后台评论生成）。
+
 ## m152 更新
 
 - **记忆更新与召回诊断修复**：补齐对话召回时的 `recordRecallLog` 落库（修复抽屉「最近召回原因」空白），新增 `recent24hCreated` / `recent7dCreated` / `recent24hRecalled` / `recalledDistinct` / `lastCreatedAt` / `lastRecalledAt` 健康度统计与单条 `recallCount` 输出。
