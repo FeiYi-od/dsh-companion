@@ -133,7 +133,10 @@ import { douyinVideoTarget, findDouyinShare } from './host/dsh/douyin-video.ts'
 import { createBilibiliBrowse } from './host/dsh/bilibili-browse.ts'
 import { createRestNews } from './host/dsh/rest-news.ts'
 import { createDouyinBrowse, createTiebaBrowse, createXiaoheiheBrowse, createZhihuBrowse, type PlatformBrowse, type PlatformBrowseItem } from './host/dsh/platform-browse.ts'
-import { readPublicLeisure } from './host/dsh/public-leisure.ts'
+import { readPublicLeisureWithDiag } from './host/dsh/public-leisure.ts'
+import { buildBrowseMemoryCandidates, buildWatchedVideoMemoryCandidate, createBrowseMemoryDedupeStore, BROWSE_MEMORY_DEDUPE_WINDOW_MS } from './host/dsh/browse-memory-bridge.ts'
+import { createVideoCheckpointStore, createSeriesAutoContinueTracker } from './host/dsh/video-checkpoint-store.ts'
+import { createSelfMaintenance } from './host/dsh/self-maintenance.ts'
 import { createPlatformInterestFocusStore } from './host/dsh/platform-interest-focus.ts'
 import { createNovelReader } from './host/dsh/novel-reader.ts'
 import { materialsFromDiscoveries, isStale } from './core/life/sharing/materials.ts'
@@ -1785,6 +1788,48 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   // -------------------------------------------------------------------------
 
   const db = openMemoryDatabase({ path: dbPath })
+  const videoCheckpointStore = createVideoCheckpointStore(db)
+  const seriesAutoContinue = createSeriesAutoContinueTracker(db, 3)
+  const browseMemoryDedupe = createBrowseMemoryDedupeStore(db)
+  const selfMaintenance = createSelfMaintenance({ db, now: () => now(), workspaceRoot: dataDir })
+  const recordBrowseMemories = (identity: string, platform: string, items: readonly { title: string; url: string; summary?: string }[], observedAtIso: string) => {
+    try {
+      const nowMs = now()
+      const candidates = buildBrowseMemoryCandidates({ platform, items, topics: personaActivityTopics(), observedAtIso, maxItems: 2 })
+      for (const cand of candidates) {
+        if (browseMemoryDedupe.has(identity, cand.dedupeKey, nowMs - BROWSE_MEMORY_DEDUPE_WINDOW_MS)) continue
+        const res = ingestMemoryImpl({ eventId: 'm151-browse:' + cand.dedupeKey, content: cand.text, scope: 'platform_interaction' })
+        if (res.ok) browseMemoryDedupe.mark(identity, cand.dedupeKey, nowMs)
+      }
+    } catch { /* ignore memory sedimentation edge cases */ }
+  }
+  const recordWatchedVideoMemory = (input: {
+    identity: string
+    platform: 'bilibili' | 'douyin' | 'web'
+    title: string
+    url: string
+    summary: string
+    keyPoints?: readonly string[]
+    completeWatch: boolean
+    observedAtIso: string
+  }) => {
+    try {
+      const nowMs = now()
+      const cand = buildWatchedVideoMemoryCandidate({
+        platform: input.platform,
+        title: input.title,
+        url: input.url,
+        summary: input.summary,
+        ...(input.keyPoints ? { keyPoints: input.keyPoints } : {}),
+        completeWatch: input.completeWatch,
+        observedAtIso: input.observedAtIso,
+      })
+      if (!cand) return
+      if (browseMemoryDedupe.has(input.identity, cand.dedupeKey, nowMs - BROWSE_MEMORY_DEDUPE_WINDOW_MS)) return
+      const res = ingestMemoryImpl({ eventId: 'm151-video:' + cand.dedupeKey, content: cand.text, scope: 'platform_interaction' })
+      if (res.ok) browseMemoryDedupe.mark(input.identity, cand.dedupeKey, nowMs)
+    } catch { /* ignore video memory sedimentation edge cases */ }
+  }
   const measuredUsage = (() => {
     try {
       const store = createTokenUsageStore(db, () => now())
@@ -2058,9 +2103,12 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     if(fresh.length||signal.aborted)return fresh
     const settings=scheduleSettingsAt(localDateKeyOf(now(),offsetLabel))
     if(settings.allowPublicBrowsing===false||searchConfigStore.read().webReadEnabled===false)return []
-    const recovered=await readPublicLeisure(agentBrowser,site,signal,input.topics??[],seen)
-    if(recovered.length)log('info','[companion] '+site+' 已从公开栏目获取新内容 '+recovered.length+' 条')
-    return recovered
+    const diag=await readPublicLeisureWithDiag(agentBrowser,site,signal,input.topics??[],seen)
+    if(diag.items.length)log('info','[companion] '+site+' 已从公开栏目获取新内容 '+diag.items.length+' 条')
+    else if(diag.outcome==='challenge'||diag.outcome==='network'){
+      try{selfMaintenance.recordAnomaly({module:'platform-browse',code:'PUBLIC_BROWSE_'+diag.outcome.toUpperCase(),message:site+' 公开栏目获取遇到 '+diag.outcome,severity:'low'})}catch{}
+    }
+    return diag.items
   }
   const browseZhihu = init.browseZhihu ?? withPublicFeed('zhihu',createZhihuBrowse({
     search: leisureSearch,
@@ -2078,6 +2126,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
       items.map((item) => item.title),
     )
     if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
+    recordBrowseMemories(meta.identity, 'zhihu', items, meta.atIso)
     return contentArchiverRef.current?.archiveBrowsedItems({
       kind: 'zhihu',
       items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
@@ -2140,6 +2189,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
       items.map((item) => item.title),
     )
     if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
+    recordBrowseMemories(meta.identity, 'douyin', items, meta.atIso)
     if (!init.browseDouyin) return // watchDouyin has already archived these summaries.
     return contentArchiverRef.current?.archiveBrowsedItems({
       kind: 'douyin',
@@ -2160,6 +2210,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
       items.map((item) => item.title),
     )
     if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
+    recordBrowseMemories(meta.identity, 'xiaoheihe', items, meta.atIso)
     return contentArchiverRef.current?.archiveBrowsedItems({
       kind: 'xiaoheihe',
       items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
@@ -2180,6 +2231,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
       items.map((item) => item.title),
     )
     if (updatedFocus.some((entry) => entry.status === 'completed')) weekSchedules.clear()
+    recordBrowseMemories(meta.identity, 'tieba', items, meta.atIso)
     return contentArchiverRef.current?.archiveBrowsedItems({
       kind: 'tieba',
       items: items.map((item) => ({ title: item.title, url: item.url, summary: item.summary, source: item.source })),
@@ -2926,6 +2978,13 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
         journal?.event(site,'movie:'+url,'video',reason,undefined,trace)
       }
       const active=()=>!watchQueueDisposed && !signal.aborted && identity===worldIdentity() && searchConfigStore.read().webReadEnabled!==false
+      const checkpointKey={identity,sourceKey:(url.split('#')[0]??url).slice(0,500),page:bilibiliPage(url),modelKey:route.provider+'/'+route.model}
+      const initialPrefix=videoCheckpointStore.loadPrefix(checkpointKey,{now:now()})
+      if(initialPrefix){
+        const resumeLabel='已从断点恢复（'+Math.floor(initialPrefix.end)+' 秒），继续分析'
+        videoProgress.set(url,resumeLabel)
+        journal?.event(site,'movie:'+url,'video',resumeLabel,undefined,trace)
+      }
       try{
         const movie=await agentBrowser.playVideo(url,async(clip,deadline)=>{
           if(!active())return
@@ -2936,8 +2995,21 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
           const label='已分析 '+Math.floor(end)+' / '+Math.ceil(total)+' 秒'
           videoProgress.set(url,label)
           journal?.event(site,'movie:'+url,'video',label,undefined,trace)
-        },report)
-        if(!movie)onIncomplete?.(failure||'视频时段未能连续覆盖')
+        },report,{
+          concurrency:3,
+          ...(initialPrefix?{initialPrefix}:{}),
+          checkpoint:{
+            load:()=>videoCheckpointStore.loadPrefix(checkpointKey,{now:now()}),
+            saveSegment:(seg)=>{try{videoCheckpointStore.saveSegment(checkpointKey,seg,now())}catch{}},
+            clear:()=>{try{videoCheckpointStore.clearVideo(checkpointKey)}catch{}},
+          },
+        })
+        if(movie){
+          try{videoCheckpointStore.clearVideo(checkpointKey)}catch{}
+        }else{
+          onIncomplete?.(failure||'视频时段未能连续覆盖')
+          try{selfMaintenance.recordAnomaly({module:'video-pipeline',code:'VIDEO_INCOMPLETE',message:failure||'视频时段未能连续覆盖',severity:'warn'})}catch{}
+        }
         journal?.event(site,'movie:'+url,'video',movie?'已覆盖全部播放时段':'连续播放或分析未完成',undefined,trace)
         if(active())return movie
       }finally{videoProgress.delete(url)}
@@ -3664,7 +3736,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
     return canonicalPlatform(mapping.platform)
   }
   const ownerContinuity = createOwnerContinuity({
-    now, identity: () => JSON.stringify(readPersonaIds()), channelOf: privateOwnerPlatform,
+    db, now, identity: () => JSON.stringify(readPersonaIds()), channelOf: privateOwnerPlatform,
     channels: () => ({
       douyin: douyinClientRef.current?.status(),
       bilibili: bilibiliClientRef.current?.status(),
@@ -3674,7 +3746,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
       tieba: tiebaClientRef.current?.status(),
     }),
   })
-  disposers.push(ownerContinuity.clear)
+  // 跨重启保留 SQLite 持久化的 24h 主人跨平台上下文，仅在主人解绑或显式清空时调用 ownerContinuity.clear()
   let ownerBindings: ReturnType<typeof createOwnerBindings> | undefined
   try {
     ownerBindings = createOwnerBindings({
@@ -5830,7 +5902,18 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       const archived = await contentArchiver.archiveVideoSummary({ ...video, summary },{replaceExisting:full}).catch(() => ({ saved: 0 }))
       if (!current()) return failed('待看记录已变更')
       const watchedAt = now()
-      if(full)watchQueue.markWatched(item.queueId, { title: video.title, summary, watchedAt })
+      if(full){
+        watchQueue.markWatched(item.queueId, { title: video.title, summary, watchedAt })
+        recordWatchedVideoMemory({ identity: item.identity, platform: 'douyin', title: video.title, url: video.url, summary: video.summary, keyPoints: video.keyPoints, completeWatch: true, observedAtIso: new Date(watchedAt).toISOString() })
+        const todayKey = localDateKeyOf(watchedAt, offsetLabel)
+        if (seriesAutoContinue.canEnqueue(item.identity, todayKey)) {
+          void nextEpisode(item).then((enqueued) => {
+            if (enqueued && enqueued.queueId !== item.queueId) {
+              try { seriesAutoContinue.recordEnqueued(item.identity, todayKey) } catch {}
+            }
+          }).catch(() => undefined)
+        }
+      }
       else watchQueue.markFailed(item.queueId,playback.explain('未看完，仅获得关键帧。可重试连续播放。'))
       if (scheduled && full) enqueueWatchedDiscovery({ item, title: video.title, url: video.url, source: '抖音',
         summary, keyPoints: video.keyPoints, kind: 'news' }, watchedAt)
@@ -5877,7 +5960,19 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       if(!video||signal.aborted||item.identity!==worldIdentity()||!watchQueue.get(item.queueId))throw Error()
       const full=video.mode==='video-timeline'
       const archived=await contentArchiver.archiveVideoSummary(video,{replaceExisting:full}).catch(()=>({saved:0}))
-      if(full)watchQueue.markWatched(item.queueId,{title:video.title,summary:'【'+video.modeLabel+'】'+video.summary,watchedAt:now()})
+      if(full){
+        const finishedAt = now()
+        watchQueue.markWatched(item.queueId,{title:video.title,summary:'【'+video.modeLabel+'】'+video.summary,watchedAt:finishedAt})
+        recordWatchedVideoMemory({ identity: item.identity, platform: 'bilibili', title: video.title, url: video.url, summary: video.summary, keyPoints: video.keyPoints, completeWatch: true, observedAtIso: new Date(finishedAt).toISOString() })
+        const todayKey = localDateKeyOf(finishedAt, offsetLabel)
+        if (seriesAutoContinue.canEnqueue(item.identity, todayKey)) {
+          void nextEpisode(item).then((enqueued) => {
+            if (enqueued && enqueued.queueId !== item.queueId) {
+              try { seriesAutoContinue.recordEnqueued(item.identity, todayKey) } catch {}
+            }
+          }).catch(() => undefined)
+        }
+      }
       else watchQueue.markFailed(item.queueId,playback.explain('未看完，仅获得'+video.modeLabel))
       return {ok:true as const,title:video.title,author:video.author,modeLabel:video.modeLabel,summary:video.summary,
         keyPoints:video.keyPoints,archived:archived.saved>0,recordedToHistory:false}
@@ -9519,6 +9614,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
   const runtimeDoctor = createRuntimeDoctor({
     logs: runtimeLogs,
     now,
+    maintenance: selfMaintenance,
     clock: {
       readMs: () => lifeEngine?.nowMsValue,
       align: (iso) => lifeEngine?.resyncClock(iso).ok === true,

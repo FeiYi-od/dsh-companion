@@ -5,7 +5,7 @@ import { browserTarget, createBrowserNetwork } from './browser-network.ts'
 import { randomUUID } from 'node:crypto'
 import { douyinVideoTarget, samplePublicPlayer, validateSamples, type DouyinRead } from './douyin-video.ts'
 import { publicVideoLinks, directoryOf, type Directory } from './douyin-series.ts'
-import { recordPlayerClip, readTimeline, type ClipReader } from './continuous-video.ts'
+import { recordPlayerClip, readTimeline, type ClipReader, type ReadTimelineOptions } from './continuous-video.ts'
 import { bindPlayerLogin } from '../../channels/bilibili/player-login.ts'
 
 const MAX_SESSIONS = 4
@@ -386,7 +386,7 @@ export function createAgentBrowser(options: Options = {}) {
   }
 
   async function playVideo(value:string, describe:ClipReader, caller:AbortSignal, progress:(end:number,total:number)=>void,
-    report?:(reason:string)=>void) {
+    report?:(reason:string)=>void, timeline?:ReadTimelineOptions) {
     const dy=douyinVideoTarget(value)
     if(!dy && !/^https:\/\/www\.bilibili\.com\/video\/BV[1-9A-HJ-NP-Za-km-z]{10}\/(?:\?p=[1-9]\d{0,3})?$/u.test(value))return
     const target=dy??value
@@ -433,7 +433,7 @@ export function createAgentBrowser(options: Options = {}) {
             const note=await describe(clip,deadline)
             if(!note)report?.('视频模型未完成本段分析')
             return safe()?note:undefined
-          },signal,progress)
+          },signal,progress,timeline)
       },signal)
     }catch{report?.(signal.aborted?'播放取消或超时':'播放器未完成本段读取');return undefined}
     finally{control.abort();operations.delete(id);await remove(id)}

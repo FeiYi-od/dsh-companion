@@ -2,6 +2,13 @@
 
 DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界观、生活日程、忙碌期间延后收件、日记、记忆图谱、知识库、创作、QQ/微信原生表情包双端联动、Emoji 克制与自定义下载/工作区 GB 配额管理。支持 QQ OneBot v11（NapCat / SnowLuma）以及其他可配置的渠道适配器。
 
+## m151 更新
+
+- **视频断点续看与流水线并行提速**：新增 `companion_video_checkpoints` 分段持久化与 `readTimeline` 有界并发分析（默认 `concurrency=3`），采集下一段的同时并行调用视频理解模型，显著缩短长片耗时；任务中途中断后再次完整观看自动从已落库前缀续看，无需从头重跑；合集与同系列完播后支持按每日上限自动入队续播（`companion_series_auto_continue`）。
+- **未登录平台公开浏览加固与记忆沉淀**：为贴吧、小黑盒、知乎、抖音提供多公开入口回退与去噪摘要提取（遇风控或空页绝不伪造已读）；新增 `browse-memory-bridge` 与 14 天去重表（`companion_browse_memory_log`），将高质量浏览与完整观看沉淀为第一人称情景记忆。
+- **跨平台上下文持久化与多话题核对增强**：`owner-continuity` 接入 SQLite（`companion_owner_continuity`）实现重启不丢的 24 小时跨平台主人上下文均衡保留；`reply-coverage` 新增单条消息多问句拆分核对，`proactive-share-composer` 增加自然度防照抄校验。
+- **沙箱自维护诊断与隔离修复框架**：新增 `self-maintenance`（`companion_maintenance_incidents` / `companion_maintenance_repairs`），提供脱敏异常聚合、7 类故障诊断、带三重路径红线与 SHA-256 逐字节自动回滚的隔离补丁试跑，并接入 `runtimeDoctor` 检查。
+
 ## m150 更新
 
 - 修复部分模型要求会话标识时，多话题漏答核对、主动分享改写和沙箱修复无法执行的问题。每次后台请求独立标识，不复用联系人身份。日志显示核对结果、耗时或失败类别。

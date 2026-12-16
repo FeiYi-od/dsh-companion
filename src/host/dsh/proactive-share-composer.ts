@@ -298,3 +298,44 @@ export function buildSharePersonaFromCharacter(character: unknown, worldbook?: u
     worldview,
   }
 }
+
+/** 逐段长度上限：单段过长会把聊天窗口刷成通稿。 */
+const MAX_SHARE_PARAGRAPH = 260
+/** 与原始素材的连续重合字数上限，超出即视为照抄。 */
+const MAX_SOURCE_COPY_RUN = 18
+
+/**
+ * 主动分享自然度闸门：发出去之前先自检，命中任一条即不建议发送。
+ *
+ * 覆盖四类硬伤：裸链接、超长段落、机器播报腔（复用 `isRoboticShareDraft`）、
+ * 以及把素材原文成段照抄（连续 18 字以上重合）。
+ */
+export function validateNaturalProactiveShare(text: string, rawSource?: string): { ok: boolean; reasons: readonly string[] } {
+  const draft = typeof text === 'string' ? text.trim() : ''
+  const reasons: string[] = []
+  if (draft.length === 0) return { ok: false, reasons: ['empty'] }
+
+  if (/https?:\/\//iu.test(draft)) reasons.push('bare-link')
+  if (draft.split(/\n\s*\n|\n/u).some(paragraph => paragraph.trim().length > MAX_SHARE_PARAGRAPH)) {
+    reasons.push('paragraph-too-long')
+  }
+  if (isRoboticShareDraft(draft)) reasons.push('robotic')
+  if (/\x60{3}|<\/?(?:think|system|tool)/iu.test(draft)) reasons.push('markup')
+
+  const compact = (s: string) => s.normalize('NFKC').replace(/[\p{Z}\p{C}\p{P}]/gu, '').toLowerCase()
+  const speech = compact(draft)
+  const source = compact(typeof rawSource === 'string' ? rawSource : '')
+  if (speech.length > 0 && source.length > 0) {
+    if (source.includes(speech)) reasons.push('copies-source')
+    else {
+      for (let i = 0; i + MAX_SOURCE_COPY_RUN <= speech.length; i++) {
+        if (source.includes(speech.slice(i, i + MAX_SOURCE_COPY_RUN))) {
+          reasons.push('copies-source')
+          break
+        }
+      }
+    }
+  }
+
+  return { ok: reasons.length === 0, reasons }
+}

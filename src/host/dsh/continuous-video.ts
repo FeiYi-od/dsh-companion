@@ -1,4 +1,5 @@
 import { callCustomEndpoint, type CustomEndpointConfig } from './model-custom.ts'
+import type { SavedVideoPrefix, SavedVideoSegment } from './video-checkpoint-store.ts'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -157,33 +158,176 @@ export async function describeClip(config:CustomEndpointConfig,clip:Clip,signal:
   return text.slice(0,1500)
 }
 
+/** Durable hooks for one video. Optional; playback still works without them. */
+export interface TimelineCheckpoint {
+  load?:()=>SavedVideoPrefix|undefined
+  saveSegment?:(segment:SavedVideoSegment)=>void
+  clear?:()=>void
+}
+export interface ReadTimelineOptions {
+  /** Parallel model calls. Clamped to 1..4, default 3. */
+  concurrency?:number
+  initialPrefix?:SavedVideoPrefix
+  checkpoint?:TimelineCheckpoint
+}
+
+const MAX_SEGMENTS=400
+const CHUNK_OVERLAP=0.75
+const RESUME_DURATION_TOLERANCE=1.5
+const segmentNote=(start:number,end:number,note:string)=>'['+start.toFixed(1)+'–'+end.toFixed(1)+' 秒] '+note
+
 // Analyse adjacent clips with a short overlap. Return no complete result on
 // *any* missing interval, clip switch, timeout or unsuccessful model call.
+// Playback is captured strictly in order, while finished clips are analysed by
+// a bounded worker pool. Only the contiguous prefix that reached a checkpoint is
+// ever reported through `progress`, so a resumed read never rewinds the bar.
 export async function readTimeline(
   request:Pick<ClipRequest,'path'|'page'|'site'>, capture:(request:ClipRequest)=>Promise<Clip|undefined>,
   describe:ClipReader, signal:AbortSignal, progress:(end:number,duration:number)=>void,
+  options?:ReadTimelineOptions,
 ):Promise<Timeline|undefined>{
+  const requested=options?.concurrency
+  const limit=Number.isFinite(requested)?Math.min(4,Math.max(1,Math.floor(requested!))):3
+  const checkpoint=options?.checkpoint
   let output:Timeline|undefined
   let source:string|undefined
   let end=0
-  for(let n=0;n<400 && !signal.aborted;n++){
-    const part=await capture({...request,start:Math.max(0,end-0.75),...(output?{duration:output.duration}:{}),...(source?{source}:{})})
-    if(!part || signal.aborted || ![part.duration,part.start,part.end].every(Number.isFinite) ||
-      part.duration<1 || part.duration>7200 || part.start<0 || part.start>end+0.05 || part.end<=end ||
-      part.end>part.duration+0.1 || (part.end<part.duration-0.15 && part.end-end<18) ||
-      !part.source || (source && part.source!==source) || (output && Math.abs(output.duration-part.duration)>1) ||
+  let captureEnd=0
+  let tolerance=1
+  let failed=false
+  let submitted=0
+  // Clip index assigned at submit time. Counted explicitly so a task that is
+  // between "result stored" and "task retired" can never shift an index.
+  let scheduled=0
+  const segments:SavedVideoSegment[]=[]
+  const results=new Map<number,SavedVideoSegment>()
+  const active=new Set<Promise<void>>()
+  const cancel=new AbortController()
+
+  const restore=(prefix:SavedVideoPrefix|undefined)=>{
+    if(!prefix || !Array.isArray(prefix.segments) || !Number.isFinite(prefix.duration) ||
+      prefix.duration<1 || prefix.duration>7200)return false
+    const clean:SavedVideoSegment[]=[]
+    let previousEnd=0
+    let firstTitle=''
+    for(const item of prefix.segments){
+      if(!item || item.segmentIndex!==clean.length)break
+      if(![item.start,item.end,item.duration].every(Number.isFinite))break
+      if(item.duration<1 || item.duration>7200 || Math.abs(item.duration-prefix.duration)>RESUME_DURATION_TOLERANCE)break
+      if(item.start<0 || item.end<=item.start)break
+      if(clean.length ? (item.start>previousEnd+0.05 || item.end<=previousEnd) : item.start>0.05)break
+      const note=typeof item.note==='string'?item.note:''
+      if(!note.trim())break
+      const title=typeof item.title==='string'?item.title:''
+      if(clean.length && title && firstTitle && title!==firstTitle)break
+      if(!clean.length)firstTitle=title
+      clean.push({...item,audio:Boolean(item.audio),title,note})
+      previousEnd=item.end
+    }
+    if(!clean.length)return false
+    segments.push(...clean)
+    output={title:(typeof prefix.title==='string' && prefix.title) || firstTitle,
+      duration:prefix.duration,audio:true,notes:[]}
+    for(const item of clean){
+      output.audio=output.audio && item.audio
+      output.notes.push(segmentNote(item.start,item.end,item.note))
+    }
+    end=previousEnd
+    captureEnd=previousEnd
+    tolerance=RESUME_DURATION_TOLERANCE
+    scheduled=segments.length
+    return true
+  }
+  const discard=()=>{
+    output=undefined
+    source=undefined
+    end=0
+    captureEnd=0
+    tolerance=1
+    scheduled=0
+    segments.length=0
+    results.clear()
+    try{ checkpoint?.clear?.() }catch{}
+  }
+  // Commit in clip order only: an out-of-order model answer waits until every
+  // earlier clip is durable, then the whole run advances at once.
+  const commit=()=>{
+    for(;;){
+      const next=results.get(segments.length)
+      if(!next)return
+      results.delete(segments.length)
+      segments.push(next)
+      output??={title:next.title,duration:next.duration,audio:true,notes:[]}
+      output.duration=next.duration
+      output.audio=output.audio && next.audio
+      end=next.end
+      output.notes.push(segmentNote(next.start,next.end,next.note))
+      progress(end,output.duration)
+    }
+  }
+  const analyse=(part:Clip,index:number)=>{
+    const deadline=AbortSignal.any([signal,cancel.signal])
+    const job=(async()=>{
+      const note=await describe(part,deadline).catch(()=>undefined)
+      if(deadline.aborted || failed || signal.aborted)return
+      if(!note?.trim()){
+        failed=true
+        cancel.abort()
+        return
+      }
+      const segment:SavedVideoSegment={segmentIndex:index,start:part.start,end:part.end,duration:part.duration,
+        audio:part.audio,title:part.title,note}
+      results.set(index,segment)
+      try{ checkpoint?.saveSegment?.(segment) }catch{}
+      try{ commit() }catch{
+        failed=true
+        cancel.abort()
+      }
+    })()
+    active.add(job)
+    void job.then(()=>active.delete(job))
+  }
+
+  const saved=options?.initialPrefix ?? (()=>{
+    try{ return checkpoint?.load?.() }catch{ return undefined }
+  })()
+  if(!restore(saved)){
+    // A stored prefix that no longer describes this video is useless; drop it.
+    if(saved)try{ checkpoint?.clear?.() }catch{}
+  }
+  if(output && segments.length && end>=output.duration-0.15){
+    progress(end,output.duration)
+    return output
+  }
+
+  for(let n=0;n<MAX_SEGMENTS && !signal.aborted && !failed;n++){
+    if(active.size>=limit)await Promise.race(active)
+    if(signal.aborted || failed)break
+    const part=await capture({...request,start:Math.max(0,captureEnd-CHUNK_OVERLAP),
+      ...(output?{duration:output.duration}:{}),...(source?{source}:{})})
+    if(!part || signal.aborted || failed)return undefined
+    // The video changed under a resumed read: keep nothing and start over.
+    if(output && !submitted && segments.length && Number.isFinite(part.duration) &&
+      Math.abs(output.duration-part.duration)>RESUME_DURATION_TOLERANCE){
+      discard()
+      continue
+    }
+    if(![part.duration,part.start,part.end].every(Number.isFinite) ||
+      part.duration<1 || part.duration>7200 || part.start<0 || part.start>captureEnd+0.05 || part.end<=captureEnd ||
+      part.end>part.duration+0.1 || (part.end<part.duration-0.15 && part.end-captureEnd<18) ||
+      !part.source || (source && part.source!==source) || (output && Math.abs(output.duration-part.duration)>tolerance) ||
       typeof part.data!=='string' || part.data.length>8300000 || !part.data.startsWith('data:video/mp4;base64,') ||
-      Buffer.from(part.data.slice(22,46),'base64').toString('ascii',4,8)!=='ftyp')return
+      Buffer.from(part.data.slice(22,46),'base64').toString('ascii',4,8)!=='ftyp')return undefined
     source=part.source
     output??={title:part.title,duration:part.duration,audio:true,notes:[]}
     output.duration=part.duration
-    const note=await describe(part,signal)
-    if(!note?.trim() || signal.aborted)return
-    output.audio&&=part.audio
-    end=part.end
-    output.notes.push('['+part.start.toFixed(1)+'–'+end.toFixed(1)+' 秒] '+note)
-    progress(end,output.duration)
-    if(end>=output.duration-0.15)return output
+    captureEnd=part.end
+    analyse(part,scheduled)
+    submitted++
+    scheduled++
+    if(captureEnd>=output.duration-0.15)break
   }
-  return undefined
+  while(active.size)await Promise.race(active)
+  if(failed || signal.aborted)return undefined
+  return output && segments.length && end>=output.duration-0.15 ? output : undefined
 }
