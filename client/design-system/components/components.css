@@ -2965,6 +2965,61 @@ textarea.dshc-input {
   outline-offset: var(--dshc-focus-offset);
 }
 
+/* ── 记忆健康度脉冲条（m152 Lane B）：一行说清"记忆还活着吗" ──
+ * 贴在统计头条下方。纯 `--dshc-*` 令牌、**零 backdrop-filter**：外层已经是
+ * 玻璃层，再叠一层模糊就是嵌套玻璃（性能与观感双输，见 §7 性能预算）。 */
+.dshc-root .dshc-memory-pulse {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dshc-s-2) var(--dshc-s-4);
+  margin-block-start: var(--dshc-s-3);
+  padding-block: var(--dshc-s-2);
+  padding-inline: var(--dshc-s-3);
+  border: 1px solid var(--dshc-bd-hairline);
+  border-radius: var(--dshc-r-pill);
+  background-color: var(--dshc-bg-sunken);
+  font-size: var(--dshc-fs-12);
+  line-height: var(--dshc-lh-tight);
+  color: var(--dshc-fg-2);
+}
+
+.dshc-root .dshc-memory-pulse__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dshc-s-2);
+  min-inline-size: 0;
+}
+
+.dshc-root .dshc-memory-pulse__dot {
+  flex: 0 0 auto;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: var(--dshc-r-circle);
+  background-color: var(--dshc-fg-3);
+}
+
+.dshc-root .dshc-memory-pulse__item[data-dshc-tone='success'] .dshc-memory-pulse__dot {
+  background-color: var(--dshc-st-success-fg);
+}
+
+.dshc-root .dshc-memory-pulse__label {
+  color: var(--dshc-fg-3);
+}
+
+.dshc-root .dshc-memory-pulse__value {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dshc-fg-1);
+  font-weight: var(--dshc-fw-medium);
+}
+
+.dshc-root .dshc-memory-pulse__item[data-dshc-tone='success'] .dshc-memory-pulse__value {
+  color: var(--dshc-st-success-fg);
+}
+
 /* ── 底部进度卡（概念稿 C）：一条主进度 + 三行子进度 ── */
 .dshc-root .dshc-progress {
   /* 概念稿里它贴着左栏底边，中间那段留白是刻意的 */

@@ -50,8 +50,43 @@ export function buildMemoryStatsTiles(
    */
   const total = Object.values(memStats?.byStatus ?? {}).reduce((sum, count) => sum + count, 0)
   const active = memStats?.byStatus['active'] ?? 0
+  const candidate = memStats?.byStatus['candidate'] ?? 0
   const recallTotal = memStats?.recallTotal
   const kbRecallTotal = kbStats?.recallTotal
+  const recent24hCreated = memStats?.recent24hCreated
+  const recent7dCreated = memStats?.recent7dCreated
+  const recent24hRecalled = memStats?.recent24hRecalled
+
+  /*
+   * m152：记忆「还活着吗」要比总数更直观 —— 近 24h / 近 7 天新增直接进徽章。
+   * 新后端不给这两个字段时退回旧的「待审核」提示，保证老数据不空手。
+   */
+  const totalBadges: StatsBadge[] = [
+    ...(recent24hCreated !== undefined && recent24hCreated > 0 ? [{ label: '近24h', count: recent24hCreated }] : []),
+    ...(recent7dCreated !== undefined && recent7dCreated > 0 ? [{ label: '近7天', count: recent7dCreated }] : []),
+  ]
+  if (totalBadges.length === 0 && candidate > 0) totalBadges.push({ label: '待审核', count: candidate })
+
+  const activeBadges: StatsBadge[] = [
+    ...(memStats?.pinned === undefined ? [] : [{ label: '置顶', count: memStats.pinned }]),
+    ...(candidate > 0 ? [{ label: '待审核', count: candidate }] : []),
+  ]
+
+  /*
+   * 召回格要能一眼看出「记忆召回到底有没有在工作」：把记忆侧与知识侧拆开，
+   * 再加一条近 24h 想起数；两侧都未知时不凭空造徽章。
+   */
+  const recallBadges: StatsBadge[] = (
+    (recallTotal !== undefined && recallTotal > 0) || recent24hRecalled !== undefined
+  )
+    ? [
+        ...(recallTotal !== undefined ? [{ label: '记忆', count: recallTotal }] : []),
+        ...(kbRecallTotal !== undefined && kbRecallTotal > 0 ? [{ label: '知识', count: kbRecallTotal }] : []),
+        ...(recent24hRecalled !== undefined && recent24hRecalled > 0
+          ? [{ label: '近24h想起', count: recent24hRecalled }]
+          : []),
+      ]
+    : []
 
   const knowledgeBadges: readonly StatsBadge[] = kbStats === undefined ? [] : (
     Object.entries(kbStats.byCategory)
@@ -70,6 +105,7 @@ export function buildMemoryStatsTiles(
       icon: 'memory',
       label: '记忆总数',
       value: memStats === undefined ? '—' : `${String(total)} 条`,
+      ...(totalBadges.length === 0 ? {} : { badges: totalBadges }),
     },
     {
       id: 'active',
@@ -77,7 +113,7 @@ export function buildMemoryStatsTiles(
       icon: 'overview',
       label: '活跃 / 置顶',
       value: memStats === undefined ? '—' : `${String(active)} 条`,
-      ...(memStats?.pinned === undefined ? {} : { badges: [{ label: '置顶', count: memStats.pinned }] }),
+      ...(activeBadges.length === 0 ? {} : { badges: activeBadges }),
     },
     {
       id: 'knowledge',
@@ -96,6 +132,7 @@ export function buildMemoryStatsTiles(
       value: recallTotal === undefined && kbRecallTotal === undefined
         ? '—'
         : `${String((recallTotal ?? 0) + (kbRecallTotal ?? 0))} 次`,
+      ...(recallBadges.length === 0 ? {} : { badges: recallBadges }),
     },
     {
       id: 'upgradeable',

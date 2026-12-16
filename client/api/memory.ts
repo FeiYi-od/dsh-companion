@@ -50,8 +50,24 @@ export interface MemoryStatsModel {
   readonly pinned?: number
   /** 可见且未删除行的召回次数合计（旧后端省略）。 */
   readonly recallTotal?: number
+  /** 近 24h 新增条数（m152 记忆健康度，旧后端省略）。 */
+  readonly recent24hCreated?: number
+  /** 近 7 天新增条数（旧后端省略）。 */
+  readonly recent7dCreated?: number
+  /** 近 24h 被想起次数（旧后端省略）。 */
+  readonly recent24hRecalled?: number
+  /** 曾被想起过的不同记忆条数（召回覆盖率分子，旧后端省略）。 */
+  readonly recalledDistinct?: number
+  /** 最近一次新增时间（ISO，旧后端省略）。 */
+  readonly lastCreatedAt?: string
+  /** 最近一次召回时间（ISO，旧后端省略）。 */
+  readonly lastRecalledAt?: string
   readonly anomalies: { readonly disputed: number; readonly quarantined: number; readonly degraded: number }
 }
+
+/** 非空字符串才算有值 —— 空串会让「最近召回」显示成一片空白。 */
+const nonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value : undefined
 
 const asRecord = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
@@ -76,12 +92,24 @@ export function parseMemoryStats(raw: unknown): MemoryStatsModel {
   const anomalies = asRecord(record['anomalies'])
   const pinned = finiteNumber(record['pinned'])
   const recallTotal = finiteNumber(record['recallTotal'])
+  const recent24hCreated = finiteNumber(record['recent24hCreated'] ?? record['recent_24h_created'])
+  const recent7dCreated = finiteNumber(record['recent7dCreated'] ?? record['recent_7d_created'])
+  const recent24hRecalled = finiteNumber(record['recent24hRecalled'] ?? record['recent_24h_recalled'])
+  const recalledDistinct = finiteNumber(record['recalledDistinct'] ?? record['recalled_distinct'])
+  const lastCreatedAt = nonEmptyString(record['lastCreatedAt'] ?? record['last_created_at'])
+  const lastRecalledAt = nonEmptyString(record['lastRecalledAt'] ?? record['last_recalled_at'])
   return {
     byScope: numericEntries(record['byScope'] ?? record['by_scope']),
     byKind: numericEntries(record['byKind'] ?? record['by_kind']),
     byStatus: numericEntries(record['byStatus'] ?? record['by_status']),
     ...(pinned === undefined ? {} : { pinned }),
     ...(recallTotal === undefined ? {} : { recallTotal }),
+    ...(recent24hCreated === undefined ? {} : { recent24hCreated }),
+    ...(recent7dCreated === undefined ? {} : { recent7dCreated }),
+    ...(recent24hRecalled === undefined ? {} : { recent24hRecalled }),
+    ...(recalledDistinct === undefined ? {} : { recalledDistinct }),
+    ...(lastCreatedAt === undefined ? {} : { lastCreatedAt }),
+    ...(lastRecalledAt === undefined ? {} : { lastRecalledAt }),
     anomalies: {
       disputed: finiteNumber(anomalies['disputed']) ?? 0,
       quarantined: finiteNumber(anomalies['quarantined']) ?? 0,

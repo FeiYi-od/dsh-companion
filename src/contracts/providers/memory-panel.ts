@@ -90,6 +90,12 @@ export interface MemorySummary {
   readonly pinned: boolean
   readonly conflictCount: number
   readonly revision: Revision
+  /** 被召回累计次数（未知时省略，不填 0）。 */
+  readonly recallCount?: number
+  /** 最近一次被召回的时间（从未召回时省略）。 */
+  readonly lastRecalledAt?: IsoTime
+  /** 最近一次更新时间（缺省时省略）。 */
+  readonly updatedAt?: IsoTime
 }
 
 /** 详情（一次拿全，避免 N+1）。 */
@@ -128,6 +134,18 @@ export interface MemoryStats {
   /** 当前可见且未删除的行的 `COALESCE(SUM(recall_count), 0)`（未知时省略）。 */
   readonly recallTotal?: number
   readonly anomalies: { readonly disputed: number; readonly quarantined: number; readonly degraded: number }
+  /** 近 24 小时新增（`created_at`）的条数（未知时省略）。 */
+  readonly recent24hCreated?: number
+  /** 近 7 天新增（`created_at`）的条数（未知时省略）。 */
+  readonly recent7dCreated?: number
+  /** 近 24 小时被召回过的不同记忆条数（未知时省略）。 */
+  readonly recent24hRecalled?: number
+  /** 累计被召回过的不同记忆条数（未知时省略）。 */
+  readonly recalledDistinct?: number
+  /** 最新一条记忆的写入时间（库里没数据时省略）。 */
+  readonly lastCreatedAt?: IsoTime
+  /** 最近一次记忆召回时间（从未召回时省略）。 */
+  readonly lastRecalledAt?: IsoTime
 }
 
 /**

@@ -119,6 +119,7 @@ export interface MemoryQueryServiceOptions {
   readonly outboundReceipts?: OutboundReceiptQueryPort
   /** 归属者展示名解析（联系人/群名）。缺省不显示名字，而不是编一个。 */
   readonly labelFor?: (ownerId: string) => string | undefined
+  /** 归属者亲密关系等级解析，供面板按亲密关系分类展示。 */
   readonly relationTierFor?: (ownerId: string) => MemoryPanelViewer['relationTier']
   /** 时间源（测试注入）。 */
   readonly now?: () => number
@@ -333,7 +334,7 @@ function buildFilter(
    *
    * 原来只在调用方显式传了 `personaId` 时才过滤 —— 而面板的 `memory/list`
    * **没有传**，于是换了人设之后，新角色会"继承"上一个角色的记忆：
-   * 林晚的「在修复室加到八点」会出现在新角色的记忆列表里。
+   * 林栖的「在修复室加到八点」会出现在新角色的记忆列表里。
    *
    * 那不是"数据没隔离"，那是**换角色之后她记得别人的事** —— 最伤沉浸感的一种 bug。
    *
@@ -377,6 +378,9 @@ function buildFilter(
  */
 const NULL_RECALLED_AT = -1
 
+/** 一天（毫秒）。健康统计的 24h / 7d 窗口都按真实经过时间算，不按自然日切。 */
+const DAY_MS = 24 * 60 * 60 * 1000
+
 /** 游标：`v1|<sort>|<key...>` 的 base64url。 */
 function encodeCursor(sort: string, keys: readonly (string | number)[]): string {
   return Buffer.from(['v1', sort, ...keys.map(String)].join('|'), 'utf8').toString('base64url')
@@ -412,6 +416,16 @@ function toSummary(row: SummaryRow, labels: { readonly labelFor?: (ownerId: stri
     pinned: row.pinned !== 0,
     conflictCount: Number(row.conflict_count),
     revision: row.revision,
+    /*
+     * 健康统计透传：`recall_count` 是 NOT NULL（缺省 0），直接给数；
+     * 两个时间列可为 NULL —— 面板用"省略"表达"从未召回/没有更新时间"，
+     * 所以这里不能塞占位时间戳。
+     */
+    recallCount: Number(row.recall_count ?? 0),
+    ...(row.last_recalled_at === null || row.last_recalled_at === undefined
+      ? {}
+      : { lastRecalledAt: msToIso(row.last_recalled_at) }),
+    ...(row.updated_at === null || row.updated_at === undefined ? {} : { updatedAt: msToIso(row.updated_at) }),
   }
 }
 
@@ -613,6 +627,10 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
       const ids = options.identityIds?.()
       if (ids === undefined) return ok({ items: [] })
       const db = options.getDb()
+      /*
+       * 不能写 `group by kind, id`：memory 表本身就有 `kind` 和 `id` 两列，
+       * SQLite 会按表的主键列分组；同时必须排除已软删除行与哨兵占位 ID（`0`/`p-0`）。
+       */
       const rows = db.prepare(
         `select case scope when 'group_public' then 'group' else 'contact' end as viewer_kind,
                 scope_owner_id as viewer_id,
@@ -634,6 +652,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
         readonly viewer_count: number
       }[]
 
+      // 可选补充人名与平台线索（companion_person / companion_person_link 在单测空库里可能不存在，安全兜底）
       const personLabels = new Map<string, string>()
       const personPlatforms = new Map<string, string>()
       try {
@@ -661,7 +680,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
           }
         }
       } catch {
-        // ignore when optional companion_person tables are absent
+        // 最小迁移库里无 companion_person 表时安静跳过
       }
 
       const seen = new Set<string>()
@@ -793,7 +812,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     const panelAudience: AudienceContext = {
       sessionId: 'panel',
       // 角色/世界 id 由装配侧注入（`character.json` 的真实值），不再写死 `default`——
-      // 写死会出现"写入用 lin-wan、读取用 default"这类不一致（2026-11-06 核对项）。
+      // 写死会出现"写入用 sample-char、读取用 default"这类不一致（2026-11-06 核对项）。
       personaId: ids.personaId,
       worldId: ids.worldId,
       platform: 'panel',
@@ -1407,7 +1426,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
      * ## 为什么要单独查
      *
      * `memory` 只存 `session_id`（DSH 会话 ID），平台和目标在 `platform_session`：
-     * `conversation` 是 `bilibili:dm:1000000002` 这种键。星图详情页要回答
+     * `conversation` 是 `bilibili:dm:100000002` 这种键。星图详情页要回答
      * 「她这句话是在哪儿听说的」，就得把这条链补上。
      *
      * ## 为什么不用 `platform_session.platform`
@@ -1463,7 +1482,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
        * 两种键都查：
        * ```text
        * person_id in (...)    → 正常情况（owner 就是 person_id）
-       * platform_uid in (...) → 老数据里 owner 是裸平台 id（`1000000001`）
+       * platform_uid in (...) → 老数据里 owner 是裸平台 id（`100000001`）
        *                         —— 迁移 006 之前写进去的，没带 `p-` 前缀
        * ```
        * 少了第二种，那批记忆的平台永远是空的。
@@ -1492,7 +1511,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     /**
      * 从 owner id 本身反推平台。
      *
-     * 迁移 006 建的孤立身份用的是 `p-<platform>-<uid>`（`p-qq-snowluma-1000000001`），
+     * 迁移 006 建的孤立身份用的是 `p-<platform>-<uid>`（`p-qq-snowluma-100000001`），
      * 它们没有对应的 `companion_person_link` 记录 —— 于是查表查不到平台。
      * 但 id 里就写着平台，直接拆出来比显示"未知"准确。
      */
@@ -1537,7 +1556,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
        * 三个字段各管一件事，不要混（2026-11-22）：
        * ```text
        * platform    来自哪个平台   → 'bilibili / qq'（并列表可能）
-       * target      跟谁的对话     → '私聊 1000000001'；追不到会话就缺省
+       * target      跟谁的对话     → '私聊 100000001'；追不到会话就缺省
        * ownerLabel  记忆归谁       → '主人'；挂在某人名下就有值
        * ```
        * 用户的要求是"每一条记忆都能看来自哪个平台、哪个目标"——
@@ -1729,6 +1748,37 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     const recallRow = db
       .prepare(`select coalesce(sum(recall_count), 0) as total from memory where ${visibleFilter.where}`)
       .get(...visibleFilter.args) as { total: number | bigint } | undefined
+    /*
+     * 健康指标一次扫表取全（口径同 `pinned` / `recallTotal`：可见 + 未删除，
+     * `OVERVIEW_STATUSES` 含 `active`/`candidate`/`disputed`，只排除 `deleted`）。
+     * 拆成多条 SQL 会重复解析同一次全表扫描，且各条之间没有一致性保证。
+     */
+    const nowMs = now()
+    const since24h = nowMs - DAY_MS
+    const since7d = nowMs - 7 * DAY_MS
+    const healthRow = db
+      .prepare(
+        `select
+           coalesce(sum(case when created_at >= ? then 1 else 0 end), 0) as recent24hCreated,
+           coalesce(sum(case when created_at >= ? then 1 else 0 end), 0) as recent7dCreated,
+           coalesce(sum(case when last_recalled_at >= ? then 1 else 0 end), 0) as recent24hRecalled,
+           coalesce(sum(case when recall_count > 0 then 1 else 0 end), 0) as recalledDistinct,
+           max(created_at) as lastCreatedAt,
+           max(last_recalled_at) as lastRecalledAt
+         from memory where ${visibleFilter.where}`,
+      )
+      .get(since24h, since7d, since24h, ...visibleFilter.args) as
+      | {
+          readonly recent24hCreated: number | bigint
+          readonly recent7dCreated: number | bigint
+          readonly recent24hRecalled: number | bigint
+          readonly recalledDistinct: number | bigint
+          readonly lastCreatedAt: number | bigint | null
+          readonly lastRecalledAt: number | bigint | null
+        }
+      | undefined
+    const lastCreatedAt = healthRow?.lastCreatedAt
+    const lastRecalledAt = healthRow?.lastRecalledAt
     const group = (column: string): Record<string, number> => {
       const rows = db
         .prepare(`select ${column} as k, count(*) as c from memory where ${filter.where} group by ${column}`)
@@ -1748,6 +1798,16 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
       byStatus: group('status'),
       pinned: Number(pinnedRow?.c ?? 0),
       recallTotal: Number(recallRow?.total ?? 0),
+      recent24hCreated: Number(healthRow?.recent24hCreated ?? 0),
+      recent7dCreated: Number(healthRow?.recent7dCreated ?? 0),
+      recent24hRecalled: Number(healthRow?.recent24hRecalled ?? 0),
+      recalledDistinct: Number(healthRow?.recalledDistinct ?? 0),
+      ...(lastCreatedAt === null || lastCreatedAt === undefined || !Number.isFinite(Number(lastCreatedAt))
+        ? {}
+        : { lastCreatedAt: msToIso(Number(lastCreatedAt)) }),
+      ...(lastRecalledAt === null || lastRecalledAt === undefined || !Number.isFinite(Number(lastRecalledAt))
+        ? {}
+        : { lastRecalledAt: msToIso(Number(lastRecalledAt)) }),
       anomalies: {
         disputed: Number(group('status')['disputed'] ?? 0),
         quarantined: Number(quarantined ?? 0),

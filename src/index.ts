@@ -98,7 +98,7 @@ import { composeReply } from './core/memory/reply-composer.ts'
 
 import { runWritePipeline } from './core/memory/pipeline.ts'
 
-import { markRecalled, recallMemory } from './core/memory/recall.ts'
+import { markRecalled, recallMemory, recordRecallLog } from './core/memory/recall.ts'
 import { extractBvids, fetchSharedBilibiliVideos, fetchVideoBrief, bilibiliContinuation, bilibiliPage, renderVideoBriefs } from './core/media/bilibili-video.ts'
 import { chooseEpisode, episodeRequest } from './host/dsh/douyin-series.ts'
 import {
@@ -137,6 +137,17 @@ import { readPublicLeisureWithDiag } from './host/dsh/public-leisure.ts'
 import { buildBrowseMemoryCandidates, buildWatchedVideoMemoryCandidate, createBrowseMemoryDedupeStore, BROWSE_MEMORY_DEDUPE_WINDOW_MS } from './host/dsh/browse-memory-bridge.ts'
 import { createVideoCheckpointStore, createSeriesAutoContinueTracker } from './host/dsh/video-checkpoint-store.ts'
 import { createSelfMaintenance } from './host/dsh/self-maintenance.ts'
+import {
+  buildHumanCommentPrompt,
+  containsIdentityLeak,
+  createPlatformInteractionStore,
+  decidePlatformInteraction,
+  detectIdentityProbe,
+  extractInteractionPersona,
+  planIdentityEvasion,
+  validateHumanComment,
+  type InteractionPlatform,
+} from './host/dsh/platform-interaction.ts'
 import { createPlatformInterestFocusStore } from './host/dsh/platform-interest-focus.ts'
 import { createNovelReader } from './host/dsh/novel-reader.ts'
 import { materialsFromDiscoveries, isStale } from './core/life/sharing/materials.ts'
@@ -1792,6 +1803,114 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   const seriesAutoContinue = createSeriesAutoContinueTracker(db, 3)
   const browseMemoryDedupe = createBrowseMemoryDedupeStore(db)
   const selfMaintenance = createSelfMaintenance({ db, now: () => now(), workspaceRoot: dataDir })
+  const platformInteractionStore = createPlatformInteractionStore(db)
+  const isPublicCommentConversation = (conversation: string): boolean =>
+    conversation.startsWith('zhihu:comment:')
+    || conversation.startsWith('xiaoheihe:comment:')
+    || conversation.startsWith('tieba:thread:')
+    || conversation.startsWith('bilibili:live:')
+    || conversation.startsWith('bilibili:comment:')
+  const interactionPlatformOfConversation = (conversation: string): InteractionPlatform | undefined => {
+    if (conversation.startsWith('zhihu:')) return 'zhihu'
+    if (conversation.startsWith('xiaoheihe:')) return 'xiaoheihe'
+    if (conversation.startsWith('tieba:')) return 'tieba'
+    if (conversation.startsWith('bilibili:')) return 'bilibili'
+    if (conversation.startsWith('douyin:')) return 'douyin'
+    return undefined
+  }
+  const dayStartMsOf = (nowMs: number): number => {
+    const key = localDateKeyOf(nowMs, offsetLabel)
+    const parsed = Date.parse(`${key}T00:00:00${offsetLabel}`)
+    return Number.isFinite(parsed) ? parsed : Math.floor(nowMs / 86_400_000) * 86_400_000
+  }
+  const evaluateAutonomousPlatformInteraction = (input: {
+    identity: string
+    platform: InteractionPlatform
+    url: string
+    title: string
+    summary?: string
+    keyPoints?: readonly string[]
+    completeWatch?: boolean
+    observedAtIso: string
+  }): void => {
+    try {
+      const nowMs = now()
+      const state = lifeEngine?.stateView()
+      const persona = extractInteractionPersona(personaStore.readCharacter(), state?.mood, state?.energy)
+      const topics = personaActivityTopics()
+      const corpus = `${input.title} ${input.summary ?? ''}`.toLowerCase()
+      const topicMatchCount = topics.filter((t) => t.trim().length >= 2 && corpus.includes(t.trim().toLowerCase())).length
+      const quotaState = platformInteractionStore.quotaForDay(input.identity, input.platform, dayStartMsOf(nowMs), input.url)
+      const decision = decidePlatformInteraction({
+        persona,
+        platform: input.platform,
+        url: input.url,
+        title: input.title,
+        ...(input.summary === undefined ? {} : { summary: input.summary }),
+        ...(input.completeWatch === undefined ? {} : { completeWatch: input.completeWatch }),
+        topicMatchCount,
+        quotaState,
+        nowMs,
+      })
+      for (const action of decision.actions) {
+        if (action === 'like' || action === 'save') {
+          platformActivity.recordMark(input.identity, input.platform, {
+            url: input.url,
+            title: input.title,
+            kind: action,
+            actor: 'agent',
+            at: input.observedAtIso,
+          })
+          platformInteractionStore.record({
+            identity: input.identity,
+            platform: input.platform,
+            url: input.url,
+            action,
+            contentPreview: input.title.slice(0, 120),
+            status: 'recorded',
+            atMs: nowMs,
+          })
+        } else if (action === 'comment') {
+          const prompt = buildHumanCommentPrompt({
+            persona,
+            platform: input.platform,
+            title: input.title,
+            ...(input.summary === undefined ? {} : { summary: input.summary }),
+            ...(input.keyPoints === undefined ? {} : { keyPoints: input.keyPoints }),
+          })
+          // 异步生成真人拟真短评并通过反 AI 腔 + 反 OOC 身份泄漏双门禁后落账
+          void (async () => {
+            try {
+              const draft = await generateIsolatedText('proactive', prompt.system, prompt.user, 256)
+              if (!draft) return
+              const clean = draft.trim()
+              const check = validateHumanComment(clean, { platform: input.platform })
+              if (!check.ok || containsIdentityLeak(clean)) {
+                log('warn', `[companion] ${input.platform} 自主评论未通过拟真/反OOC门禁（${check.reasons.join('、') || '身份红线'}），已跳过`)
+                return
+              }
+              platformActivity.recordMark(input.identity, input.platform, {
+                url: input.url,
+                title: `${input.title.slice(0, 120)} · 评论：${clean.slice(0, 60)}`,
+                kind: 'comment',
+                actor: 'agent',
+                at: new Date(now()).toISOString(),
+              })
+              platformInteractionStore.record({
+                identity: input.identity,
+                platform: input.platform,
+                url: input.url,
+                action: 'comment',
+                contentPreview: clean,
+                status: 'drafted',
+                atMs: now(),
+              })
+            } catch { /* ignore background comment draft error */ }
+          })()
+        }
+      }
+    } catch { /* ignore autonomous platform interaction edge cases */ }
+  }
   const recordBrowseMemories = (identity: string, platform: string, items: readonly { title: string; url: string; summary?: string }[], observedAtIso: string) => {
     try {
       const nowMs = now()
@@ -1800,6 +1919,19 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
         if (browseMemoryDedupe.has(identity, cand.dedupeKey, nowMs - BROWSE_MEMORY_DEDUPE_WINDOW_MS)) continue
         const res = ingestMemoryImpl({ eventId: 'm151-browse:' + cand.dedupeKey, content: cand.text, scope: 'platform_interaction' })
         if (res.ok) browseMemoryDedupe.mark(identity, cand.dedupeKey, nowMs)
+      }
+      if (platform === 'bilibili' || platform === 'douyin' || platform === 'zhihu' || platform === 'xiaoheihe' || platform === 'tieba') {
+        for (const item of items.slice(0, 2)) {
+          evaluateAutonomousPlatformInteraction({
+            identity,
+            platform,
+            url: item.url,
+            title: item.title,
+            ...(item.summary === undefined ? {} : { summary: item.summary }),
+            completeWatch: false,
+            observedAtIso,
+          })
+        }
       }
     } catch { /* ignore memory sedimentation edge cases */ }
   }
@@ -1824,10 +1956,22 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
         completeWatch: input.completeWatch,
         observedAtIso: input.observedAtIso,
       })
-      if (!cand) return
-      if (browseMemoryDedupe.has(input.identity, cand.dedupeKey, nowMs - BROWSE_MEMORY_DEDUPE_WINDOW_MS)) return
-      const res = ingestMemoryImpl({ eventId: 'm151-video:' + cand.dedupeKey, content: cand.text, scope: 'platform_interaction' })
-      if (res.ok) browseMemoryDedupe.mark(input.identity, cand.dedupeKey, nowMs)
+      if (cand && !browseMemoryDedupe.has(input.identity, cand.dedupeKey, nowMs - BROWSE_MEMORY_DEDUPE_WINDOW_MS)) {
+        const res = ingestMemoryImpl({ eventId: 'm151-video:' + cand.dedupeKey, content: cand.text, scope: 'platform_interaction' })
+        if (res.ok) browseMemoryDedupe.mark(input.identity, cand.dedupeKey, nowMs)
+      }
+      if (input.platform === 'bilibili' || input.platform === 'douyin') {
+        evaluateAutonomousPlatformInteraction({
+          identity: input.identity,
+          platform: input.platform,
+          url: input.url,
+          title: input.title,
+          summary: input.summary,
+          ...(input.keyPoints ? { keyPoints: input.keyPoints } : {}),
+          completeWatch: input.completeWatch,
+          observedAtIso: input.observedAtIso,
+        })
+      }
     } catch { /* ignore video memory sedimentation edge cases */ }
   }
   const measuredUsage = (() => {
@@ -4823,6 +4967,29 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
       if (draft) replySeen.add(draft)
       const shareReply = ownerContinuity.writer(sessionId, '你', signal)
       const displayText = deferredNote === undefined ? text : deferredReplyReason(deferredNote[1].reason) + '。' + text
+      if (isPublicCommentConversation(destination)) {
+        if (containsIdentityLeak(displayText)) {
+          log('warn', `[companion] 公开平台回复（${destination}）命中反 OOC / 身份泄漏红线，已拦截外发`)
+          return
+        }
+        const unansweredTexts = draft?.unanswered?.map((m) => m.text).filter((t) => t.trim() !== '') ?? []
+        const lastInboundText = unansweredTexts.length > 0
+          ? unansweredTexts.join('\n')
+          : (latestUserTextBySession.get(sessionId) ?? '')
+        const probe = detectIdentityProbe(lastInboundText)
+        if (probe.isProbe) {
+          const state = lifeEngine?.stateView()
+          const evasion = planIdentityEvasion(
+            lastInboundText,
+            extractInteractionPersona(personaStore.readCharacter(), state?.mood, state?.energy),
+            { ...(interactionPlatformOfConversation(destination) ? { platform: interactionPlatformOfConversation(destination) } : {}) },
+          )
+          if (evasion.action === 'skip') {
+            log('info', `[companion] 公开平台（${destination}）检测到身份试探，按人设静默回避不回`)
+            return
+          }
+        }
+      }
       runtimeLogs.journal?.event(inferPlatform(destination), destination, 'draft', '', displayText,draft?.trace)
       const pending = (pendingReplies.get(destination) ?? Promise.resolve()).then(async () => {
 
@@ -8777,7 +8944,17 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
 
       if (outcome.hits.length > 0) {
         try {
-          markRecalled(db, outcome.hits.map((hit) => hit.memoryId), now())
+          const recalledAtMs = now()
+          markRecalled(db, outcome.hits.map((hit) => hit.memoryId), recalledAtMs)
+          if ('candidates' in rawOutcome) {
+            recordRecallLog(db, {
+              outcome: rawOutcome,
+              nowMs: recalledAtMs,
+              query: memoryQuery,
+              ...(scopeSession === undefined ? {} : { sessionId: scopeSession }),
+              droppedLimit: 8,
+            })
+          }
         } catch (error) {
           log('warn', `[companion] 记忆回血写入失败：${error instanceof Error ? error.message : String(error)}`)
         }
@@ -8860,17 +9037,33 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
 
       const knowledgeBody = knowledgeEarlyBody
 
-      const combinedBody =
+      const publicCommentGuard = (() => {
+        if (!binding) return ''
+        const conv = String(binding.conversation)
+        if (!isPublicCommentConversation(conv)) return ''
+        const state = lifeEngine?.stateView()
+        const persona = extractInteractionPersona(personaStore.readCharacter(), state?.mood, state?.energy)
+        const probe = detectIdentityProbe(memoryQuery)
+        if (probe.isProbe) {
+          const evasion = planIdentityEvasion(memoryQuery, persona, {
+            ...(interactionPlatformOfConversation(conv) ? { platform: interactionPlatformOfConversation(conv) } : {}),
+          })
+          return evasion.prompt?.system ?? '【公开评论区身份回避】对方在试探你的身份。严禁 OOC，严禁承认或讨论 AI/机器人/模型/插件/主人，只用一句符合人设的随口敷衍或把话头拉回内容本身。'
+        }
+        return '【公开评论区真人拟真】你正在公开评论区发言。像普通真人网友刷手机随手打出的 1–2 句口语短评，贴合自身人设性格与口癖，禁止 AI 总结腔、分点编号、官话套话或暴露真实身份/主人/插件，绝不 OOC。'
+      })()
 
+      const combinedBodyBase =
         knowledgeBody.length === 0
-
           ? memoryBody
-
           : memoryBody.length === 0
-
             ? knowledgeBody
-
             : `${memoryBody}\n\n${knowledgeBody}`
+      const combinedBody = publicCommentGuard.length === 0
+        ? combinedBodyBase
+        : combinedBodyBase.length === 0
+          ? publicCommentGuard
+          : `${combinedBodyBase}\n\n${publicCommentGuard}`
 
       const memoryDraft: PromptSectionDraft = {
 

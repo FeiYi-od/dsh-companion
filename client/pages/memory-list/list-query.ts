@@ -33,8 +33,17 @@ export function buildMemoryListQuery(input: MemoryListQueryInput): Record<string
    * 两条路在这里汇成同一条查询。
    */
   const wantDeleted = input.includeDeleted === true || input.status === 'deleted'
+  /*
+   * m152：「全部可见」chip（status = 'all' 或其等价的空串）不能把 status 原样
+   * 发给服务端 —— 服务端只认七态枚举，'all' 会被当成未知状态过滤成 0 行（
+   * 于是用户看到的又是"空荡荡的记忆列表"）。这里展开成三个**未删除**的有效态：
+   * 有效 / 待审核 / 有争议 —— 墓碑（deleted）不在其中，除非勾了「含已删除」。
+   */
+  const statuses = !wantDeleted && (input.status === 'all' || input.status === '')
+    ? ['active', 'candidate', 'disputed']
+    : [input.status]
   return {
-    status: [input.status],
+    status: statuses,
     ...(kind.length > 0 ? { kinds: [kind] } : {}),
     ...(input.pinnedOnly === true ? { pinnedOnly: true } : {}),
     ...(text.length > 0 ? { text } : {}),

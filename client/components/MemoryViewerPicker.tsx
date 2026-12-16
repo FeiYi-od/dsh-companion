@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MemoryPanelViewer, MemoryViewerRelationTier } from '../../src/contracts/providers/memory-panel.ts'
 import type { MemoryApi } from '../api/memory.ts'
 import { PanelApiError } from '../api/transport.ts'
@@ -102,16 +102,34 @@ function buildDisplayViewers(rawItems: readonly MemoryPanelViewer[]): readonly D
 
 const INLINE_LIMIT = 6
 
-export function MemoryViewerPicker({ api, viewer, onChange }: {
+/** 自动选中主人的判定：仅限 bucket==='owner' 且有记忆，绝不误选陌生人或群聊。 */
+function pickAutoOwner(items: readonly MemoryPanelViewer[]): MemoryPanelViewer | undefined {
+  return items.find((item) => bucketOf(item) === 'owner' && (item.count ?? 0) > 0)
+}
+
+export function MemoryViewerPicker({ api, viewer, onChange, autoSelectOwner = false }: {
   readonly api: MemoryApi | undefined
   readonly viewer: MemoryPanelViewer | undefined
   readonly onChange: (viewer: MemoryPanelViewer | undefined) => void
+  /**
+   * m152：主人打开「记忆列表」时默认落到主人自己的记忆范围。
+   *
+   * 不这么做的话默认是「公共记忆」—— 而主人自己的 257 条记忆全挂在 `owner`
+   * 分桶下，列表看起来就是"0 条、空荡荡"。只自动选**一次**（`useRef`），
+   * 用户之后手动点回「公共记忆」不会被再拉回来。
+   */
+  readonly autoSelectOwner?: boolean
 }) {
   const listViewers = api?.viewers
   const [result, setResult] = useState<{
     readonly items: readonly MemoryPanelViewer[]
     readonly message?: string
   } | undefined>(undefined)
+  const autoSelectedRef = useRef(false)
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  const viewerRef = useRef(viewer)
+  viewerRef.current = viewer
 
   useEffect(() => {
     if (listViewers === undefined) return
@@ -128,6 +146,22 @@ export function MemoryViewerPicker({ api, viewer, onChange }: {
     })
     return () => { cancelled = true }
   }, [listViewers])
+
+  // 只跑一次：拉回列表后若还没选过范围，自动落到主人（或第一个有记忆的）分桶。
+  useEffect(() => {
+    if (!autoSelectOwner || autoSelectedRef.current) return
+    const items = result?.items
+    if (items === undefined || items.length === 0) return
+    if (viewerRef.current !== undefined) {
+      autoSelectedRef.current = true
+      return
+    }
+    const picked = pickAutoOwner(items)
+    if (picked !== undefined) {
+      autoSelectedRef.current = true
+      onChangeRef.current(picked)
+    }
+  }, [autoSelectOwner, result?.items])
 
   const displayItems = useMemo(() => {
     const raw = result?.items ?? []

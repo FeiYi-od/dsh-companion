@@ -2,6 +2,12 @@
 
 DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界观、生活日程、忙碌期间延后收件、日记、记忆图谱、知识库、创作、QQ/微信原生表情包双端联动、Emoji 克制与自定义下载/工作区 GB 配额管理。支持 QQ OneBot v11（NapCat / SnowLuma）以及其他可配置的渠道适配器。
 
+## m152 更新
+
+- **记忆更新与召回诊断修复**：补齐对话召回时的 `recordRecallLog` 落库（修复抽屉「最近召回原因」空白），新增 `recent24hCreated` / `recent7dCreated` / `recent24hRecalled` / `recalledDistinct` / `lastCreatedAt` / `lastRecalledAt` 健康度统计与单条 `recallCount` 输出。
+- **记忆板块直观展示升级**：修复 `MemoryListPage` 顶部统计条未随查看范围切换的问题；打开记忆列表默认落到主人范围（`autoSelectOwner`，绝不误选陌生人或群聊）并默认展示「全部可见（有效 + 待审核 + 有争议）」；顶部新增记忆健康脉冲条（最近更新/召回时间与召回覆盖率）、近 24h / 近 7 天徽标、记忆与知识召回拆分，以及「最近更新 / 最常召回」快捷排序、中文范围标识与单条召回次数列。
+- **平台拟真互动与反 OOC 护栏**：新增 `platform-interaction`（`companion_platform_interactions`，30 天自动清理），结合人设性格、当前情绪精力与内容共鸣提高 B 站、抖音、知乎、小黑盒、贴吧的点赞/收藏/评论倾向；评论生成采用五平台口语风格与后验反 AI 腔门禁；内置身份试探识别与反 OOC / 防身份泄漏出站拦截，遇追问真实身份时按人设静默回避或自然岔开，绝不出戏暴露身份。
+
 ## m151 更新
 
 - **视频断点续看与流水线并行提速**：新增 `companion_video_checkpoints` 分段持久化与 `readTimeline` 有界并发分析（默认 `concurrency=3`），采集下一段的同时并行调用视频理解模型，显著缩短长片耗时；任务中途中断后再次完整观看自动从已落库前缀续看，无需从头重跑；合集与同系列完播后支持按每日上限自动入队续播（`companion_series_auto_continue`）。

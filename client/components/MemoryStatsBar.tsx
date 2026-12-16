@@ -23,7 +23,7 @@
 import { useEffect, useState } from 'react'
 import { Icon } from '../design-system/components/icons.tsx'
 import type { MemoryApi, MemoryStatsModel } from '../api/memory.ts'
-import type { KnowledgeApi, KnowledgeDocStats } from '../api/knowledge.ts'
+import { formatMoment, formatRecallAgo, type KnowledgeApi, type KnowledgeDocStats } from '../api/knowledge.ts'
 import {
   buildMemoryStatsTiles,
   type KnowledgeFilterKey,
@@ -41,8 +41,74 @@ export interface MemoryStatsBarProps {
   readonly onOpenKnowledge?: (opts?: { readonly category?: KnowledgeFilterKey; readonly docId?: string }) => void
 }
 
+/**
+ * 记忆健康度脉冲条（m152 Lane B，2026-12）。
+ *
+ * 统计小卡回答的是"她记了多少"，这条细带回答的是**"记忆还活着吗"** ——
+ * 近 7 天有没有新记忆、最近一次更新/召回是什么时候、257 条里有多少被想起过。
+ * 旧后端不给这些字段时整条**不渲染**（`undefined`），不摆一排「暂无」占位。
+ *
+ * 视觉纪律：只吃 `--dshc-*` 令牌、零颜色字面量、**零 backdrop-filter**
+ * —— 它贴在已经是玻璃的头条下方，再叠一层模糊就是嵌套玻璃。
+ */
+interface MemoryPulse {
+  readonly healthy: boolean
+  readonly statusText: string
+  readonly lastCreatedText: string
+  readonly lastCreatedTitle?: string
+  readonly lastRecalledText: string
+  readonly lastRecalledTitle?: string
+  readonly coverageText: string
+}
+
+function pulseTime(iso: string | undefined): { readonly text: string; readonly title?: string } {
+  if (iso === undefined || iso.trim().length === 0) return { text: '暂无' }
+  const relative = formatRecallAgo(iso)
+  const absolute = formatMoment(iso)
+  return { text: relative === undefined ? absolute : `${relative}（${absolute}）`, title: absolute }
+}
+
+function buildMemoryPulse(memStats: MemoryStatsModel | undefined): MemoryPulse | undefined {
+  if (memStats === undefined) return undefined
+  const hasSignal =
+    memStats.recent24hCreated !== undefined ||
+    memStats.recent7dCreated !== undefined ||
+    memStats.recent24hRecalled !== undefined ||
+    memStats.lastCreatedAt !== undefined ||
+    memStats.lastRecalledAt !== undefined
+  if (!hasSignal) return undefined
+
+  const recent7d = memStats.recent7dCreated ?? 0
+  const recent24hRecalled = memStats.recent24hRecalled ?? 0
+  const hasRecentUpdates = recent7d > 0
+  const hasRecentRecalls = recent24hRecalled > 0
+  const healthy = hasRecentUpdates || hasRecentRecalls
+  const statusText = hasRecentUpdates && hasRecentRecalls
+    ? '更新与召回正常'
+    : hasRecentRecalls
+      ? '近期有召回'
+      : hasRecentUpdates
+        ? '近期有更新'
+        : '近期较安静'
+  const total = Object.values(memStats.byStatus).reduce((sum, count) => sum + count, 0)
+  const created = pulseTime(memStats.lastCreatedAt)
+  const recalled = pulseTime(memStats.lastRecalledAt)
+  const distinct = memStats.recalledDistinct
+  const clampedDistinct = distinct === undefined ? undefined : (total > 0 ? Math.min(distinct, total) : distinct)
+  return {
+    healthy,
+    statusText,
+    lastCreatedText: created.text,
+    ...(created.title === undefined ? {} : { lastCreatedTitle: created.title }),
+    lastRecalledText: recalled.text,
+    ...(recalled.title === undefined ? {} : { lastRecalledTitle: recalled.title }),
+    coverageText: clampedDistinct === undefined ? '—' : `${String(clampedDistinct)} / ${String(total)} 条曾被想起`,
+  }
+}
+
 export function MemoryStatsBar({ memStats, kbStats, loading, onOpenKnowledge }: MemoryStatsBarProps) {
   const tiles: readonly MemoryStatsTile[] = buildMemoryStatsTiles(memStats, kbStats)
+  const pulse = buildMemoryPulse(memStats)
   return (
     <div className="dshc-statsbar" role="group" aria-label="记忆与知识库统计" {...(loading === true ? { 'data-dshc-state': 'loading' } : {})}>
       <div className="dshc-kvblocks">
@@ -87,6 +153,27 @@ export function MemoryStatsBar({ memStats, kbStats, loading, onOpenKnowledge }: 
           )
         })}
       </div>
+      {pulse === undefined ? null : (
+        <div className="dshc-memory-pulse" aria-label="记忆健康度">
+          <span className="dshc-memory-pulse__item" data-dshc-tone={pulse.healthy ? 'success' : 'neutral'}>
+            <span className="dshc-memory-pulse__dot" aria-hidden="true" />
+            <span className="dshc-memory-pulse__label">记忆状态</span>
+            <span className="dshc-memory-pulse__value">{pulse.statusText}</span>
+          </span>
+          <span className="dshc-memory-pulse__item" {...(pulse.lastCreatedTitle === undefined ? {} : { title: pulse.lastCreatedTitle })}>
+            <span className="dshc-memory-pulse__label">最近更新</span>
+            <span className="dshc-memory-pulse__value">{pulse.lastCreatedText}</span>
+          </span>
+          <span className="dshc-memory-pulse__item" {...(pulse.lastRecalledTitle === undefined ? {} : { title: pulse.lastRecalledTitle })}>
+            <span className="dshc-memory-pulse__label">最近召回</span>
+            <span className="dshc-memory-pulse__value">{pulse.lastRecalledText}</span>
+          </span>
+          <span className="dshc-memory-pulse__item">
+            <span className="dshc-memory-pulse__label">召回覆盖</span>
+            <span className="dshc-memory-pulse__value">{pulse.coverageText}</span>
+          </span>
+        </div>
+      )}
     </div>
   )
 }

@@ -45,6 +45,21 @@ type Summary = {
   readonly pinned: boolean
   readonly conflictCount: number
   readonly revision: number
+  readonly recallCount?: number
+  readonly lastRecalledAt?: string
+  readonly updatedAt?: string
+}
+
+const SCOPE_LABELS: Readonly<Record<string, string>> = {
+  contact_private: '私密对话',
+  'world-public': '公共世界',
+  'bot-autobiography': '角色自传',
+  platform_interaction: '平台互动',
+  group_public: '群聊记忆',
+}
+
+function memoryScopeName(scope: string): string {
+  return SCOPE_LABELS[scope] ?? scope
 }
 
 type Detail = Summary & {
@@ -112,7 +127,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
   const [text, setText] = useState('')
   /** 服务端 FTS 用防抖值；本地即时过滤用原始输入（手感优先）。 */
   const [debouncedText, setDebouncedText] = useState('')
-  const [status, setStatus] = useState<string>('active')
+  const [status, setStatus] = useState<string>('all')
   const [kind, setKind] = useState<string>('')
   const [pinnedOnly, setPinnedOnly] = useState(false)
   const [sort, setSort] = useState<SortKey>('occurred_desc')
@@ -255,7 +270,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
     }
   }
 
-  const statsBar = useMemoryStatsBarData({ memoryApi: api, knowledgeApi })
+  const statsBar = useMemoryStatsBarData({ memoryApi: scopedApi, knowledgeApi })
 
   return (
     <PageShell
@@ -270,7 +285,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
         </Button>
       }
     >
-      <MemoryViewerPicker api={api} viewer={viewer} onChange={changeViewer} />
+      <MemoryViewerPicker api={api} viewer={viewer} onChange={changeViewer} autoSelectOwner />
       {/*
         * 统计头条（B1）：记忆组四页同款。待升级 > 0 时该格可点，
         * 跳知识库并预选「待升级」chip（onOpenKnowledge 由 panel.tsx 提供）。
@@ -297,6 +312,12 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
             ))}
           </select>
         </label>
+        <Button variant={sort === 'updated_desc' ? 'primary' : 'secondary'} size="sm" onClick={() => setSort('updated_desc')}>
+          最近更新
+        </Button>
+        <Button variant={sort === 'recalled_desc' ? 'primary' : 'secondary'} size="sm" onClick={() => setSort('recalled_desc')}>
+          最常召回
+        </Button>
       </div>
 
       <div className="dshc-row">
@@ -307,7 +328,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
           onClick={() => {
             const next = !includeDeleted
             setIncludeDeleted(next)
-            setStatus(next ? 'deleted' : 'active')
+            setStatus(next ? 'deleted' : 'all')
           }}
         >
           {includeDeleted ? '只看墓碑（已开启）' : '含墓碑'}
@@ -318,11 +339,21 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
       </div>
       <FilterBar
         chips={[
+          {
+            key: 'all',
+            label: '全部可见',
+            pressed: status === 'all',
+            count: statsBar.memStats === undefined
+              ? (status === 'all' ? filtered.length : undefined)
+              : (statsBar.memStats.byStatus['active'] ?? 0)
+                + (statsBar.memStats.byStatus['candidate'] ?? 0)
+                + (statsBar.memStats.byStatus['disputed'] ?? 0),
+          },
           ...STATUS_ORDER.map((value) => ({
             key: value,
             label: memoryStatusName(value),
             pressed: status === value,
-            count: status === value ? filtered.length : undefined,
+            count: statsBar.memStats?.byStatus[value] ?? (status === value ? filtered.length : undefined),
           })),
           { key: 'incl-deleted', label: '含墓碑', pressed: includeDeleted },
         ]}
@@ -331,12 +362,14 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
             // 注意：不能在 setState 的 updater 里再 setState（React 会丢弃/双跑），必须在外层算好
             const next = !includeDeleted
             setIncludeDeleted(next)
-            setStatus(next ? 'deleted' : 'active')
+            setStatus(next ? 'deleted' : 'all')
+          } else {
+            if (includeDeleted && key !== 'deleted') setIncludeDeleted(false)
+            setStatus(key)
           }
-          else setStatus(key)
         }}
         onClear={() => {
-          setStatus('active')
+          setStatus('all')
           setIncludeDeleted(false)
           if (viewer !== undefined) changeViewer(undefined)
           setText('')
@@ -385,7 +418,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
       ) : null}
 
       <div data-dshc-query={JSON.stringify(query)} data-dshc-viewer={viewer ? `${viewer.kind}:${viewer.id}` : 'public'} style={{ display: 'contents' }}>
-      <Panel title={`记忆（${String(filtered.length)} 条）`} variant="read" subtitle={memoryStatusName(status)} flush>
+      <Panel title={`记忆（${String(filtered.length)} 条）`} variant="read" subtitle={status === 'all' ? '全部可见' : memoryStatusName(status)} flush>
         {loading && filtered.length === 0 ? <div className="dshc-empty">加载中…</div> : null}
         {!loading && filtered.length === 0 ? (
           <div className="dshc-empty dshc-empty--glass" role="status">
@@ -411,6 +444,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
                   <th scope="col">类型</th>
                   <th scope="col">主体</th>
                   <th scope="col">状态</th>
+                  <th scope="col">召回</th>
                   <th scope="col">时间</th>
                   <th scope="col">操作</th>
                 </tr>
@@ -426,13 +460,25 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
                     </td>
                     <td><ImportanceStars value={item.importance} /></td>
                     <td>{item.pinned ? <span className="dshc-badge dshc-badge--ready">置顶</span> : <span className="dshc-read__meta">—</span>}</td>
-                    <td>{item.scope}</td>
+                    <td>{memoryScopeName(item.scope)}</td>
                     <td>{memoryKindName(item.kind)}</td>
                     <td>{item.subjectLabel ?? '—'}</td>
                     <td>
                       <span className={`dshc-badge dshc-badge--${item.status === 'active' ? 'ready' : item.status === 'deleted' ? 'error' : 'empty'}`}>{memoryStatusName(item.status)}</span>
                     </td>
-                    <td>{item.occurredAt.slice(0, 10)}</td>
+                    <td>
+                      {item.recallCount !== undefined && item.recallCount > 0 ? (
+                        <span
+                          className="dshc-badge dshc-badge--ready"
+                          title={item.lastRecalledAt ? `最近召回：${item.lastRecalledAt}` : undefined}
+                        >
+                          被想起 {String(item.recallCount)} 次
+                        </span>
+                      ) : (
+                        <span className="dshc-read__meta">未召回</span>
+                      )}
+                    </td>
+                    <td>{(item.updatedAt ?? item.occurredAt).slice(0, 10)}</td>
                     <td>
                       <div className="dshc-row">
                         <Button variant="ghost" size="sm" onClick={() => setOpenId(item.memoryId)}>
