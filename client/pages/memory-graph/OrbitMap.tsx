@@ -1,9 +1,12 @@
 import { paintDeepField } from './milky-way.ts'
-import { useState,useEffect,useRef } from 'react'
+import { useState,useEffect,useRef,useMemo } from 'react'
 import type { StarNode } from './star-canvas.ts'
 import type { OrbitTopic } from './orbit-topics.ts'
-const colors=['var(--lg-orbit-69def6)','var(--lg-orbit-ffad7c)','var(--lg-orbit-b1a0ff)','var(--lg-orbit-78e5bd)','var(--lg-orbit-fc9bc4)','var(--lg-orbit-e9ce86)']
-export function OrbitMap({topics,topic,onTopic,onSelect,category,selected}:{
+import { mountSystem } from './planet-system.ts'
+import { drawMaterials, librarySeed, SUN } from './planet-library.ts'
+
+export function OrbitMap({topics,topic,onTopic,onSelect,category,selected,motion,reducedMotion,onMotion}:{
+  motion:boolean; reducedMotion:boolean; onMotion:()=>void
   topics:OrbitTopic[]; topic?:OrbitTopic;category:string;selected?:string
   onTopic:(id?:string)=>void;onSelect:(id?:string)=>void
 }) {
@@ -11,11 +14,40 @@ export function OrbitMap({topics,topic,onTopic,onSelect,category,selected}:{
   useEffect(()=>{if(field.current)paintDeepField(field.current)},[])
   const [page,setPage]=useState(0)
   const [satellitePage,setSatellitePage]=useState(0)
-  const size=8
+  const space=useRef<HTMLDivElement|null>(null)
+  const time=useRef(0)
+  const [size,setSize]=useState(8)
+  useEffect(()=>{
+    const el=space.current
+    if(!el)return
+    const observer=new ResizeObserver(()=>{
+      const next=el.clientWidth<420?4:8
+      if(next===size)return
+      setPage(p=>Math.floor(p*size/next))
+      setSatellitePage(p=>Math.floor(p*size/next))
+      setSize(next)
+    })
+    observer.observe(el)
+    return ()=>observer.disconnect()
+  },[size])
   const units=topic?topic.items:topics
   const pages=Math.ceil(units.length/size)
   const current=Math.max(0,Math.min(pages-1,topic?satellitePage:page))
   const items=units.slice(current*size,current*size+size)
+  const [seed,setSeed]=useState(()=>librarySeed())
+  const planetIndex=topic?topics.indexOf(topic):-1
+  const systemKey=category+'|'+(topics[0]?.items[0]?.id??'')
+  const planets=useMemo(()=>drawMaterials(seed,systemKey,topics.length),[seed,systemKey,topics.length])
+  const center=planets[planetIndex]??SUN
+  const animate=motion&&!reducedMotion&&!selected
+  const count=items.length
+  useEffect(()=>{
+    if(!space.current)return
+    const start=current*size
+    const pool=topic?drawMaterials(seed,systemKey+'|'+topic.id,start+count,true):planets
+    const ringIndex=topic?(planetIndex%8===1?0:-1):(start%8===0?2:-1)
+    return mountSystem(space.current,center,pool.slice(start,start+count),ringIndex,time,animate)
+  },[center,topic,current,size,count,animate,topics,seed,systemKey,planetIndex,planets])
   const pick=(item:OrbitTopic|StarNode)=>{
     if('items' in item){setSatellitePage(0);onTopic(item.id);onSelect(undefined)}
     else onSelect(item.id)
@@ -24,25 +56,23 @@ export function OrbitMap({topics,topic,onTopic,onSelect,category,selected}:{
   return <section className="dshc-orbit" aria-label="记忆星系">
     <header><strong>{topic?(topic.basis==='话题归类'?topic.label+' · 行星':'话题行星'):'恒星系 · '+category}</strong>
       <span>{units.length} {topic?'颗记忆卫星':'个话题'}{topic?' · '+topic.basis:''}</span></header>
-    <div className="dshc-orbit__space">
-      <canvas ref={field} aria-hidden="true"/>
-      <svg viewBox="0 0 600 400" preserveAspectRatio="none" aria-hidden="true">
-        {[1,0.68,0.42].map(k=><ellipse key={k} cx="300" cy="200" rx={216*k} ry={147*k} fill="none" stroke="var(--lg-orbit-a7cdff)" strokeOpacity=".25" strokeDasharray={k===1?'none':'4 6'}/>)}
-      </svg>
-      <div className={'dshc-orbit__sun'+(topic?' is-planet':'')}><b/></div>
-      {items.map((item,i)=>{
-        const angle=(i/items.length)*Math.PI*2-Math.PI/2+0.14
-        const orbit=([1,0.68,1,0.42,1,0.68,1,0.68] as const)[i]??1
-        return <button type="button" key={item.id} className="dshc-orbit__body" onClick={()=>pick(item)}
-          title={name(item,i)} aria-pressed={selected===item.id} aria-label={name(item,i)}
-          style={{left:50+orbit*36*Math.cos(angle)+'%',top:50+orbit*36.75*Math.sin(angle)+'%',color:colors[i%colors.length]}}>
-          <b style={{width:topic?17:Math.min(52,24+Math.sqrt((item as OrbitTopic).items.length)*4)+'px'}}/>
+    <div className="dshc-orbit__space" ref={space}>
+      <canvas className="dshc-orbit__sky" ref={field} aria-hidden="true"/>
+      <canvas className="dshc-orbit__tracks" aria-hidden="true"/>
+      <canvas className="dshc-orbit__planets" aria-hidden="true"/>
+      {items.map((item,i)=>(
+        <button type="button" key={item.id} className="dshc-orbit__body" onClick={()=>pick(item)}
+          aria-pressed={selected===item.id} aria-label={name(item,i)}>
           <small>{'items' in item?item.items.length+' 条':'点击查看'}</small>
         </button>
-      })}
+      ))}
     </div>
     <footer>
-      {topic?<button type="button" onClick={()=>{onTopic();onSelect()}}>← 返回恒星系</button>:<span>点行星进入话题，点卫星查看记忆</span>}
+      <div className="dshc-orbit__actions">
+      {!topic&&<button type="button" onClick={()=>setSeed(librarySeed(true))}>换一批贴图</button>}
+      {reducedMotion?<span>已按系统偏好暂停</span>:<button type="button" onClick={onMotion}>{motion?'暂停运动':'恢复运动'}</button>}
+      </div>
+      {topic?<button type="button" onClick={()=>{onTopic();onSelect()}}>← 返回恒星系</button>:<span>点行星看话题，点卫星读记忆</span>}
       {pages>1?<div><button type="button" disabled={current===0} onClick={()=> (topic?setSatellitePage:setPage)(current-1)}>上一组</button>
         <span>{current+1} / {pages}</span>
         <button type="button" disabled={current+1>=pages} onClick={()=> (topic?setSatellitePage:setPage)(current+1)}>下一组</button></div>:null}

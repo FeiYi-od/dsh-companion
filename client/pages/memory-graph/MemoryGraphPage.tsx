@@ -434,6 +434,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
         {nodes.length > 0 ? (
           <div className="dshc-star-workspace dshc-star-immersive">
             {inOrbit ? <OrbitMap key={[viewer?.kind,viewer?.id,kind,keyword,status].join('|')} topics={topics} topic={topic}
+              motion={motion} reducedMotion={reducedMotion} onMotion={()=>setMotion(v=>!v)}
               selected={selected} onSelect={setSelected} onTopic={setTopicId} category={kind?memoryKindName(kind):'全部话题'}/> : view === 'star' ? (
               <div className="dshc-star-observatory">
                 <div className="dshc-starfield" ref={frameRef}>
