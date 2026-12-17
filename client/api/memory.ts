@@ -27,7 +27,7 @@ export interface GraphPage extends PageParam {
   readonly rootUid?: string
   readonly depth?: 1 | 2
   readonly nodeLimit?: number
-  readonly all?: boolean
+  readonly all?: boolean | 'visible'
 }
 
 export interface GraphPageResult {
@@ -198,7 +198,7 @@ export function createMemoryApi(transport: AnyTransport): MemoryApi {
         rootUid: options?.rootUid,
         depth: options?.depth,
         nodeLimit: options?.nodeLimit,
-        all: options?.all === true ? 1 : undefined,
+        all: options?.all === 'visible' || (options?.all && 'viewer' in transport && transport.viewer?.()) ? 'visible' : options?.all ? 1 : undefined,
         limit: options?.limit,
         cursor: options?.cursor,
       }),
@@ -228,6 +228,7 @@ export async function readAllMemoryGraph(
   api: Pick<MemoryApi, 'graph'>,
   query?: unknown,
   signal?: AbortSignal,
+  range: true | 'visible' = true,
 ): Promise<GraphPageResult> {
   const nodes = new Map<string, GraphNode>()
   const edges = new Map<string, GraphEdge>()
@@ -235,7 +236,7 @@ export async function readAllMemoryGraph(
   let cursor: string | undefined
   do {
     signal?.throwIfAborted()
-    const page = await api.graph(query, { all: true, limit: 200, ...(cursor === undefined ? {} : { cursor }) })
+    const page = await api.graph(query, { all: range, limit: 200, ...(cursor === undefined ? {} : { cursor }) })
     signal?.throwIfAborted()
     for (const node of page.nodes) nodes.set(node.id, node)
     for (const edge of page.edges) edges.set(JSON.stringify([edge.from, edge.to, edge.relation]), edge)

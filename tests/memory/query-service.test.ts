@@ -329,6 +329,27 @@ await test('全量星图逐页聚合当前人设与世界，仅可信管理会�
 
     let worldId = 'default'
     const service = createMemoryQueryService({ getDb: fx.db, identityIds: () => ({ personaId: 'default', worldId }) })
+    let currentViewer:string|undefined = 'contact_a'
+    const visible = createMemoryQueryService({getDb:fx.db,identityIds:()=>({personaId:'default',worldId}),
+      panelViewer:()=>currentViewer?{kind:'contact',id:currentViewer}:undefined})
+    db.prepare("update memory set archived = 1 where mem_uid = 'overview_owner_a'").run()
+    assert.ok((await visible.get('overview_owner_a' as MemoryId)).ok)
+    assert.equal((await visible.get('overview_owner_b' as MemoryId)).ok,false)
+    const first = await visible.graphOverview!({}, {limit:1},'visible')
+    assert.ok(first.ok && first.value.nextCursor)
+    const contacts = await visible.graphOverview!({}, {limit:100},'visible')
+    assert.ok(contacts.ok)
+    assert.equal(contacts.value.nodes.find(n=>n.id==='overview_owner_a')?.archived,true)
+    db.prepare("update memory set archived = 0 where mem_uid = 'overview_owner_a'").run()
+    const idsVisible=contacts.value.nodes.map(n=>n.id)
+    assert.ok(idsVisible.includes('overview_owner_a') && idsVisible.includes('overview_public'))
+    assert.ok(!idsVisible.includes('overview_owner_b') && !idsVisible.includes('overview_group'))
+    assert.ok(!contacts.value.edges.some(e=>e.to==='overview_owner_b'))
+    currentViewer='contact_b'
+    assert.equal((await visible.graphOverview!({}, {limit:1,cursor:first.value.nextCursor},'visible')).ok,false)
+    currentViewer=undefined
+    const pub=await visible.graphOverview!({}, {limit:100},'visible')
+    assert.ok(pub.ok && pub.value.nodes.every(n=>!n.id.startsWith('overview_owner')))
     const graphOverview = service.graphOverview!
     const ids: string[] = []
     const edgeTargets: string[] = []

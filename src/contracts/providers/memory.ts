@@ -315,6 +315,9 @@ export interface GraphQuery {
 
 /** 图节点与边（最小形状）。 */
 export interface GraphNode {
+  /** 旧记录可能只写入归档标记，仍保留原审核状态。 */
+  readonly archived?: boolean
+  readonly detailViewer?: { readonly kind: 'contact' | 'group'; readonly id: string }
   readonly id: string
   readonly kind:
     | 'memory'

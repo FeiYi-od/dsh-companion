@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { RuntimeLogCategory, RuntimeLogEntry, RuntimeLogPage, RuntimeLogQuery } from './runtime-logs.ts'
 
 const stages = {
+  profile:['channels','自主更新平台资料'],
   quote:['channels','解析 QQ 引用'], merged:['agent','合并未答来信'], processing:['agent','开始处理'],
   superseded:['agent','收到补充，旧草稿未发出'], typing:['agent','开始打字'], proactive:['agent','主动分享'],
   video:['agent','分析视频'], skipped:['agent','跳过本次发送'],

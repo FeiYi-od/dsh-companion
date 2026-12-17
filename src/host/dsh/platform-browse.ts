@@ -30,6 +30,8 @@ export interface PlatformSearchHit {
 }
 
 export interface PlatformBrowseDeps {
+  /** Select only public forum names. Private conversation text never forms a URL. */
+  readonly publicForum?: (topics:readonly string[])=>string|undefined
   readonly port?: number
   readonly token?: string
   readonly fetch?: typeof fetch
@@ -191,8 +193,9 @@ async function channelPayload(
   headers: Record<string, string>,
   doFetch: typeof fetch,
   signal: AbortSignal,
+  timeout = CHANNEL_TIMEOUT_MS,
 ): Promise<readonly unknown[]> {
-  const deadline = AbortSignal.timeout(CHANNEL_TIMEOUT_MS)
+  const deadline = AbortSignal.timeout(timeout)
   const combined = AbortSignal.any([signal, deadline])
   const response = await doFetch(url, {
     method: 'GET',
@@ -482,6 +485,7 @@ export function createTiebaBrowse(deps: PlatformBrowseDeps = {}): PlatformBrowse
   const headers: Record<string, string> = {
     accept: 'application/json',
     ...(deps.token === undefined || deps.token === '' ? {} : {
+      'x-channel-token': deps.token,
       'x-tieba-token': deps.token,
       authorization: `Bearer ${deps.token}`,
     }),
@@ -505,7 +509,16 @@ export function createTiebaBrowse(deps: PlatformBrowseDeps = {}): PlatformBrowse
     } catch {
       /* 通道离线时继续走公开搜索。 */
     }
-    const channelItems = dedupe(items, MAX_CHANNEL_ITEMS)
+    const forum=deps.publicForum?.(input.topics??[])
+    if(forum && !signal.aborted && !items.some(item=>!input.seen?.has(item.url))){
+      const rows=await channelPayload('http://127.0.0.1:'+port+'/forum?forum='+encodeURIComponent(forum)+'&page=1',
+        headers,doFetch,signal,15000).catch(()=>[])
+      for(const entry of rows){
+        const item=tiebaItem(entry)
+        if(item&&!input.seen?.has(item.url))items.push(item)
+      }
+    }
+    const channelItems = dedupe(items.filter(item=>!input.seen?.has(item.url)), MAX_CHANNEL_ITEMS)
     if (channelItems.length > 0) return channelItems
 
     const topic = fallbackTopic(input)

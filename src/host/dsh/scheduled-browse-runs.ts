@@ -28,7 +28,7 @@ export function createScheduledBrowseRuns<Item extends { readonly title: string;
     + 'WHERE videos IS NULL AND attempts < 2 AND retry_at <= ? RETURNING attempts')
   const settle = db.prepare('UPDATE ' + table + ' SET retry_at = ?, videos = ? '
     + 'WHERE identity = ? AND day = ? AND block_id = ? AND attempts = ?')
-  const recent = db.prepare('SELECT day AS dateKey, block_id AS blockId, at_iso AS atIso, videos '
+  const recent = db.prepare('SELECT day AS dateKey, block_id AS blockId, at_iso AS atIso, attempts, videos '
     + 'FROM ' + table + ' WHERE identity = ? AND day BETWEEN ? AND ? ORDER BY at_iso')
   const closing = new AbortController()
 
@@ -64,7 +64,7 @@ export function createScheduledBrowseRuns<Item extends { readonly title: string;
     forDateRange(identity: string, start: string, end: string) {
       return recent.all(identity, start, end).map((row) => ({
         dateKey: String(row.dateKey), blockId: String(row.blockId), atIso: String(row.atIso),
-        items: parse(row.videos),
+        attempts: Number(row.attempts), items: parse(row.videos),
       }))
     },
   }

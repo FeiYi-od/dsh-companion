@@ -99,6 +99,7 @@ export async function writeCreativeDraft(
   let lastFailure: string | undefined
   let budgetFailure: string | undefined
   let continued = false
+  let repaired = false
 
   // A continuation is a separate, fully charged request, just like a call to a fallback model.
   const request = async (target: ModelRoute, prompt: PromptText, bytesLeft: number): Promise<DraftPart> => {
@@ -185,6 +186,28 @@ export async function writeCreativeDraft(
       return { ok: true, body: artifact.body, ...(title ? { title } : {}), model }
     } catch (error) {
       lastFailure = error instanceof Error ? error.message : String(error)
+      // One clean rewrite on the last route. Never run a rejected artifact or send it back as instructions.
+      const code = input.artifactKind === 'script' || input.artifactKind === 'game'
+      const repairable = /^(?:产物校验未通过|模型返回截断|模型输出超过产物字节上限)/u.test(lastFailure)
+      if (code && repairable && !repaired && !budgetFailure && !input.signal.aborted &&
+          input.maxArtifactBytes >= 1024 && attempt.round >= policy.fallbacks.length) {
+        const advice = lastFailure.includes('computed-member') ? '改用静态字段和数组的 forEach、map，避免动态属性。'
+          : lastFailure.includes('restricted-api') ? '改用普通函数和局部变量，避开 action、location、src 等受限名称，不要访问外部资源。'
+          : lastFailure.includes('javascript-token') ? '使用简单引号和字符串拼接，不用嵌套模板、复杂转义或正则表达式。'
+          : '缩短到一个核心功能，删去示例数据和冗长装饰，优先保证结尾和结构完整。'
+        const prompt = { system: input.system + '\n上一版未通过完整性或离线校验。' + advice +
+          '请从头重写一个短小完整的版本，输出长度控制在原先的一半，只返回规定格式的完整作品。', user:input.user }
+        if(tokensLeft >= creativeCallCost(prompt,1024)){
+          repaired = true
+          const retry = await request(target,prompt,byteLimit)
+          if(retry.truncated)throw new Error(TRUNCATED+'，精简重写仍未完成')
+          input.onProgress?.({stage:'validating',model})
+          const corrected = splitDraft(retry.text)
+          const valid = validateCreativeArtifact(input.artifactKind,corrected.body,input.maxArtifactBytes)
+          if(valid)return {ok:true,body:valid.body,...(corrected.title?{title:corrected.title}:{}),model}
+          throw new Error('精简重写后仍未通过校验（'+(diagnoseCreativeArtifact(input.artifactKind,corrected.body,input.maxArtifactBytes)??'格式错误')+'）')
+        }
+      }
       throw error
     }
   }, { signal: input.signal })

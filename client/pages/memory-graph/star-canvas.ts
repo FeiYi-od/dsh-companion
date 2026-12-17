@@ -1,3 +1,4 @@
+import { stellarDisk } from './milky-way.ts'
 /** 三维星图的 Canvas 渲染、多样式体积星云与丝滑惯性视角交互。 */
 import { project, type Point3D, type ProjectedPoint, type StarNode3D } from './star-layout3d.ts'
 import type { SimEdge } from './star-layout.ts'
@@ -467,8 +468,17 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
     const pitchCos = Math.cos(pitch)
     const pitchSin = Math.sin(pitch)
     const projection = { width, height, focal, zoom, depthRange: radius }
+    const diskWidth=Math.min(width*0.44,height*0.61)/radius
+    const roll=-0.235
+    const tiltC=Math.cos(roll),tiltS=Math.sin(roll)
     const toScreen = (point: Point3D): ProjectedPoint => {
       const z = point.x * yawSin + point.z * yawCos
+      if(activeStyle==='spiral'){
+        const u=(point.x*yawCos-point.z*yawSin)*diskWidth*zoom
+        const v=(point.y*pitchCos-z*pitchSin)*diskWidth*zoom
+        const depth=clamp(0.5+(z*pitchCos+point.y*pitchSin)/radius*0.48,0,1)
+        return {x:width/2+u*tiltC-v*tiltS,y:height/2+u*tiltS+v*tiltC,depth,scale:zoom*(1.16-depth*0.32)}
+      }
       return project({
         x: (point.x * yawCos - point.z * yawSin) * widthScale,
         y: point.y * pitchCos - z * pitchSin,
@@ -613,6 +623,17 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
       }
     }
 
+    if(activeStyle==='spiral'){
+      const half=radius*1.2*diskWidth*zoom
+      ctx.save()
+      ctx.translate(origin.x,origin.y)
+      ctx.rotate(roll)
+      ctx.scale(1,-pitchSin)
+      ctx.rotate(yaw)
+      ctx.globalCompositeOperation='lighter'
+      ctx.drawImage(stellarDisk(document),-half,-half,half*2,half*2)
+      ctx.restore()
+    }else{
     const projectedPuffs = galaxy.puffs.map((puff) => ({
       puff,
       screen: toScreen(puff.world),
@@ -637,6 +658,7 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
     ctx.save()
     drawRibbons('dust')
     ctx.restore()
+    }
 
     // 2c. 温暖克制的椭圆银河银核（Core Bulge）+ 3D 旋臂高密度星海微粒
     ctx.save()
@@ -648,7 +670,7 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
     ctx.save()
     ctx.translate(origin.x, origin.y)
     ctx.rotate(activeStyle === 'barred' ? -yaw * 0.45 : -0.26)
-    ctx.globalAlpha = compact ? 0.88 : 0.84
+    ctx.globalAlpha = activeStyle==='spiral'?0.35:compact ? 0.88 : 0.84
     ctx.drawImage(coreSprite, -coreMajor, -coreMinor, coreMajor * 2, coreMinor * 2)
     const innerR = coreMajor * 0.36
     const innerY = coreMinor * 0.36
@@ -657,7 +679,7 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
     ctx.restore()
 
     // 2d. 3D 旋臂细碎星尘微粒（点缀出深空望远镜照片的亿万星群颗粒感）
-    for (const mote of galaxy.motes) {
+    if(activeStyle!=='spiral')for (const mote of galaxy.motes) {
       const screen = toScreen(mote.world)
       if (screen.x < -8 || screen.x > width + 8 || screen.y < -8 || screen.y > height + 8) continue
       const wave = motion ? 0.72 + 0.28 * Math.sin(elapsed * mote.twinkleSpeed + mote.twinklePhase) : 0.88
@@ -711,6 +733,7 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
         const end = stars.get(edge.to)?.screen
         if (!start || !end) continue
         const emphasized = edge.from === selected || edge.to === selected || edge.from === hovered || edge.to === hovered
+        if (activeStyle==='spiral' && !emphasized && !guides) continue
         ctx.globalAlpha = compact ? 0.24 : emphasized ? 0.90 : brightness(edge.confidence) * 0.36
         ctx.lineWidth = compact ? 0.7 : emphasized ? 1.65 : 0.85
         ctx.setLineDash(edge.sourceKind === 'derived' ? [3, 4] : [])
@@ -739,7 +762,9 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
       const neighbor = activeNeighbors.has(star.id)
       const isRoot = star.id === layout.rootId
       const baseScale = compact ? 0.42 : (isRoot ? 1.05 : 0.58)
-      const starRadius = Math.max(compact ? 1.1 : 1.4, star.radius * scale * baseScale)
+      const fine=activeStyle==='spiral' && !emphasis && !isRoot
+      const starRadius = fine? Math.max(0.8,star.radius*scale*(compact?0.16:0.235)):
+        Math.max(compact ? 1.1 : 1.4, star.radius * scale * baseScale)
       const pulse = (isRoot || emphasis) && motion ? 1 + Math.sin(elapsed / 2200) * 0.11 : 1
       const glow = starRadius * (emphasis ? 6.2 : isRoot ? 5.6 : neighbor ? 4.8 : compact ? 3.8 : 4.2) * pulse
       const depthLight = 1.04 - depth * 0.48
@@ -763,12 +788,12 @@ export function createStarRenderer(options: RendererOptions): StarRenderer {
       ctx.arc(x, y, Math.max(0.85, starRadius * 0.42), 0, TAU)
       ctx.fill()
 
-      if (emphasis || isRoot || (!compact && star.radius >= 7) || (compact && star.radius >= 9)) {
+      if (emphasis || isRoot || (!fine && star.radius >= 8) || (!compact && fine && starRadius>2.2)) {
         const spikeLength = starRadius * (emphasis ? 4.4 : isRoot ? 3.8 : 2.6) * pulse
         drawStarSpikes(ctx, x, y, spikeLength, palette.core, (emphasis ? 0.92 : 0.60) * depthLight * dimOthers)
       }
 
-      if (!compact && (star.dash.length > 0 || emphasis)) {
+      if (!compact && ((!fine && star.dash.length > 0) || emphasis)) {
         ctx.globalAlpha = (emphasis ? 0.95 : 0.36 * depthLight) * dimOthers
         ctx.strokeStyle = emphasis ? palette.ripple : star.color
         ctx.lineWidth = emphasis ? 1.55 : 0.80

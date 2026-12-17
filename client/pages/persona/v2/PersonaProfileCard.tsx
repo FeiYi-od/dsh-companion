@@ -1,3 +1,4 @@
+import { ProfilePolicyCard } from './ProfilePolicyCard.tsx'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { personaAvatarImageUrl, type PersonaApi, type PersonaAvatarProfile } from '../../../api/persona.ts'
 import { toDataUri, validateUpload } from '../../../design-system/appearance/appearance.ts'
@@ -95,7 +96,7 @@ export function PersonaProfileCard({ api, heading, fullName, age, selfDescriptio
     try {
       const saved = await api.saveAvatar(pendingImage)
       if (saved.url === undefined) throw new Error('暂时无法确认头像是否已保存，请刷新后查看。')
-      setProfile((current) => ({ ...saved, platforms: current?.platforms ?? [] }))
+      setProfile((current) => ({ ...saved, automation:current?.automation, platforms: current?.platforms ?? [] }))
       setImageVersion(String(Date.now()))
       setPendingImage(undefined)
       setMessage('头像已保存。')
@@ -113,7 +114,7 @@ export function PersonaProfileCard({ api, heading, fullName, age, selfDescriptio
     setMessage(undefined)
     try {
       await api.removeAvatar()
-      setProfile((current) => ({ platforms: current?.platforms ?? [] }))
+      setProfile((current) => ({ automation:current?.automation, platforms: current?.platforms ?? [] }))
       setPendingImage(undefined)
       setMessage('已恢复默认头像。')
     } catch (cause) {
@@ -195,6 +196,8 @@ export function PersonaProfileCard({ api, heading, fullName, age, selfDescriptio
               })}
             </ul>
           )}
+          {profile?.automation && api.updateProfilePolicy ? <ProfilePolicyCard key={String(profile.automation.at)}
+            initial={profile.automation} update={api.updateProfilePolicy} hasImage={!!profile.url} etag={profile.url?.split('?v=')[1]}/> : null}
         </section>
       ) : null}
     </>

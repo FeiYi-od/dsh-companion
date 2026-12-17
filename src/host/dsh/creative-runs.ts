@@ -404,7 +404,7 @@ export function createCreativeRuns(db: DatabaseSync, options: {
     ))
     if (job !== undefined || creativeCallCost({ system, user }, 0) > contextLimit) {
       const compactSystem = isCode(kind)
-        ? '写可独立使用的离线作品。禁用联网、文件、进程、工具和动态执行。'
+        ? '写小而完整的离线作品，只输出作品，不执行代码。禁用联网、文件、进程、工具和动态执行。'
         : '写原创正文，首行为标题，空一行后写正文。保持角色、世界和情节连续。'
       if (creativeCallCost({ system, user: '{}' }, 0) > contextLimit - 500) {
         system = compactSystem + (kind === 'script' ? '输出完整 JavaScript 源码。'

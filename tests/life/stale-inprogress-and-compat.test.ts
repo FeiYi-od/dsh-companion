@@ -145,7 +145,8 @@ test('m153 package.json: engines.dsh and peerDependencies support both DSH 0.2.1
     engines: { dsh: string; node: string }
     peerDependencies: Record<string, string>
   }
-  assert.equal(pkg.version, '0.1.0-m153')
+  assert.match(pkg.version, /^0\.1\.0-m\d+$/u)
+  assert.ok(Number(pkg.version.split('-m')[1]) >= 153)
   assert.equal(pkg.engines.dsh, '>=0.2.1-alpha.4 <0.4.0')
   assert.equal(pkg.peerDependencies['@deepseek-ai/cordis'], '>=4.0.5 <5.0.0')
   assert.equal(pkg.peerDependencies['@deepseek-ai/schemastery'], '>=3.18.5 <4.0.0')

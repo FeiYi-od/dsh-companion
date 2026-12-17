@@ -277,6 +277,7 @@ export interface MemoryQueryService {
   graphOverview?(
     query: MemoryQuery,
     page: PageRequest,
+    range?: 'visible',
   ): Promise<Result<{ readonly nodes: readonly GraphNode[]; readonly edges: readonly GraphEdge[]; readonly nextCursor?: string }>>
 
   /** 统计（§10.2）。 */

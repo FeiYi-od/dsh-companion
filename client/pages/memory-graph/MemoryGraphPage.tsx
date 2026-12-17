@@ -1,3 +1,5 @@
+import { OrbitMap } from './OrbitMap.tsx'
+import { groupTopics } from './orbit-topics.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, FilterBar, Notice, Panel, Segmented } from '../../design-system/components/index.ts'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
@@ -27,7 +29,7 @@ export interface MemoryGraphPageProps {
   readonly onOpenKnowledge?: (opts?: { readonly category?: KnowledgeFilterKey; readonly docId?: string }) => void
 }
 
-type MemoryStar = StarNode & { readonly sourcePrecision?: 'verified' | 'inferred' }
+type MemoryStar = StarNode & { readonly archived?:boolean; readonly detailViewer?:{kind:'contact'|'group';id:string}; readonly sourcePrecision?: 'verified' | 'inferred' }
 
 const EMPTY_NODES: readonly MemoryStar[] = []
 const EMPTY_EDGES: readonly StarEdge[] = []
@@ -84,21 +86,41 @@ function recordedAt(value?: string): string {
 
 type GraphResult = {
   readonly api: MemoryApi
+  readonly aggregate: boolean
   readonly status: string
-  readonly kind: string
   readonly nodes?: readonly MemoryStar[]
   readonly edges?: readonly StarEdge[]
   readonly error?: string
 }
 
-function StarDetails({ node, edgeCount, onClear, knowledgeApi, onOpenKnowledge }: {
+function StarDetails({ node, edgeCount, onClear, knowledgeApi, onOpenKnowledge, api }: {
+  readonly api?:MemoryApi
   readonly node: MemoryStar | undefined
   readonly edgeCount: number
   readonly onClear: () => void
   readonly knowledgeApi?: KnowledgeApi
   readonly onOpenKnowledge?: (opts?: { readonly docId?: string }) => void
 }) {
+  const dialog=useRef<HTMLDialogElement|null>(null)
+  const [full,setFull]=useState<string|undefined>(undefined)
+  useEffect(()=>{
+    const el=dialog.current
+    if(!el||!node)return
+    el.addEventListener('cancel',onClear)
+    el.showModal()
+    let active=true
+    const reader=node.detailViewer?api?.forViewer?.(node.detailViewer):api
+    if(node.kind==='memory'&&reader?.get){
+      void reader.get(node.id).then(data=>{
+        const body=(data as {contentFull?:unknown})?.contentFull
+        if(active)setFull(typeof body==='string'?body:'')
+      }).catch(()=>{if(active)setFull('')})
+    }else setFull('')
+    return ()=>{active=false;el.removeEventListener('cancel',onClear);el.close()}
+  },[node,api])
   return (
+    <dialog className="dshc-memory-dialog" ref={dialog} aria-label="星体详情"
+      onClick={e=>{if(e.target===e.currentTarget)onClear()}}>
     <Panel title="星体详情" variant="read">
       {node === undefined ? (
         <p className="dshc-read__meta">点选星体或节点表中的记忆，查看来源和审核状态。</p>
@@ -107,8 +129,10 @@ function StarDetails({ node, edgeCount, onClear, knowledgeApi, onOpenKnowledge }
           <div className="dshc-star-detail__tags">
             <span className="dshc-badge dshc-badge--empty">{kindName(node.memoryKind)}</span>
             <span className="dshc-badge dshc-badge--empty">{statusName(node.status)}</span>
+            {node.archived && node.status!=='archived'?<span className="dshc-badge dshc-badge--empty">已归档</span>:null}
           </div>
-          <p className="dshc-star-detail__excerpt">{node.label}</p>
+          <p className="dshc-star-detail__excerpt">{full===undefined?'正在读取记忆…':full||node.label}</p>
+          {full==='' && node.kind==='memory'?<span>完整正文不可用，仅显示预览。</span>:null}
           <dl className="dshc-star-detail__facts">
             <dt>平台来源</dt><dd>{sourceDescription(node)}</dd>
             {/*
@@ -136,19 +160,24 @@ function StarDetails({ node, edgeCount, onClear, knowledgeApi, onOpenKnowledge }
               onOpenKnowledge={onOpenKnowledge}
             />
           )}
-          <Button variant="ghost" size="sm" onClick={onClear}>清除选择</Button>
+          <Button variant="ghost" size="sm" onClick={onClear}>返回星图</Button>
         </div>
       )}
     </Panel>
+    </dialog>
   )
 }
 
 export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge }: MemoryGraphPageProps) {
   /* 查看范围（B6）：与列表/时间线共用同一份 selection（panel.tsx 传入）。 */
-  const { viewer, setViewer, scopedApi } = useMemoryViewer(api, selection)
+  const { viewer, setViewer, scopedApi: viewerApi } = useMemoryViewer(api, selection)
+  const [aggregate,setAggregate]=useState(false)
+  const scopedApi=aggregate?api:viewerApi
   const [status, setStatus] = useState('')
-  /** 类型筛选（B6）：九类 chips，与状态筛选一起进服务端 graph 查询。 */
+  /** 在已授权的分页结果内切换分类，保持各类计数一致。 */
   const [kind, setKind] = useState('')
+  const [orbits,setOrbits]=useState(false)
+  const [topicId,setTopicId]=useState<string|undefined>(undefined)
   const [search, setSearch] = useState('')
   const [result, setResult] = useState<GraphResult | undefined>(undefined)
   const [view, setView] = useState<'star' | 'table'>('star')
@@ -163,24 +192,36 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const rendererRef = useRef<StarRenderer | undefined>(undefined)
 
-  const current = result?.api === scopedApi && result?.status === status && result?.kind === kind ? result : undefined
+  const current = result?.aggregate===aggregate && result.api === scopedApi && result.status === status ? result : undefined
   const allNodes = current?.nodes ?? EMPTY_NODES
   const allEdges = current?.edges ?? EMPTY_EDGES
   const error = current?.error
   const loading = scopedApi !== undefined && current === undefined
   const effectiveMotion = motion && !reducedMotion
   const keyword = search.trim().toLocaleLowerCase()
-  const nodes = useMemo(() => {
-    if (!keyword) return allNodes
-    return allNodes.filter((node) => [
+  const matched = useMemo(() => {
+    const applicable = status==='archived' ? allNodes.filter(node=>node.archived || node.status==='archived') : allNodes
+    if (!keyword) return applicable
+    return applicable.filter((node) => [
       node.label, node.platform, sourceDescription(node), conversationTarget(node), kindName(node.memoryKind), statusName(node.status),
     ].some((value) => value?.toLocaleLowerCase().includes(keyword)))
-  }, [allNodes, keyword])
+  }, [allNodes, keyword, status])
+  const categoryCounts=useMemo(()=>{
+    const counts=new Map<string,number>()
+    for(const node of matched)if(node.memoryKind)counts.set(node.memoryKind,(counts.get(node.memoryKind)??0)+1)
+    return counts
+  },[matched])
+  const nodes=useMemo(()=>kind?matched.filter(n=>n.memoryKind===kind):matched,[matched,kind])
+  const archiveCount = useMemo(()=>nodes.filter(n=>n.archived || n.status==='archived').length,[nodes])
   const edges = useMemo(() => {
-    if (!keyword) return allEdges
+    if (!keyword&&!kind&&status!=='archived') return allEdges
     const ids = new Set(nodes.map((node) => node.id))
     return allEdges.filter((edge) => ids.has(edge.from) && ids.has(edge.to))
-  }, [allEdges, keyword, nodes])
+  }, [allEdges, keyword, nodes, kind, status])
+  const topics = useMemo(()=>orbits ? groupTopics(nodes,edges) : [],[orbits,nodes,edges])
+  const topic = topics.find(t=>t.id===topicId)
+  const inOrbit = view==='star' && orbits && topics.length>0
+  useEffect(()=>{setTopicId(undefined);setSelected(undefined);setHovered(undefined)},[scopedApi,aggregate,kind,status,keyword])
   const selectedNode = nodes.find((node) => node.id === selected)
   const hoverNode = nodes.find((node) => node.id === hovered && node.id !== selected)
   const relatedCount = selectedNode === undefined ? 0 : allEdges.filter((edge) => edge.from === selectedNode.id || edge.to === selectedNode.id).length
@@ -189,22 +230,20 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
   useEffect(() => {
     if (!scopedApi) return
     const controller = new AbortController()
-    /* B6：kind chips 并进 graph 查询（`normalizeMemoryQuery` 服务端已支持 kinds）。 */
     const query = {
-      ...(status.length > 0 ? { status: [status] } : {}),
-      ...(kind.length > 0 ? { kinds: [kind] } : {}),
+      ...(status.length > 0 && status!=='archived' ? { status: [status] } : {}),
     }
-    void readAllMemoryGraph(scopedApi, Object.keys(query).length > 0 ? query : undefined, controller.signal)
+    void readAllMemoryGraph(scopedApi, Object.keys(query).length > 0 ? query : undefined, controller.signal, aggregate?true:'visible')
       .then(({ nodes, edges }) => {
-        if (!controller.signal.aborted) setResult({ api: scopedApi, status, kind, nodes, edges })
+        if (!controller.signal.aborted) setResult({ api: scopedApi, aggregate, status, nodes, edges })
       })
       .catch((cause: unknown) => {
         if (!controller.signal.aborted) {
-          setResult({ api: scopedApi, status, kind, error: cause instanceof Error ? cause.message : String(cause) })
+          setResult({ api: scopedApi, aggregate, status, error: cause instanceof Error ? cause.message : String(cause) })
         }
       })
     return () => controller.abort()
-  }, [scopedApi, status, kind])
+  }, [scopedApi, aggregate, status])
 
   useEffect(() => {
     const query = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')
@@ -232,7 +271,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
   useEffect(() => {
     const canvas = canvasRef.current
     const frame = frameRef.current
-    if (view !== 'star' || !canvas || !frame || nodes.length === 0) return
+    if (view !== 'star' || inOrbit || !canvas || !frame || nodes.length === 0) return
     let width = 0
     let height = 0
     const render = () => {
@@ -265,7 +304,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
       rendererRef.current?.dispose()
       rendererRef.current = undefined
     }
-  }, [nodes, edges, view, reducedMotion])
+  }, [nodes, edges, view, reducedMotion, inOrbit])
 
   function handleCanvasKey(event: KeyboardEvent): void {
     const renderer = rendererRef.current
@@ -285,7 +324,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
     event.preventDefault()
   }
 
-  const statsBar = useMemoryStatsBarData({ memoryApi: api, knowledgeApi })
+  const statsBar = useMemoryStatsBarData({ memoryApi: scopedApi, knowledgeApi })
 
   return (
     <PageShell
@@ -309,14 +348,19 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
       }
     >
       {/* 查看范围（B6）：记忆组三页同款选择器，此前图谱页缺席。 */}
-      <MemoryViewerPicker api={api} viewer={viewer} onChange={setViewer} />
+      <div className="dshc-orbit-path">
+        <button type="button" aria-pressed={!aggregate} onClick={()=>setAggregate(false)}>按联系人查看</button>
+        <button type="button" aria-pressed={aggregate} onClick={()=>{setAggregate(true);setGalaxyStyle('spiral');setKind('');setOrbits(false);setSelected(undefined);setView('star')}}>全部记忆</button>
+        {aggregate?<span>当前角色和世界 · 含各联系人与群聊的记忆</span>:null}
+      </div>
+      {!aggregate?<MemoryViewerPicker api={api} viewer={viewer} onChange={setViewer} />:null}
       {/* 统计头条（B1）：记忆组四页同款。 */}
-      <MemoryStatsBar
+      {!aggregate?<MemoryStatsBar
         memStats={statsBar.memStats}
         kbStats={statsBar.kbStats}
         loading={statsBar.loading}
         onOpenKnowledge={onOpenKnowledge}
-      />
+      />:null}
 
       <div className="dshc-star-explorer">
         <div className="dshc-star-toolbar">
@@ -342,33 +386,40 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
               setStatus(event.currentTarget.value)
             }}>
               <option value="">全部记忆</option>
-              {Object.entries(MEMORY_STATUS_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              {Object.entries(MEMORY_STATUS_LABEL).filter(([key])=>key!=='deleted').map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </label>
           {current && !error ? (
             <p className="dshc-star-toolbar__count" role="status">
-              {nodes.length} 个星体 <span aria-hidden="true">·</span> {edges.length} 条关联
+              {nodes.length} 个星体{archiveCount>0?'（含归档 '+archiveCount+' 条'+(aggregate?'':'，上方统计不含归档')+'）':''} <span aria-hidden="true">·</span> {edges.length} 条关联
             </p>
           ) : null}
         </div>
-        {/* 类型 chips（B6）：九类，与状态一起进服务端查询。 */}
+        {/* 当前可见范围内按数量排列。 */}
         <FilterBar
           chips={[
             { key: 'kind-all', label: '全部类型', pressed: kind.length === 0 },
-            ...Object.keys(MEMORY_KIND_LABEL).map((value) => ({
+            ...Object.keys(MEMORY_KIND_LABEL).sort((a,b)=>(categoryCounts.get(b)??0)-(categoryCounts.get(a)??0)).map((value) => ({
               key: `kind:${value}`,
-              label: memoryKindName(value),
+              label: memoryKindName(value)+' · '+(categoryCounts.get(value)??0),
               pressed: kind === value,
             })),
           ]}
           onToggle={(key) => {
             setHovered(undefined)
             setSelected(undefined)
-            if (key === 'kind-all') setKind('')
-            else if (key.startsWith('kind:')) setKind((current) => (current === key.slice(5) ? '' : key.slice(5)))
+            const next=key==='kind-all' || key.slice(5)===kind ? '' : key.slice(5)
+            setKind(next)
+            setOrbits(!!next)
           }}
-          onClear={() => setKind('')}
+          onClear={() => {setKind('');setStatus('');setSearch('');setOrbits(false);setTopicId(undefined)}}
         />
+        {view==='star' && <div className="dshc-orbit-path">
+          <button type="button" aria-pressed={!orbits} onClick={()=>{setOrbits(false);setKind('');setTopicId(undefined);setSelected(undefined)}}>银河系 · 当前范围</button>
+          <span>›</span>
+          <button type="button" aria-pressed={orbits&&!topic} onClick={()=>{setOrbits(true);setTopicId(undefined);setSelected(undefined)}}>{kind?memoryKindName(kind):'全部话题'} · 恒星系</button>
+          {topic?<><span>›</span><strong>记忆卫星 · {topic.items.length} 条</strong></>:null}
+        </div>}
         {loading ? <p className="dshc-read__meta" role="status">正在加载记忆图谱…</p> : null}
         {error ? <Notice kind="danger" variant="inline" title="图谱读取失败">{error}</Notice> : null}
         {current && !error && nodes.length === 0 ? (
@@ -381,8 +432,9 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
         ) : null}
 
         {nodes.length > 0 ? (
-          <div className="dshc-star-workspace">
-            {view === 'star' ? (
+          <div className="dshc-star-workspace dshc-star-immersive">
+            {inOrbit ? <OrbitMap key={[viewer?.kind,viewer?.id,kind,keyword,status].join('|')} topics={topics} topic={topic}
+              selected={selected} onSelect={setSelected} onTopic={setTopicId} category={kind?memoryKindName(kind):'全部话题'}/> : view === 'star' ? (
               <div className="dshc-star-observatory">
                 <div className="dshc-starfield" ref={frameRef}>
                   <canvas
@@ -416,7 +468,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
                   {hoverNode ? (
                     <div className="dshc-starfield__hud" aria-hidden="true">
                       <span className="dshc-starfield__hud-tag">{kindName(hoverNode.memoryKind)}</span>
-                      <span className="dshc-starfield__hud-label">{hoverNode.label}</span>
+                      <span className="dshc-starfield__hud-label">点击查看详情</span>
                     </div>
                   ) : null}
                   <div className="dshc-starfield__controls" role="group" aria-label="星图视角">
@@ -432,7 +484,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
                       {motion ? '暂停自转' : '恢复自转'}
                     </Button>
                   ) : <span>已按系统偏好停用自转</span>}
-                  {guides ? <span>轨道表示重要度分层。{edges.length ? '关联线来自已记录的关系。' : '当前暂无关联线。'}</span> : null}
+                  {guides ? <span>轨道仅作为空间参照。{edges.length ? '关联线来自已记录的关系。' : '当前暂无关联线。'}</span> : null}
                 </div>
               </div>
             ) : (
@@ -441,7 +493,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
                   <table className="dshc-table">
                     <thead>
                       <tr>
-                        <th scope="col">记忆预览</th>
+                        <th scope="col">记忆类型</th>
                         <th scope="col">平台来源</th>
                         <th scope="col">记忆归属</th>
                         <th scope="col">对话对象</th>
@@ -457,7 +509,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
                               className="dshc-star-table__select"
                               aria-pressed={selected === node.id}
                               onClick={() => setSelected(node.id)}
-                            >{node.label}</button>
+                            >{kindName(node.memoryKind)} · 查看</button>
                           </td>
                           <td>{sourceDescription(node)}</td>
                           <td>{node.ownerLabel ?? '未归属'}</td>
@@ -471,13 +523,13 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
               </Panel>
             )}
             <aside aria-label="记忆详情与图例" className="dshc-star-sidebar">
-              <StarDetails
+              {selectedNode?<StarDetails key={selectedNode.id} api={scopedApi}
                 node={selectedNode}
                 edgeCount={relatedCount}
                 onClear={() => setSelected(undefined)}
                 knowledgeApi={knowledgeApi}
                 onOpenKnowledge={onOpenKnowledge}
-              />
+              />:null}
               <details className="dshc-star-help">
                 <summary>星图与审核说明</summary>
                 <p>颜色标记平台，大小反映重要度，亮度受置信度与远近影响。多平台推断以浅紫显示。</p>

@@ -1,3 +1,4 @@
+import { armPhase } from './milky-way.ts'
 /** 多样式三维星系布局与体积星云、旋臂星带、暗尘埃带粒子生成（零外部依赖，确定性可复现）。 */
 import { computeRadialLayout, type Point3D, type RadialLayoutResult, type StarNode3D } from './star-layout3d.ts'
 
@@ -13,7 +14,7 @@ export interface GalaxyStyleMeta {
 }
 
 export const GALAXY_STYLES: readonly GalaxyStyleMeta[] = [
-  { id: 'spiral', label: '旋涡银河', tag: '悬臂星云', defaultYaw: -0.34, defaultPitch: 0.72, autoSpinSpeed: 0.000046 },
+  { id: 'spiral', label: '银河系', tag: '旋臂星云', defaultYaw: -0.34, defaultPitch: 0.71, autoSpinSpeed: 0.000024 },
   { id: 'barred', label: '棒旋星系', tag: '银棒双臂', defaultYaw: 0.26, defaultPitch: 0.66, autoSpinSpeed: 0.000044 },
   { id: 'ring', label: '星环星云', tag: '双环星轮', defaultYaw: -0.18, defaultPitch: 0.70, autoSpinSpeed: 0.000042 },
   { id: 'cluster', label: '球状星团', tag: '立体星穹', defaultYaw: -0.28, defaultPitch: 0.34, autoSpinSpeed: 0.000038 },
@@ -149,12 +150,12 @@ export function computeGalaxyLayout(
     const cIdx = node.cluster !== undefined ? clusterIndex.get(node.cluster) : undefined
 
     if (style === 'spiral') {
-      const arm = cIdx !== undefined ? cIdx % 2 : index % 2
-      const radialT = Math.min(1.0, Math.max(0.16, baseBias * 0.72 + h1 * 0.30))
-      const r = radius * (0.20 + radialT * 0.88)
-      const theta = arm * Math.PI + radialT * 2.05 * TAU + (h2 + h3 - 1) * 0.22
-      const diskThickness = radius * (0.10 * Math.exp(-radialT * 2.4) + 0.036)
-      const y = (h4 * 2 - 1) * diskThickness
+      // Distinct radii even when most memories have identical importance.
+      const arm = Math.floor(h4*4)
+      const radialT = 0.095 + Math.pow(h1,0.79)*0.88 + (baseBias-0.55)*0.09
+      const r = radius * radialT
+      const theta = armPhase(radialT) + arm*Math.PI/2 + (arm%2?-0.37:0) + (h2+h3-1)*0.94
+      const y = (hashFraction(seed,node.id+':height')-0.5)*radius*(0.085-0.045*radialT)
       positions.set(node.id, { x: Math.cos(theta) * r, y, z: Math.sin(theta) * r })
       return
     }

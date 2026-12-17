@@ -49,7 +49,7 @@ const PROMPTS: Readonly<Record<CreativeArtifactKind, string>> = {
 export function creativeArtifactPrompt(project: CreativeProject): string {
   const kind = creativeKindOf(project)
   const jsRules = kind === 'script' || kind === 'game'
-    ? '请使用直白的 JavaScript。数据只保存在内存中。可以用正则、模板字符串和普通数组或字典。不要读写浏览器存储、访问全局对象的动态属性、修改原型或执行字符串。'
+    ? '请使用直白的 JavaScript。先做完整可运行的小版本，优先一个明确玩法或工具功能，避免堆叠功能导致结尾截断。数据只保存在内存中。使用普通函数、简单字符串、静态字段和数组方法，尽量避免动态下标、复杂转义、嵌套模板和正则。变量和属性不要命名为 action、location、self、src、constructor。不要读写浏览器存储、访问全局对象的动态属性、修改原型或执行字符串。'
       + (kind === 'game' ? '用 textContent 更新文字，用 addEventListener 绑定事件，不要写入 HTML、设置资源地址或跳转页面。' : '')
     : ''
   return [PROMPTS[kind], jsRules, `正文按 UTF-8 不超过 ${creativeArtifactByteLimit(project, 'generation')} 字节。`].filter(Boolean).join('\n')

@@ -197,6 +197,7 @@ function isWritePath(path: string): boolean {
   if (path.endsWith('/capabilities/save') || path.endsWith('/diag/runtime/repair')) return true
   /* 人设切换的导出与初始化都会落盘 / 删数据 */
   if (path.endsWith('/persona/switch/export') || path.endsWith('/persona/switch/reset')) return true
+  if (path.endsWith('/persona/profile/automation')) return true
   if (path.endsWith('/persona/avatar/save') || path.endsWith('/persona/avatar/remove')) return true
   /* 删表情包是写操作 */
   if (
@@ -1079,6 +1080,7 @@ export interface PanelApi {
     }) => Promise<unknown>
     creativeSettings?: (perRunTokenLimit: number) => unknown
   }
+  readonly profileAutomation?: (body:unknown)=>Promise<unknown>
   readonly personaAvatar?: {
     read(): Promise<unknown>
     image(): Promise<{ readonly bytes: Uint8Array; readonly mime: string } | undefined>
@@ -1477,6 +1479,7 @@ export const PANEL_ROUTES = {
   lifeCreativeWorksV2: '/dsh-companion/life/creative/works',
   lifeCreativeSettings: '/dsh-companion/life/creative/settings',
   lifeCreativeRun: '/dsh-companion/life/creative/run',
+  profileAutomation: '/dsh-companion/persona/profile/automation',
   personaAvatar: '/dsh-companion/persona/avatar',
   personaAvatarImage: '/dsh-companion/persona/avatar/image',
   personaAvatarSave: '/dsh-companion/persona/avatar/save',
@@ -1654,7 +1657,7 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
 
   const memoryRequest = request.path.startsWith('/dsh-companion/memory/')
   const requestedViewer = memoryRequest ? request.headers['x-dshc-viewer'] : undefined
-  const graphOverview = request.path === PANEL_ROUTES.memoryGraph && query.all === '1'
+  const graphOverview = request.path === PANEL_ROUTES.memoryGraph && (query.all === '1' || query.all === 'visible')
   const knowledgeContent = request.path === PANEL_ROUTES.knowledgeChunks || request.path === PANEL_ROUTES.knowledgeFullText ||
     request.path === PANEL_ROUTES.knowledgeReceipts || request.path === PANEL_ROUTES.knowledgeDiagnose ||
     request.path === PANEL_ROUTES.knowledgeScopes || request.path === PANEL_ROUTES.knowledgeSetScope ||
@@ -1677,7 +1680,7 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
   const privateDiary = request.path === PANEL_ROUTES.diaryList || request.path === PANEL_ROUTES.diaryRead || request.path === PANEL_ROUTES.diaryGenerate
   const privateCreativeWorks = request.path === PANEL_ROUTES.lifeCreativeWorks || request.path === PANEL_ROUTES.lifeCreativeWorksV2 ||
     request.path === PANEL_ROUTES.lifeCreativeRun || request.path === PANEL_ROUTES.lifeCreativeSettings
-  const personaAvatar = request.path === PANEL_ROUTES.personaAvatar || request.path === PANEL_ROUTES.personaAvatarImage ||
+  const personaAvatar = request.path === PANEL_ROUTES.profileAutomation || request.path === PANEL_ROUTES.personaAvatar || request.path === PANEL_ROUTES.personaAvatarImage ||
     request.path === PANEL_ROUTES.personaAvatarSave || request.path === PANEL_ROUTES.personaAvatarRemove
   const capabilityControl = request.path === PANEL_ROUTES.quickCapabilities || request.path === PANEL_ROUTES.saveQuickCapability ||
     request.path === PANEL_ROUTES.inspectRuntime || request.path === PANEL_ROUTES.repairRuntime
@@ -1730,7 +1733,7 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
       return finish(errorBody(403, 'FORBIDDEN_SCOPE', `请通过已验证的宿主会话查看${content}`))
     }
   }
-  if (graphOverview && (requestedViewer !== undefined || query.rootUid !== undefined)) {
+  if (graphOverview && ((query.all === '1' && requestedViewer !== undefined) || query.rootUid !== undefined)) {
     return finish(errorBody(400, 'INVALID_ARGUMENT', '全量星图不能指定联系人范围或根节点'))
   }
   const viewer = parseMemoryViewer(requestedViewer)
@@ -1821,11 +1824,11 @@ async function dispatchPanelRequest(
       case PANEL_ROUTES.memoryTimeline:
         return fromResult(await withTimeout(deps.api.memory.timeline(asQuery(request.body ?? query), page), timeoutMs))
       case PANEL_ROUTES.memoryGraph:
-        if (query.all === '1') {
+        if (query.all === '1' || query.all === 'visible') {
           if (deps.api.memory.graphOverview === undefined) {
             return errorBody(501, 'UNSUPPORTED_CAPABILITY', '全量星图未装配')
           }
-          return fromResult(await withTimeout(deps.api.memory.graphOverview(asQuery(query), page), timeoutMs))
+          return fromResult(await withTimeout(deps.api.memory.graphOverview(asQuery(query), page, query.all === 'visible' ? 'visible' : undefined), timeoutMs))
         }
         return fromResult(
           await withTimeout(
@@ -2529,6 +2532,10 @@ async function dispatchPanelRequest(
           return errorBody(400, 'INVALID_ARGUMENT', '单次创作 Token 上限须为 4000–256000 的整数')
         }
         return { status: 200, body: { data: deps.api.life.creativeSettings(perRunTokenLimit) } }
+      }
+      case PANEL_ROUTES.profileAutomation: {
+        if (!deps.api.profileAutomation) return errorBody(501,'UNSUPPORTED_CAPABILITY','平台资料服务未启用')
+        return {status:200,body:{data:await deps.api.profileAutomation(request.body)},headers:{'cache-control':'no-store'}}
       }
       case PANEL_ROUTES.personaAvatar: {
         const avatar = deps.api.personaAvatar

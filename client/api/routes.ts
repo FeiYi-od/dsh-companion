@@ -65,6 +65,7 @@ export const ROUTES = {
   personaRevisions: { path: 'persona/revisions', method: 'GET' },
   personaSave: { path: 'persona/save', method: 'POST' },
   personaRollback: { path: 'persona/rollback', method: 'POST' },
+  profileAutomation: { path: 'persona/profile/automation', method:'POST' },
   personaAvatar: { path: 'persona/avatar', method: 'GET' },
   personaAvatarSave: { path: 'persona/avatar/save', method: 'POST' },
   personaAvatarRemove: { path: 'persona/avatar/remove', method: 'POST' },

@@ -76,12 +76,16 @@ export function LifePulseStrip({ pulse }: { readonly pulse: LifeActivityPulse })
     { key: 'novel', name: '追更小说', item: pulse.novel, unit: '次阅读', extra: pulse.novel.shelfCount ? `书架 ${pulse.novel.shelfCount} 本` : undefined },
     { key: 'news', name: '网页看报', item: pulse.news, unit: '篇报道' },
     { key: 'bilibili', name: 'B 站浏览', item: pulse.bilibili, unit: '条视频' },
+    { key: 'douyin', name: '抖音浏览', item: pulse.douyin, unit: '条视频' },
+    { key: 'zhihu', name: '知乎阅读', item: pulse.zhihu, unit: '条内容' },
+    { key: 'tieba', name: '贴吧浏览', item: pulse.tieba, unit: '篇帖子' },
+    { key: 'xiaoheihe', name: '小黑盒浏览', item: pulse.xiaoheihe, unit: '条内容' },
   ]
   return (
     <section className="dshc-hub-pulse" aria-label="主动生活运行状态">
       <div className="dshc-hub-pulse__head">
         <h3>近期自主活动脉冲（近 7 天）</h3>
-        <span className="dshc-read__meta">已排定且到点自动执行，重启错失 4 小时内自动补跑</span>
+        <span className="dshc-read__meta">含今天在内的 7 个自然日 · 视频浏览量不代表完播量</span>
       </div>
       <div className="dshc-hub-pulse__grid">
         {cells.map(({ key, name, item, unit, extra }) => {
@@ -97,7 +101,7 @@ export function LifePulseStrip({ pulse }: { readonly pulse: LifeActivityPulse })
               <div className="dshc-hub-pulse__meta">
                 {item.lastTitle
                   ? `最近：${item.lastTitle.slice(0, 28)}${item.lastTitle.length > 28 ? '…' : ''}`
-                  : extra ?? '近 7 天暂无回执'}
+                  : item.attempts ? '已尝试 ' + item.attempts + ' 次，暂无内容' : extra ?? '近 7 天暂无回执'}
               </div>
               <div className="dshc-hub-pulse__next">
                 {item.nextAt ? `下次排期 · ${fmtTime(item.nextAt)}` : item.lastAt ? `上次完成 · ${fmtTime(item.lastAt)}` : '待排期'}
@@ -353,6 +357,11 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
 
   const activeJobs = data?.activeJobs ?? []
   const recentJobs = data?.recentJobs ?? []
+  const [showHistory,setShowHistory]=useState(false)
+  const lastGood = new Map<string,string>()
+  for (const job of recentJobs) if (job.status==='succeeded' && job.startedAt>(lastGood.get(job.projectId)??'')) lastGood.set(job.projectId,job.startedAt)
+  const visibleJobs=recentJobs.filter(job=>job.status!=='failed'||job.startedAt>=(lastGood.get(job.projectId)??''))
+  const oldCount=recentJobs.length-visibleJobs.length
   const hasActiveJobs = activeJobs.length > 0
 
   // 后台有任务运行时每 3 秒自动刷新进度，切页回来自动恢复轮询
@@ -653,7 +662,10 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
                 subtitle="持久化状态追踪 · 含阶段、耗时、Token 消耗与具体失败原因"
               >
                 <div className="dshc-share-list">
-                  {recentJobs.map((job) => (
+                  {oldCount>0?<Button size="sm" variant="ghost" aria-expanded={showHistory} onClick={()=>setShowHistory(v=>!v)}>
+                    {showHistory?'收起':'展开'}后来已有成功作品的历史失败记录（{oldCount}）
+                  </Button>:null}
+                  {(showHistory?recentJobs:visibleJobs).map((job) => (
                     <div key={job.jobId} className="dshc-share-row">
                       <div className="dshc-share-row__time">
                         <strong>{fmtTime(job.startedAt)}</strong>

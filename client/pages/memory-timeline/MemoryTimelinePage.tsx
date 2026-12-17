@@ -231,7 +231,7 @@ export function MemoryTimelinePage({ api, selection, onNavigate, knowledgeApi, o
     { key: 'security-diagnostics', label: '安全诊断', icon: 'security' },
   ]
 
-  const statsBar = useMemoryStatsBarData({ memoryApi: api, knowledgeApi })
+  const statsBar = useMemoryStatsBarData({ memoryApi: scopedApi, knowledgeApi })
 
   return (
     <PageShell

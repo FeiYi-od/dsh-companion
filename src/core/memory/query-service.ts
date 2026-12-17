@@ -752,8 +752,8 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
       return Promise.resolve(graphImpl(query, graphOptions))
     },
 
-    graphOverview(query, page) {
-      return Promise.resolve(graphOverviewImpl(query, page))
+    graphOverview(query, page, range) {
+      return Promise.resolve(graphOverviewImpl(query, page, range))
     },
 
     stats(range) {
@@ -982,7 +982,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     // 否则从"归档/遗忘"筛选里点开一条，详情会返 NOT_FOUND —— 用户看到"列表里有、点进去没有"。
     // 这里放行全部状态；`buildFilter` 仍会对非管理员剔除 `deleted`，
     // 所以"已删除只有管理员能看"这条不变。
-    const filter = buildFilter({ status: [...MEMORY_STATUSES] }, resolved, { isAdmin }, { defaultPersonaId: defaultPersonaId() })
+    const filter = buildFilter({ status: [...MEMORY_STATUSES], includeArchived: true }, resolved, { isAdmin }, { defaultPersonaId: defaultPersonaId() })
     const row = db
       .prepare(
         `select ${memoryColumns()},
@@ -1370,12 +1370,15 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
   function graphOverviewImpl(
     query: MemoryQuery,
     page: PageRequest,
+    range?: 'visible',
   ): Result<{ nodes: readonly GraphNode[]; edges: readonly GraphEdge[]; nextCursor?: string }> {
     const ids = options.identityIds?.() ?? { personaId: options.personaId ?? '', worldId: options.worldId ?? '' }
     if (ids.personaId.length === 0 || ids.personaId === '*' || ids.worldId.length === 0) {
       return fail('UNAVAILABLE', '当前人设与世界未就绪')
     }
-    const { resolved, isAdmin } = panelAudienceOf(ids)
+    const viewer = options.panelViewer?.()
+    const scoped = range === 'visible' || viewer !== undefined
+    const { resolved, isAdmin } = panelAudienceOf(ids, viewer)
     const filter = buildFilter({
       ...query,
       personaId: ids.personaId,
@@ -1383,10 +1386,10 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
       includeArchived: query.includeArchived ?? true,
       includeDeleted: false,
       status: query.status ?? OVERVIEW_STATUSES,
-    }, resolved, { isAdmin }, { includeAllOwners: true })
+    }, resolved, { isAdmin }, { includeAllOwners: !scoped })
     // 即使筛选无结果导致 SQL 条件简化，游标也绑定当前人设与世界。
     const cursorKey = createHash('sha256')
-      .update(JSON.stringify([ids.personaId, ids.worldId, filter.where, filter.args]))
+      .update(JSON.stringify([ids.personaId, ids.worldId, scoped, viewer?.kind, viewer?.id, filter.where, filter.args]))
       .digest('base64url')
     const order = 'graph-overview'
     const decoded = page.cursor === undefined ? [order, cursorKey, '0', '0'] : decodeCursor(page.cursor)
@@ -1403,7 +1406,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     const limit = Math.floor(pageSize(page))
     const memoryRows = memoryBoundary === '-' ? [] : db.prepare(
       `select id, mem_uid, substr(content, 1, 25) as label, scope,
-              kind, status, confidence, importance, created_at, session_id, scope_owner_id
+              kind, status, archived, confidence, importance, created_at, session_id, scope_owner_id
        from memory where ${filter.where} and id > ? order by id limit ?`,
     ).all(...filter.args, Number(memoryBoundary), limit + 1) as unknown as {
       id: number
@@ -1412,6 +1415,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
       scope: MemoryScope
       kind: string
       status: string
+      archived: number
       confidence: number
       importance: number
       created_at: number
@@ -1573,6 +1577,9 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
         label: row.label.length > 24 ? `${row.label.slice(0, 22)}…` : row.label,
         visibility: row.scope,
         memoryKind: row.kind,
+        ...(row.archived || row.status === 'archived' ? { archived: true } : {}),
+        ...(!scoped && row.scope_owner_id && ['contact_private','platform_interaction','group_public'].includes(row.scope)
+          ? {detailViewer:{kind:row.scope==='group_public'?'group' as const:'contact' as const,id:row.scope_owner_id}}:{}),
         status: row.status,
         confidence: row.confidence,
         importance: row.importance,

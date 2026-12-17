@@ -340,3 +340,41 @@
   --lg-mini-galaxy-ink: #F2F7FF;
   --lg-mini-galaxy-meta: rgba(212, 226, 255, 0.82);
 }
+
+.dshc-root {
+  --lg-orbit-control: rgba(132,165,240,.12);
+  --lg-orbit-edge: rgba(134,173,255,.34);
+  --lg-orbit-4466c0: #4466c0;
+  --lg-orbit-daeaff: #daeaff;
+  --lg-orbit-08142c: #08142c;
+  --lg-orbit-99c8ff3b: #99c8ff3b;
+  --lg-orbit-bcd0f4: #bcd0f4;
+  --lg-orbit-c3ddff22: #c3ddff22;
+  --lg-orbit-444b983e: #444b983e;
+  --lg-orbit-297ca145: #297ca145;
+  --lg-orbit-152449: #152449;
+  --lg-orbit-060e21: #060e21;
+  --lg-orbit-cff1ff: #cff1ff;
+  --lg-orbit-96caff: #96caff;
+  --lg-orbit-fff2cc: #fff2cc;
+  --lg-orbit-fff: #fff;
+  --lg-orbit-ffe4a0: #ffe4a0;
+  --lg-orbit-ff9157: #ff9157;
+  --lg-orbit-ffd282c4: #ffd282c4;
+  --lg-orbit-ffb3536b: #ffb3536b;
+  --lg-orbit-c8fbff: #c8fbff;
+  --lg-orbit-76c4ff: #76c4ff;
+  --lg-orbit-c2dfff: #c2dfff;
+  --lg-orbit-4e8ad4: #4e8ad4;
+  --lg-orbit-171c54: #171c54;
+  --lg-orbit-65b3ff99: #65b3ff99;
+  --lg-orbit-111631: #111631;
+  --lg-orbit-eef6ff: #eef6ff;
+  --lg-orbit-69def6: #69def6;
+  --lg-orbit-ffad7c: #ffad7c;
+  --lg-orbit-b1a0ff: #b1a0ff;
+  --lg-orbit-78e5bd: #78e5bd;
+  --lg-orbit-fc9bc4: #fc9bc4;
+  --lg-orbit-e9ce86: #e9ce86;
+  --lg-orbit-a7cdff: #a7cdff;
+}

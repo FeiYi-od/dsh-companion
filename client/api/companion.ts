@@ -291,6 +291,7 @@ export interface ProjectModel {
 }
 
 export interface ActivityPulseItem {
+  readonly attempts?: number
   readonly recentCount: number
   readonly lastAt?: string
   readonly lastTitle?: string
@@ -302,6 +303,10 @@ export interface LifeActivityPulse {
   readonly study: ActivityPulseItem
   readonly novel: ActivityPulseItem
   readonly news: ActivityPulseItem
+  readonly douyin: ActivityPulseItem
+  readonly zhihu: ActivityPulseItem
+  readonly tieba: ActivityPulseItem
+  readonly xiaoheihe: ActivityPulseItem
   readonly bilibili: ActivityPulseItem
   readonly creative: ActivityPulseItem
 }
@@ -620,6 +625,7 @@ function parsePulseItem(raw: unknown): ActivityPulseItem {
   const rec = asRecord(raw)
   return {
     recentCount: num(rec.recentCount) ?? 0,
+    ...(num(rec.attempts) === undefined ? {} : { attempts: num(rec.attempts) }),
     ...(str(rec.lastAt) === undefined ? {} : { lastAt: str(rec.lastAt) }),
     ...(str(rec.lastTitle) === undefined ? {} : { lastTitle: str(rec.lastTitle) }),
     ...(str(rec.nextAt) === undefined ? {} : { nextAt: str(rec.nextAt) }),
@@ -635,6 +641,10 @@ function parsePulse(raw: unknown): LifeActivityPulse | undefined {
     study: parsePulseItem(rec.study),
     novel: parsePulseItem(rec.novel),
     news: parsePulseItem(rec.news),
+    douyin: parsePulseItem(rec.douyin),
+    zhihu: parsePulseItem(rec.zhihu),
+    tieba: parsePulseItem(rec.tieba),
+    xiaoheihe: parsePulseItem(rec.xiaoheihe),
     bilibili: parsePulseItem(rec.bilibili),
     creative: parsePulseItem(rec.creative),
   }

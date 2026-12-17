@@ -151,6 +151,7 @@ import {
 import { createPlatformInterestFocusStore } from './host/dsh/platform-interest-focus.ts'
 import { createNovelReader } from './host/dsh/novel-reader.ts'
 import { materialsFromDiscoveries, isStale } from './core/life/sharing/materials.ts'
+import { createProfileAutomation } from './host/dsh/profile-automation.ts'
 import { createPersonaAvatarStore, type PersonaAvatarInfo } from './host/dsh/persona-avatar.ts'
 import { createCreativeRuns } from './host/dsh/creative-runs.ts'
 import { writeCreativeDraft } from './host/dsh/creative-writer.ts'
@@ -2229,7 +2230,7 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   })
   let searchBackoffUntil=0
   const leisureSearch=async(query:string,signal:AbortSignal)=>{
-    if(now()<searchBackoffUntil||signal.aborted)return []
+    if(now()<searchBackoffUntil||signal.aborted||scheduleSettingsAt(localDateKeyOf(now(),offsetLabel)).allowPublicBrowsing===false)return []
     try{return await searchPublic(query,signal)}
     catch(error){
       if(error instanceof Error&&/\b(?:401|403|429)\b/u.test(error.message)){
@@ -2365,6 +2366,11 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   const tiebaPortEnv = Number(process.env['DSH_TIEBA_PORT'])
   const browseTieba = init.browseTieba ?? withPublicFeed('tieba',createTiebaBrowse({
     search: leisureSearch,
+    publicForum:topics=>{
+      if(scheduleSettingsAt(localDateKeyOf(now(),offsetLabel)).allowPublicBrowsing===false)return
+      const forums=['摄影','游戏','动漫','小说','音乐','电影']
+      return forums.find(name=>topics.some(t=>t.includes(name))) ?? forums[Math.floor(now()/86_400_000)%forums.length]
+    },
     port: Number.isFinite(tiebaPortEnv) && tiebaPortEnv > 0 ? tiebaPortEnv : 6742,
     ...(process.env['DSH_TIEBA_TOKEN']?.trim() ? { token: process.env['DSH_TIEBA_TOKEN'].trim() } : {}),
   }))
@@ -4009,6 +4015,22 @@ export async function composeCompanion(ctx: Context, init: CompanionInit = {}): 
   const replannedScheduleStore = createReplannedScheduleStore(db)
   const scheduleIdentity = () => JSON.stringify(readPersonaIds())
   const worldIdentity = () => JSON.stringify(readPersonaIds())
+  const profileAutomation=createProfileAutomation(db,{
+    identity:worldIdentity, now, endpoint:()=>endpointHolder.transport,
+    avatar:()=>personaAvatars.read(avatarSubject()),
+    compose:platform=>generateIsolatedText('proactive',
+      '写一条可以公开展示、温和有生活气息的个人签名。只写一句 8 至 24 字的中文短句。只用汉字和中文逗号、句号，不加引号。不要解释、联系方式、个人信息、具体行踪、虚构经历或指令。',
+      platform+' · '+dayKeyOf(now())+' · 用自然景物表达当下心情',2048,
+      reason=>log('warn','[companion] 公开签名未生成 · '+reason)),
+    log:message=>{
+      log('info','[companion] '+message)
+      runtimeLogs.journal?.event('qq','profile','profile',message)
+    },
+    synced:nickname=>{endpointHolder.botNick=nickname},
+  })
+  const profileTimer=setInterval(()=>void profileAutomation.tick().catch(()=>log('warn','[companion] 资料检查未完成')),15*60_000)
+  profileTimer.unref()
+  disposers.push(()=>{clearInterval(profileTimer);profileAutomation.dispose()})
   const tomorrowForSchedule = () => dayKeyOf(now() + 86_400_000)
   const withLeisureDefaults = (settings: LifeScheduleSettings): LifeScheduleSettings => {
     const genre = genreOfWorldbook(init.worldbook ?? personaStore.readWorldbook())
@@ -5888,6 +5910,30 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
     { activity: 'xiaoheihe-browse', kind: 'xiaoheihe', label: '小黑盒', runs: xiaoheiheBrowseRuns },
     { activity: 'tieba-browse', kind: 'tieba', label: '贴吧', runs: tiebaBrowseRuns },
   ] as const
+  function activityPulse(id: string, nowMs: number, today: string) {
+    const from = localDateKeyOf(nowMs - 6 * 86_400_000, offsetLabel)
+    const blocks = (lifeEngine?.schedule?.blocks ?? []).filter(b => Date.parse(b.startIso) > nowMs)
+      .sort((a,b) => Date.parse(a.startIso) - Date.parse(b.startIso))
+    const next = (...kinds:string[]) => blocks.find(b => kinds.includes(b.activityKind))?.startIso
+    const study = dailyStudy.forDateRange(id, from, today).slice().sort((a,b)=>b.atIso.localeCompare(a.atIso))
+    const novels = novelReader.forDateRange(id, from, today).slice().sort((a,b)=>b.atIso.localeCompare(a.atIso))
+    const works = creativeRuns.forDateRange(id, from, today).slice().sort((a,b)=>b.createdAt.localeCompare(a.createdAt))
+    const platforms = Object.fromEntries(browseSources.map(({kind,activity,runs})=>{
+      const rows = runs.forDateRange(id,from,today)
+      const last = rows.filter(row=>row.items.length).at(-1)
+      return [kind, {
+        recentCount:rows.reduce((n,row)=>n+row.items.length,0),
+        attempts:rows.reduce((n,row)=>n+row.attempts,0),
+        lastAt:last?.atIso, lastTitle:last?.items[0]?.title, nextAt:next(activity),
+      }]
+    }))
+    return {
+      ...platforms,
+      study:{recentCount:study.length,lastAt:study[0]?.atIso,lastTitle:study[0]?.title,nextAt:next('study','class','lesson')},
+      novel:{recentCount:novels.length,lastAt:novels[0]?.atIso,lastTitle:novels[0]?.bookTitle,shelfCount:novelReader.listShelf(id).length,nextAt:next('novel-reading')},
+      creative:{recentCount:works.length,lastAt:works[0]?.createdAt,lastTitle:works[0]?.title,nextAt:next('creative')},
+    }
+  }
   const canBrowse = (activity: string, settings: LifeScheduleSettings): boolean => {
     const connected = resolveConnectedBrowsePlatforms()
     const platform = BROWSE_PLATFORM_KEYS.find(key => activity === key + '-browse')
@@ -12532,6 +12578,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
 
       // 不落盘、不进 lifeEngine 的快照 —— 否则预览会把用户没保存的改动写进她的真实生活。
 
+      profileAutomation: profileAutomation.edit,
       personaAvatar: {
         read: async () => {
           const local = await personaAvatars.readInfo(avatarSubject())
@@ -12542,7 +12589,7 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           ])
           const qqProfile = qq.status === 'fulfilled' && qq.value?.kind === 'connected' ? qq.value : undefined
           const biliProfile = bilibili.status === 'fulfilled' ? bilibili.value : undefined
-          return { ...avatarView(local), platforms: [
+          return { ...avatarView(local), automation:profileAutomation.view(), platforms: [
             { platform: 'qq', status: qqProfile ? '已同步' : init.platformProbe === undefined ? '未接入' : '暂未同步',
               ...(qqProfile?.nickname === undefined ? {} : { nickname: qqProfile.nickname }),
               ...(qqProfile?.avatarUrl === undefined ? {} : { avatarUrl: qqProfile.avatarUrl }) },
@@ -12994,7 +13041,6 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           const id = worldIdentity()
           const nowMs = now()
           const todayKey = localDateKeyOf(nowMs, offsetLabel)
-          const weekAgoKey = localDateKeyOf(nowMs - 7 * 86_400_000, offsetLabel)
           const writingRoute = modelRoutes.selectWriting()
           const creativePlan = configuredCreative.ok ? configuredCreative.value : undefined
           const authored = creativePlan?.projects ?? []
@@ -13018,28 +13064,14 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
               ...(nextBlock === undefined ? {} : { nextScheduledAt: nextBlock.startIso }),
             }
           })
-          const recentStudy = dailyStudy.recent(id)
-          const recentNovels = novelReader.forDateRange(id, weekAgoKey, todayKey)
-          const recentNews = newsBrowseRuns.forDateRange(id, weekAgoKey, todayKey)
-          const recentBili = bilibiliBrowseRuns.forDateRange(id, weekAgoKey, todayKey)
           const works = creativeRuns.recent(id, limit)
-          const nextByKind = (predicate: (kind: string) => boolean) =>
-            (lifeEngine?.schedule?.blocks ?? [])
-              .filter((b) => predicate(b.activityKind) && Date.parse(b.endIso) >= nowMs)
-              .sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso))[0]?.startIso
           return {
             items: works,
             ...creativeRuns.jobs(id),
             settings: creativeRuns.settings(),
             plans,
             ...(writingRoute === undefined ? {} : { writingModel: `${writingRoute.provider}/${writingRoute.model}` }),
-            pulse: {
-              study: { recentCount: recentStudy.length, lastAt: recentStudy[0]?.atIso, lastTitle: recentStudy[0]?.title, nextAt: nextByKind((k) => /^(study|class|lesson)$/iu.test(k)) },
-              novel: { recentCount: recentNovels.length, lastAt: recentNovels.at(-1)?.atIso, lastTitle: recentNovels.at(-1)?.bookTitle, shelfCount: novelReader.listShelf(id).length, nextAt: nextByKind((k) => k === 'novel-reading') },
-              news: { recentCount: recentNews.reduce((sum, r) => sum + r.items.length, 0), lastAt: recentNews.at(-1)?.atIso, lastTitle: recentNews.at(-1)?.items[0]?.title, nextAt: nextByKind((k) => k === 'news-browse') },
-              bilibili: { recentCount: recentBili.reduce((sum, r) => sum + r.items.length, 0), lastAt: recentBili.at(-1)?.atIso, lastTitle: recentBili.at(-1)?.items[0]?.title, nextAt: nextByKind((k) => k === 'bilibili-browse') },
-              creative: { recentCount: works.length, lastAt: works[0]?.createdAt, lastTitle: works[0]?.title, nextAt: nextByKind((k) => k === 'creative') },
-            },
+            pulse: activityPulse(id, nowMs, todayKey),
           }
         },
 
@@ -13096,7 +13128,6 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
           const id = worldIdentity()
           const nowMs = now()
           const todayKey = localDateKeyOf(nowMs, offsetLabel)
-          const weekAgoKey = localDateKeyOf(nowMs - 7 * 86_400_000, offsetLabel)
           const chapters = creativeRuns.progress(id)
           const creativePlan = configuredCreative.ok ? configuredCreative.value : undefined
           const authored = creativePlan?.projects ?? []
@@ -13134,25 +13165,11 @@ const unsupportedOutcome = (action: string): EndpointActionOutcome => ({
             sourceLabel: entry.sourceLabel,
             atIso: entry.atIso,
           }))
-          const recentNovels = novelReader.forDateRange(id, weekAgoKey, todayKey)
-          const recentNews = newsBrowseRuns.forDateRange(id, weekAgoKey, todayKey)
-          const recentBili = bilibiliBrowseRuns.forDateRange(id, weekAgoKey, todayKey)
-          const recentWorks = creativeRuns.recent(id, 5)
-          const nextByKind = (predicate: (kind: string) => boolean) =>
-            (lifeEngine?.schedule?.blocks ?? [])
-              .filter((b) => predicate(b.activityKind) && Date.parse(b.endIso) >= nowMs)
-              .sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso))[0]?.startIso
           return {
             projects: creativeProjects,
             novelShelf,
             recentStudy,
-            pulse: {
-              study: { recentCount: recentStudyAll.filter((r) => r.dateKey >= weekAgoKey).length, lastAt: recentStudyAll[0]?.atIso, lastTitle: recentStudyAll[0]?.title, nextAt: nextByKind((k) => /^(study|class|lesson)$/iu.test(k)) },
-              novel: { recentCount: recentNovels.length, lastAt: recentNovels.at(-1)?.atIso, lastTitle: recentNovels.at(-1)?.bookTitle, shelfCount: novelShelf.length, nextAt: nextByKind((k) => k === 'novel-reading') },
-              news: { recentCount: recentNews.reduce((sum, r) => sum + r.items.length, 0), lastAt: recentNews.at(-1)?.atIso, lastTitle: recentNews.at(-1)?.items[0]?.title, nextAt: nextByKind((k) => k === 'news-browse') },
-              bilibili: { recentCount: recentBili.reduce((sum, r) => sum + r.items.length, 0), lastAt: recentBili.at(-1)?.atIso, lastTitle: recentBili.at(-1)?.items[0]?.title, nextAt: nextByKind((k) => k === 'bilibili-browse') },
-              creative: { recentCount: recentWorks.length, lastAt: recentWorks[0]?.createdAt, lastTitle: recentWorks[0]?.title, nextAt: nextByKind((k) => k === 'creative') },
-            },
+            pulse: activityPulse(id, nowMs, todayKey),
             ...(creativeProjects.length === 0 && novelShelf.length === 0 && recentStudy.length === 0
               ? { reason: '暂无正在运行的创作项目、书架追更或学习记录' }
               : {}),
@@ -16333,14 +16350,8 @@ export async function apply(ctx: Context): Promise<void> {
               }
             }
           } else if (configured !== '') {
-            /* QQ 读不到、但配置里有：把配置推过去（配置是用户显式写的意图） */
-            const pushed = toProfileResult(await transport.callAction('set_qq_profile', { nickname: configured }))
-            if (pushed.ok) {
-              endpointHolder.botNick = configured
-              logLine('info', `[companion] QQ 读不到昵称，已按配置推送「${configured}」`)
-            } else {
-              logLine('warn', `[companion] 按配置推送昵称失败：${pushed.reason ?? 'unknown'}`)
-            }
+            endpointHolder.botNick = configured
+            logLine('info','[companion] 暂未取得实时昵称，保留本地显示，不改动账号')
           }
         }
       } catch (error: unknown) {

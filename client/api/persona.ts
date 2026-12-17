@@ -879,7 +879,20 @@ export interface PersonaPlatformProfile {
   readonly status: string
 }
 
+export interface ProfileAutomation {
+  readonly portraits:number
+  readonly names:string[]
+  readonly enabled:boolean
+  readonly signature:boolean
+  readonly avatar:boolean
+  readonly paused:boolean
+  readonly last:string
+  readonly at:number
+  readonly next:number
+  readonly busy:boolean
+}
 export interface PersonaAvatarProfile extends PersonaAvatarState {
+  readonly automation?:ProfileAutomation
   readonly platforms: readonly PersonaPlatformProfile[]
 }
 
@@ -908,6 +921,7 @@ function platformAvatarUrl(value: unknown): string | undefined {
 function avatarProfileOf(value: unknown): PersonaAvatarProfile {
   return {
     ...avatarStateOf(value),
+    automation:asRecord(value).automation as ProfileAutomation|undefined,
     platforms: asArray(asRecord(value).platforms).flatMap((entry): readonly PersonaPlatformProfile[] => {
       const { platform, nickname: rawNickname, avatarUrl: rawAvatar, status } = asRecord(entry)
       if (platform !== 'qq' && platform !== 'bilibili') return []
@@ -927,6 +941,7 @@ export interface PersonaApi {
   readonly save: (payload: Record<string, unknown>) => Promise<{ readonly revision?: number }>
   readonly revisions: () => Promise<readonly { readonly revision?: number; readonly savedAt?: string; readonly actor?: string }[]>
   readonly rollback: (revision: number) => Promise<unknown>
+  readonly updateProfilePolicy?:(body:Record<string,unknown>)=>Promise<{ok:boolean;reason?:string;preview?:string;settings?:ProfileAutomation}>
   readonly readAvatar?: () => Promise<PersonaAvatarProfile>
   readonly saveAvatar?: (dataUrl: string) => Promise<PersonaAvatarState>
   readonly removeAvatar?: () => Promise<void>
@@ -947,6 +962,7 @@ export function createPersonaApi(transport: AnyTransport): PersonaApi {
       })
     },
     rollback: (revision) => call(transport, 'personaRollback', { revision }),
+    updateProfilePolicy: async body=>call(transport,'profileAutomation',body),
     readAvatar: async () => avatarProfileOf(await call(transport, 'personaAvatar')),
     saveAvatar: async (dataUrl) => avatarStateOf(await call(transport, 'personaAvatarSave', { dataUrl })),
     removeAvatar: async () => { await call(transport, 'personaAvatarRemove', {}) },
