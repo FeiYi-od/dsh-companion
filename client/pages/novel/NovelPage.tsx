@@ -31,11 +31,11 @@
  * 世界观不用，勾一下就开跑。
  */
 
-import { useCallback, useMemo, useState, type JSX } from 'react'
+import { useCallback, useMemo, useRef, useState, type JSX } from 'react'
 
 import { PageShell } from '../PageShell.tsx'
 import { Button, Field, Input, Notice, Panel, Segmented, Textarea } from '../../design-system/components/index.ts'
-import { estimateWork } from '../../../src/core/persona/novel-chunk.ts'
+import { estimateWork, splitNovel } from '../../../src/core/persona/novel-chunk.ts'
 
 /** 提炼目标。 */
 type Target = 'persona' | 'worldbook'
@@ -60,6 +60,9 @@ export interface NovelPageProps {
 
 export function NovelPage(_props: NovelPageProps): JSX.Element {
   const [novel, setNovel] = useState('')
+  const fileInput = useRef<HTMLInputElement | null>(null)
+  const readId = useRef(0)
+  const [preview, setPreview] = useState<string[]>([])
   const [sourceName, setSourceName] = useState('')
   const [target, setTarget] = useState<Target>('worldbook')
   /** 要提取的角色名。人设模式必填，世界观模式忽略。 */
@@ -72,17 +75,17 @@ export function NovelPage(_props: NovelPageProps): JSX.Element {
   /** 从文件读入。支持纯文本与 docx 之外的一切纯文本格式。 */
   const onPickFile = useCallback(async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
+    const id = ++readId.current
+    setPreview([])
     try {
       setNotice({ kind: 'info', text: `正在读取 ${file.name}……` })
       const text = await file.text()
+      if (id !== readId.current) return
       setNovel(text)
       setSourceName(file.name)
-      const est = estimateWork(text)
-      setNotice({
-        kind: 'ok',
-        text: `已读入 ${file.name}：${humanChars(text.length)}，将切成 ${String(est.chunks)} 片分析（预计 ${humanDuration(est.estimateMs)}）${est.truncated ? '。⚠ 超出单片上限，后面的内容会被跳过' : ''}`,
-      })
+      setNotice(null)
     } catch (error) {
+      if (id !== readId.current) return
       setNotice({ kind: 'error', text: error instanceof Error ? error.message : '读文件失败' })
     }
   }, [])
@@ -97,116 +100,95 @@ export function NovelPage(_props: NovelPageProps): JSX.Element {
       dataSource="本地分片 + 模型分析（不落盘原文）"
       ready
     >
-      <Notice kind="info" variant="inline" title="长文本怎么处理">
-        一本几百万字的小说装不进任何模型的上下文。所以正文会被**切成每片 6 万字符**
-        （约 3-4 万字），相邻片之间重叠 1500 字符防止把句子切在中间。
-        每片单独分析，结果最后合并去重。原文只在内存里，不写盘。
-      </Notice>
 
-      {/* ── ① 喂料 ─────────────────────────────────────────────────── */}
-      <Panel
-        title="① 上传小说"
-        subtitle={novel.length === 0 ? '支持 .txt / .md / .json 纯文本，或直接粘贴' : `${humanChars(novel.length)} · ${String(stat.chunks)} 片`}
-        actions={<span className="dshc-read__meta">不写盘</span>}
-      >
+      <div className="dshc-novel-workspace">
+      <Panel title="小说正文" actions={<>
+        <input hidden ref={fileInput} type="file" aria-label="上传小说文件"
+          accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json"
+          onChange={event => {
+            void onPickFile(event.target.files?.[0])
+            event.target.value = ''
+          }} />
+        <Button size="sm" onClick={() => fileInput.current?.click()}>
+          <svg width="16" height="16" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <path d="M12 16V3m-5 5 5-5 5 5M4 14v6h16v-6"/>
+          </svg>上传文件
+        </Button>
+      </>}>
         <div className="dshc-kb-form">
-          <Field label="从文件读入" hint="几百万字也行，但会被截断成最多 80 片。">
-            {({ inputId, describedBy }) => (
-              <input
-                id={inputId}
-                aria-describedby={describedBy}
-                className="dshc-input"
-                type="file"
-                accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json"
-                onChange={(event) => {
-                  void onPickFile(event.target.files?.[0])
-                }}
-              />
-            )}
-          </Field>
-
-          <Field
-            label="or 直接粘贴"
-            hint={`已读入 ${sourceName.length > 0 ? sourceName : '（还没选文件）'}；这里粘贴会覆盖上面的内容。`}
-          >
+          <Field label={sourceName || '粘贴正文'}>
             {({ inputId, describedBy }) => (
               <Textarea
                 id={inputId}
                 aria-describedby={describedBy}
                 value={novel}
-                rows={6}
-                placeholder="把小说正文粘进来……"
-                onChange={(event) => setNovel(event.target.value)}
+                rows={10}
+                placeholder="输入正文，或上传 TXT、MD、JSON 文件"
+                onChange={(event) => {
+                  readId.current++
+                  setSourceName('')
+                  setPreview([])
+                  setNotice(null)
+                  setNovel(event.target.value)
+                }}
               />
             )}
           </Field>
 
-          {stat.chunks > 0 ? (
-            <p className="dshc-field__hint">
-              将切成 <strong>{String(stat.chunks)}</strong> 片，每片约 6 万字符；
-              预计 <strong>{humanDuration(stat.estimateMs)}</strong>。
-              {stat.truncated ? ' ⚠ 超出 80 片上限，后面的正文会被跳过 —— 建议先手工删掉无关章节。' : ''}
-            </p>
-          ) : null}
+          <div className="dshc-novel-summary"><span>{humanChars(novel.length)}</span><span>原文不保存</span></div>
+          {stat.truncated && <Notice kind="warn">已达 80 片上限，超出部分请分批导入。</Notice>}
+          {notice && <Notice kind={notice.kind === 'error' ? 'danger' : 'info'}>{notice.text}</Notice>}
         </div>
       </Panel>
-
-      {/* ── ② 提炼目标 ─────────────────────────────────────────────── */}
-      <Panel
-        title="② 提炼什么"
-        subtitle="世界观默认提炼；人设需要填角色名"
-        actions={<span className="dshc-read__meta">不写盘</span>}
-      >
+      <div className="dshc-stack">
+      <Panel title="提炼目标">
         <div className="dshc-kb-form">
           <Segmented
             label="提炼目标"
             options={[
-              { value: 'worldbook', label: '世界观（默认）' },
+              { value: 'worldbook', label: '世界观' },
               { value: 'persona', label: '人设' },
             ]}
             value={target}
-            onChange={(value) => setTarget(value === 'persona' ? 'persona' : 'worldbook')}
+            onChange={value => { setTarget(value === 'persona' ? 'persona' : 'worldbook'); setPreview([]) }}
           />
 
           {target === 'persona' ? (
             <Field
               label="要提取的角色名"
-              hint="小说里怎么称呼就怎么写。会拿这个名字在所有片里搜索出场段落。"
             >
               {({ inputId, describedBy }) => (
                 <Input
                   id={inputId}
                   aria-describedby={describedBy}
                   value={characterName}
-                  placeholder="例如：林栖"
-                  onChange={(event) => setCharacterName(event.target.value)}
+                  placeholder="例如：示例角色"
+                  onChange={event => { setCharacterName(event.target.value); setPreview([]) }}
                 />
               )}
             </Field>
-          ) : (
-            <p className="dshc-field__hint">
-              世界观不需要指定角色 —— 任何一段正文都在交代时代、地点、规矩。
-              提炼的是「这个世界怎么运转」：年代、地理、社会结构、职业、日常器物。
-            </p>
-          )}
+          ) : null}
         </div>
       </Panel>
 
-      {/* ── ③ 开跑 ─────────────────────────────────────────────────── */}
-      <Panel title="③ 开始提炼" subtitle={canRun ? '会逐片调用模型' : '先把上面的内容补齐'} actions={<span className="dshc-read__meta">写操作：确认后才写人设</span>}>
-        <div className="dshc-toolbar">
-          <Button variant="primary" disabled={!canRun} onClick={() => setNotice({ kind: 'info', text: '分片已就绪；模型调用接线正在做。' })}>
-            开始提炼
-          </Button>
-          {needName ? <span className="dshc-field__hint">人设模式要填角色名。</span> : null}
-          {novel.trim().length === 0 ? <span className="dshc-field__hint">还没有正文。</span> : null}
+      <Panel title="提炼预览">
+        <div className="dshc-novel-stats">
+          <span>正文分片<strong>{stat.chunks} 片</strong></span>
+          <span>预计分析用时<strong>{stat.chunks ? humanDuration(stat.estimateMs) : '—'}</strong></span>
         </div>
-        {notice === null ? null : (
-          <Notice kind={notice.kind === 'ok' ? 'success' : notice.kind === 'error' ? 'danger' : 'info'}>
-            {notice.text}
-          </Notice>
-        )}
+        <Button variant="primary" disabled={!canRun} onClick={() => {
+          const name = characterName.trim()
+          setPreview(splitNovel(novel).map(chunk =>
+            '第 ' + chunk.index + ' 片 · ' + humanChars(chunk.text.length) +
+            (target === 'persona' ? (chunk.text.includes(name) ? ' · 含角色名' : ' · 未见角色名') : '')))
+        }}>检查分片</Button>
+        {preview.length > 0 && <div role="status" className="dshc-novel-results">
+          <strong>已检查 {preview.length} 片</strong>
+          {preview.map(line => <span key={line}>{line}</span>)}
+        </div>}
       </Panel>
+      </div>
+      </div>
     </PageShell>
   )
 }

@@ -285,10 +285,7 @@ function XiaoheiheConnection({ transport }: { readonly transport: AnyTransport }
         </Notice>
       )}
 
-      <ChannelSection
-        title="真实账号状态"
-        hint="来自 GET /state 与 GET /profile"
-      >
+      <ChannelSection title="真实账号状态">
         <div className="dshc-bili-account">
           <ChannelRow label="登录状态" value={state.loggedIn ? '已登录' : '未登录'} />
           <ChannelRow label="账号昵称" value={accountName && accountName !== '' ? accountName : '—'} />
@@ -314,7 +311,7 @@ function XiaoheiheConnection({ transport }: { readonly transport: AnyTransport }
       {/* ② 真实账号登录（Cookie 表单 + 可选扫码） */}
       <ChannelSection
         title="真实账号登录"
-        hint="使用浏览器 Cookie（heybox_id + x_xhh_tokenid）或可选扫码完成登录；令牌仅提交不回显"
+        hint="可用 Cookie 或扫码登录，令牌不会回显"
       >
         <div className="dshc-bili-grid">
           <Field label="heybox_id" required>
@@ -375,7 +372,6 @@ function XiaoheiheConnection({ transport }: { readonly transport: AnyTransport }
       {/* ③ 只读动态预览 */}
       <ChannelSection
         title="只读动态预览"
-        hint="纯只读通道验证（GET /feed?limit=5），即使写签名处于熔断保护中也可正常读取"
         actions={
           <Button variant="secondary" size="sm" loading={feedLoading} onClick={() => void previewFeed()}>
             预览动态（5 条）
@@ -387,11 +383,7 @@ function XiaoheiheConnection({ transport }: { readonly transport: AnyTransport }
             {feedError}
           </Notice>
         )}
-        {!feedLoaded ? (
-          <p className="dshc-bili-login__paste-hint">
-            点击右上角「预览动态（5 条）」测试只读通道拉取。
-          </p>
-        ) : feedItems.length === 0 ? (
+        {!feedLoaded ? null : feedItems.length === 0 ? (
           <p className="dshc-bili-login__paste-hint">暂无动态条目。</p>
         ) : (
           <div className="dshc-bili-feed">

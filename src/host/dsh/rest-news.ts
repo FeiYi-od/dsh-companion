@@ -53,16 +53,17 @@ const MAX_AGE_MS = 3 * 86_400_000
 
 export function createRestNews(
   web: Pick<ReturnType<typeof createPublicWeb>, 'rssLinks' | 'open'>,
-  proxy: () => string,
+  proxy: () => string | Promise<string>,
 ): (input: { signal: AbortSignal }) => Promise<readonly RestNewsItem[]> {
   return async ({ signal }) => {
     if (signal.aborted) return []
-    const activeProxy = proxy()
+    const feedProxy = await proxy()
+    if (signal.aborted) return []
     const freshSince = new Date().getTime() - MAX_AGE_MS
     const feeds = await Promise.allSettled(SOURCES.map(async (source) => {
       const feedPath = new URL(source.feed).pathname.replace(/\/$/u, '')
       const feedSignal = AbortSignal.any([signal, AbortSignal.timeout(9_000)])
-      const links = await web.rssLinks(source.feed, activeProxy, feedSignal,
+      const links = await web.rssLinks(source.feed, feedProxy, feedSignal,
         (url) => allowedHost(url, source) && url.pathname.replace(/\/$/u, '') === feedPath)
       return links.flatMap(({ url, title, publishedAt }) => {
         if (Number.isFinite(publishedAt) ? publishedAt < freshSince : !source.allowUndated) return []
@@ -89,9 +90,13 @@ export function createRestNews(
       }
     }
 
+    if (!selected.length) return []
+    // The route may have changed while the feeds were loading.
+    const articleProxy = await proxy()
+    if (signal.aborted) return []
     const opened = await Promise.allSettled(selected.map(async ({ url, source }) => {
       let fullText: string | undefined
-      const page = await web.open(url, activeProxy, signal, (read) => { fullText = read.text },
+      const page = await web.open(url, articleProxy, signal, (read) => { fullText = read.text },
         (address) => articleUrl(address.href, source) !== undefined)
       return { page, source, fullText: fullText ?? page.text }
     }))

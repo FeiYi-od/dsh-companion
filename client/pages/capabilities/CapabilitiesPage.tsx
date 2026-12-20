@@ -99,7 +99,6 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
           </span>
           <div>
             <h2 id="dshc-quick-title">常用设置</h2>
-            <p>顺手开关她的主动陪伴、日程与联网习惯。</p>
           </div>
           <Button variant="ghost" onClick={() => onNavigate('models')}>写作与视觉模型</Button>
         </section>
@@ -135,7 +134,6 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
             <div className="dshc-quick__doctor-header">
               <div>
                 <h2 id="dshc-quick-doctor">运行自检</h2>
-                <p>检查主人绑定、消息通道与生活引擎是否一切顺畅。</p>
               </div>
               <div className="dshc-quick__actions">
                 <Button variant="primary" disabled={busy !== undefined} onClick={() => { void run('check') }}>

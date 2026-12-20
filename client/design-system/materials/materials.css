@@ -194,6 +194,14 @@
   font-variant-numeric: inherit;
 }
 
+/* 按钮与行内提示靠玻璃填充和描边分层，避免每个控件都重新采样背景。 */
+.dshc-root {
+  --lg-control-backdrop: none;
+}
+.dshc-root .dshc-notice--inline {
+  --dshc-appearance-backdrop: none;
+}
+
 /* Glass surfaces, controls and overlays share the same fallback. */
 .dshc-root:is([data-dshc-glass='reduced'], [data-dshc-freeze-blur='true']) {
   --lg-opaque-fill: var(--dshc-fb-translucent-fill);

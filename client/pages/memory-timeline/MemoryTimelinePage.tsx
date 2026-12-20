@@ -250,7 +250,7 @@ export function MemoryTimelinePage({ api, selection, onNavigate, knowledgeApi, o
 
       {/* ── 筛选（B5 ①）：状态/类型 chips + 服务端 FTS 搜索 ───────────────── */}
       <div className="dshc-row">
-        <SearchField label="搜索时间线" value={text} onChange={setText} placeholder="搜索正文（服务端全文检索）…" loading={loading} empty={rows.length === 0 && !loading} />
+        <SearchField label="搜索时间线" value={text} onChange={setText} placeholder="搜索正文…" loading={loading} empty={rows.length === 0 && !loading} />
       </div>
       <FilterBar
         chips={[
@@ -362,7 +362,7 @@ export function MemoryTimelinePage({ api, selection, onNavigate, knowledgeApi, o
             ) : rows.length === 0 ? (
               <div className="dshc-empty" role="status">
                 <EmptyArt id="memory-timeline" />
-                {viewer === undefined ? '公共时间线暂无记忆。可在上方选择联系人或群。' : '当前筛选下暂无时间线记忆——可清空筛选或换一类看看。'}
+                {viewer === undefined ? '公共时间线暂无记忆。' : '当前筛选下暂无时间线记忆。'}
                 {hiddenPrivateCount > 0 ? (
                   <p className="dshc-tile__meta">当前范围隐藏了 {String(hiddenPrivateCount)} 条私聊记忆。</p>
                 ) : null}
@@ -416,7 +416,7 @@ export function MemoryTimelinePage({ api, selection, onNavigate, knowledgeApi, o
                   */}
                 <div className="dshc-row" style={{ padding: 'var(--dshc-s-4)' }}>
                   {nextCursor === undefined ? (
-                    <span className="dshc-read__meta">到底了——更早的经历会随着对话继续记下来。</span>
+                    <span className="dshc-read__meta">已到时间线起点。</span>
                   ) : (
                     <Button variant="secondary" size="sm" loading={loading} onClick={() => void load(false)}>
                       加载更多

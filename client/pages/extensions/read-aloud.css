@@ -1,0 +1,101 @@
+.dshc-root[data-dshc-theme=dark] .dshc-read-status {color: var(--dshc-fg-link)}
+.dshc-root[data-dshc-theme=dark] .dshc-read-status[data-playing=true] {color: var(--pv2-pg-success-ink)}
+.dshc-root .dshc-read-controls .dshc-seg {
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+.dshc-root .dshc-read-stage {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  align-items: center;
+  gap: 14px;
+  padding: clamp(12px,1.8cqi,20px);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-appearance-card-radius,var(--dshc-r-lg));
+  background: var(--lg-opaque-fill,var(--lg-surface-3));
+  box-shadow: var(--lg-specular);
+  backdrop-filter: var(--dshc-appearance-backdrop,var(--lg-blur-control));
+}
+.dshc-root .dshc-read-caption {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+  min-inline-size: 0;
+  font-size: 1.06rem;
+  font-weight: 550;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.dshc-root .dshc-read-caption .dshc-progress {gap: 6px}
+.dshc-root .dshc-read-caption .dshc-progress__head {font-size: .82rem}
+.dshc-root .dshc-read-caption .dshc-progress__track {block-size: 5px}
+.dshc-root .dshc-read-lines {
+  position: relative;
+  list-style: none;
+  min-inline-size: 0;
+  max-block-size: 9rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.dshc-root .dshc-read-lines button {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  gap: 10px;
+  align-items: baseline;
+  inline-size: 100%;
+  min-block-size: 38px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  box-sizing: border-box;
+  border-radius: var(--dshc-r-md);
+  background: transparent;
+  font: inherit;
+  font-size: .89rem;
+  line-height: 1.55;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--dshc-fg-2);
+  cursor: pointer;
+}
+.dshc-root .dshc-read-lines button span:first-child {
+  font-variant-numeric: tabular-nums;
+  font-size: .8rem;
+}
+.dshc-root .dshc-read-lines button:enabled:hover {background: var(--lg-surface-hover)}
+.dshc-root .dshc-read-lines button[aria-current] {
+  border-color: var(--lg-border-strong);
+  background: var(--dshc-st-info-bg);
+  color: var(--dshc-fg-link);
+  font-weight: 600;
+}
+.dshc-root .dshc-read-lines button:focus-visible {
+  outline: var(--dshc-focus-w) solid var(--dshc-focus-color);
+  outline-offset: -3px;
+}
+.dshc-root .dshc-read-lines button:disabled {cursor: default}
+@container (min-width: 680px) {
+  .dshc-root .dshc-read-stage:has(.dshc-read-lines) {
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    gap: clamp(18px,3cqi,40px);
+  }
+}
+@container (max-width: 540px) {
+  .dshc-root .dshc-read-controls .dshc-seg {inline-size: 100%}
+  .dshc-root .dshc-read-controls .dshc-seg__item {
+    flex: 1;
+    justify-content: center;
+    min-inline-size: 0;
+    padding-inline: 3px;
+  }
+  .dshc-root .dshc-read-controls .dshc-voice-row {
+    display: grid;
+    inline-size: 100%;
+    grid-template-columns: repeat(3,minmax(0,1fr));
+  }
+  .dshc-root .dshc-read-controls .dshc-btn {padding-inline: 4px}
+  .dshc-root .dshc-read-controls .dshc-btn:first-child {grid-column: span 2}
+  .dshc-root .dshc-read-controls .dshc-btn:last-child {grid-area: 1 / 3}
+}

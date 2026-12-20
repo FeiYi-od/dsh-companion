@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { mkdtemp, rm, utimes } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -560,6 +560,7 @@ test('workspace storage overview and raw files are served through the owner-auth
   assert.deepEqual(data.usage, guard.usage(10))
   assert.deepEqual(data.categories.map(({ id, count, bytes }) => [id, count, bytes]), [
     ['documents', 1, 8], ['novels', 1, 7], ['images', 1, 8], ['audio', 1, 9], ['video', 1, 4], ['files', 1, 5],
+    ['creations', 0, 0], ['diaries', 0, 0],
   ])
   assert.deepEqual(data.files.map(({ relativePath, previewable }) => [relativePath, previewable]), [
     ['mix/blob.bin', 'none'], ['video/clip.mp3', 'audio'], [audioPath, 'audio'],
@@ -618,6 +619,29 @@ test('workspace storage overview and raw files are served through the owner-auth
   const download = await raw(pdfPath, { download: true })
   assert.equal(download.headers.get('content-disposition'), "attachment; filename*=UTF-8''%E6%8A%A5%E5%91%8A.PDF")
   assert.equal(await download.text(), '%PDF-123')
+  // Seed read-only archive fixtures in the temporary work root. Only /read exposes the source as text.
+  for (const [category, folder, name, content] of [
+    ['creations', 'creations/小雨/游戏', '星空.html', '<script>fixture</script>'],
+    ['creations', 'creations/小雨/脚本', '统计.mjs', 'console.log(1)'],
+    ['diaries', 'diaries/小雨', '今天.md', '# 晚风'],
+  ] as const) {
+    const dir = join(policyStore.get().workDir, folder)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, name), content)
+    const path = folder + '/' + name
+    const list = await get(PANEL_ROUTES.workspaceOverview, { root: 'work', category, q: name, limit: '1' })
+    assert.equal(list.status, 200)
+    const { files } = (await list.json() as { data: typeof data }).data
+    assert.deepEqual(files.map((file) => [file.category, file.relativePath]), [[category, path]])
+    const read = await get(PANEL_ROUTES.workspaceRead, { root: 'work', path })
+    assert.equal((await read.json() as { data: { content: string } }).data.content, content)
+    const response = await raw(path, { root: 'work', download: category === 'diaries' })
+    assert.equal(response.status, 200)
+    if (category === 'creations') assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+    assert.match(response.headers.get('content-disposition') ?? '', /^attachment;/u)
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+    assert.equal(await response.text(), content)
+  }
   for (const ext of ['svg', 'html', 'htm', 'xhtml', 'xml', 'js', 'mjs']) {
     const path = 'files/active.' + ext
     assert.ok(guard.writeFile({ root: 'download', relativePath: path, content: '<script>fixture</script>' }).ok)

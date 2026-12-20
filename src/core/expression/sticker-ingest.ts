@@ -56,7 +56,8 @@ export type StickerRemoteFetcherPort = (url: string) => Promise<StickerRemoteByt
 
 export interface StickerTempCleanerPort {
   resolvePortFilePath(relativePath: string): string
-  removeTempFile(relativePath: string): Promise<void> | void
+  /** 返回 false 表示原图已变化或无法安全清理。 */
+  removeTempFile(relativePath: string, bytes: Uint8Array): Promise<boolean | void> | boolean | void
   markAssetCleaned?(relativePath: string, logicalStickerId?: string): Promise<void> | void
 }
 
@@ -152,23 +153,27 @@ function uniquePlatforms(platforms: readonly NativeStickerPlatform[]): readonly 
   return [...new Set(platforms)]
 }
 
+function hasRemoteBinding(binding: PlatformStickerBinding): boolean {
+  return binding.syncState === 'synced' && binding.remoteEmojiId.trim() !== ''
+}
+
 /** 创建原生表情包入库、双端同步与安全发送编排器。 */
 export function createStickerIngestCoordinator(deps: StickerIngestCoordinatorDeps) {
   const now = deps.now ?? (() => Date.now())
   const chatCooldownMs = deps.chatCooldownMs ?? DEFAULT_CHAT_COOLDOWN_MS
   const repeatCooldownMs = deps.repeatCooldownMs ?? DEFAULT_REPEAT_COOLDOWN_MS
   const busyChats = new Set<string>()
+  const ingests = new Map<string, Promise<StickerIngestResult>>()
 
   const cleanupImportTempFile = async (
-    purpose: 'sticker_import' | 'share_asset',
-    tempRelativePath: string | undefined,
-    logicalId: string | undefined,
-    forceForRejected = false,
+    input: StickerIngestInput,
+    logicalId?: string,
   ): Promise<boolean> => {
-    if (purpose !== 'sticker_import') return false
+    const { purpose, tempRelativePath } = input
+    if (purpose !== 'sticker_import' || !deps.policy().deleteStickerImportAfterSync) return false
     if (tempRelativePath === undefined || tempRelativePath === '') return false
-    if (!forceForRejected && !deps.policy().deleteStickerImportAfterSync) return false
-    await deps.tempCleaner.removeTempFile(tempRelativePath)
+    const removed = await deps.tempCleaner.removeTempFile(tempRelativePath, input.bytes)
+    if (removed === false) return false
     await deps.tempCleaner.markAssetCleaned?.(tempRelativePath, logicalId)
     return true
   }
@@ -201,7 +206,7 @@ export function createStickerIngestCoordinator(deps: StickerIngestCoordinatorDep
     const accountId = port?.accountId() ?? ''
     const existing = deps.index.get(logicalId)
     const alreadySynced = existing?.bindings.some(
-      (b) => b.platform === platform && b.syncState === 'synced' && (accountId === '' || b.accountId === accountId),
+      (b) => b.platform === platform && hasRemoteBinding(b) && (accountId === '' || b.accountId === accountId),
     )
     if (alreadySynced) return
 
@@ -223,7 +228,7 @@ export function createStickerIngestCoordinator(deps: StickerIngestCoordinatorDep
       desc: shortDesc,
     })
 
-    if (addRes.ok) {
+    if (addRes.ok && addRes.remoteEmojiId.trim() !== '') {
       deps.index.upsertBinding({
         logicalId,
         platform,
@@ -233,6 +238,12 @@ export function createStickerIngestCoordinator(deps: StickerIngestCoordinatorDep
         ...(addRes.url === undefined ? {} : { remoteUrl: addRes.url }),
         syncState: 'synced',
       })
+      // 离线时账号未知。重新导入成功后移除占位，避免上线补同步再次上传。
+      if (accountId !== '' && existing?.bindings.some(
+        (b) => b.platform === platform && b.accountId === '' && b.syncState === 'pending_sync',
+      )) {
+        deps.index.removeBinding(logicalId, platform, '')
+      }
     } else {
       deps.index.upsertBinding({
         logicalId,
@@ -240,78 +251,98 @@ export function createStickerIngestCoordinator(deps: StickerIngestCoordinatorDep
         accountId,
         remoteEmojiId: '',
         syncState: 'failed',
-        lastError: addRes.reason,
+        lastError: addRes.ok ? '平台未返回有效的表情 ID' : addRes.reason,
       })
+    }
+  }
+
+  async function ingestOne(input: StickerIngestInput, md5: string): Promise<StickerIngestResult> {
+    let filePathForPort = `sticker-${md5.slice(0, 12)}.${input.ext}`
+    if (input.tempRelativePath) {
+      try {
+        filePathForPort = deps.tempCleaner.resolvePortFilePath(input.tempRelativePath)
+      } catch {
+        return { ok: false, cleanedTempFile: false, reason: '无法安全访问下载区原图' }
+      }
+    }
+    const existing = deps.index.findByMd5(md5)
+    let reusedExisting = false
+    let logicalId: string
+    let shortDesc: string
+
+    if (existing !== undefined) {
+      reusedExisting = true
+      logicalId = existing.sticker.logicalId
+      shortDesc = existing.sticker.shortDesc
+    } else {
+      const draft = await deps.tagger.tagImage({
+        bytes: input.bytes,
+        mime: input.mime,
+        ...(input.hintText === undefined ? {} : { hintText: input.hintText }),
+        ...(input.fileName === undefined ? {} : { fileName: input.fileName }),
+      })
+
+      if (draft.personaFit < MIN_STICKER_PERSONA_FIT) {
+        // 兼容拒收时丢弃临时素材的行为，同样尊重保留原图的开关。
+        const cleaned = await cleanupImportTempFile(input)
+        return {
+          ok: false,
+          rejected: true,
+          cleanedTempFile: cleaned,
+          reason: `人设契合度过低（${draft.personaFit.toFixed(2)} < ${String(MIN_STICKER_PERSONA_FIT)}），已拒绝收录`,
+        }
+      }
+
+      const record = deps.index.upsertLogicalSticker({
+        contentMd5: md5,
+        literal: draft.literal,
+        shortDesc: draft.shortDesc,
+        emotions: draft.emotions,
+        intents: draft.intents,
+        scenes: draft.scenes,
+        avoidWhen: draft.avoidWhen,
+        aggression: draft.aggression,
+        personaFit: draft.personaFit,
+        source: input.source,
+        ...(input.sourceUrl === undefined ? {} : { sourceUrl: input.sourceUrl }),
+      })
+      logicalId = record.logicalId
+      shortDesc = record.shortDesc
+    }
+
+    const targets = resolveTargetPlatforms(input.targetPlatforms)
+    for (const platform of targets) {
+      await syncSinglePlatformToPort(logicalId, shortDesc, md5, input.ext, input.bytes, platform, filePathForPort)
+    }
+
+    const bindings = deps.index.get(logicalId)?.bindings ?? []
+    const confirmed = bindings.some(
+      (b) => targets.includes(b.platform) && hasRemoteBinding(b) &&
+        b.accountId === (deps.getPort(b.platform)?.accountId() ?? ''),
+    )
+    const cleanedTempFile = confirmed && (await cleanupImportTempFile(input, logicalId))
+
+    return {
+      ok: true,
+      logicalId,
+      contentMd5: md5,
+      reusedExisting,
+      cleanedTempFile,
+      bindings,
     }
   }
 
   return {
     async ingestImage(input: StickerIngestInput): Promise<StickerIngestResult> {
       const md5 = createHash('md5').update(input.bytes).digest('hex')
-      const existing = deps.index.findByMd5(md5)
-      let reusedExisting = false
-      let logicalId: string
-      let shortDesc: string
-
-      if (existing !== undefined) {
-        reusedExisting = true
-        logicalId = existing.sticker.logicalId
-        shortDesc = existing.sticker.shortDesc
-      } else {
-        const draft = await deps.tagger.tagImage({
-          bytes: input.bytes,
-          mime: input.mime,
-          ...(input.hintText === undefined ? {} : { hintText: input.hintText }),
-          ...(input.fileName === undefined ? {} : { fileName: input.fileName }),
-        })
-
-        if (draft.personaFit < MIN_STICKER_PERSONA_FIT) {
-          const cleaned = await cleanupImportTempFile(input.purpose, input.tempRelativePath, undefined, true)
-          return {
-            ok: false,
-            rejected: true,
-            cleanedTempFile: cleaned,
-            reason: `人设契合度过低（${draft.personaFit.toFixed(2)} < ${String(MIN_STICKER_PERSONA_FIT)}），已拒绝收录`,
-          }
-        }
-
-        const record = deps.index.upsertLogicalSticker({
-          contentMd5: md5,
-          literal: draft.literal,
-          shortDesc: draft.shortDesc,
-          emotions: draft.emotions,
-          intents: draft.intents,
-          scenes: draft.scenes,
-          avoidWhen: draft.avoidWhen,
-          aggression: draft.aggression,
-          personaFit: draft.personaFit,
-          source: input.source,
-          ...(input.sourceUrl === undefined ? {} : { sourceUrl: input.sourceUrl }),
-        })
-        logicalId = record.logicalId
-        shortDesc = record.shortDesc
-      }
-
-      const filePathForPort =
-        input.tempRelativePath !== undefined && input.tempRelativePath !== ''
-          ? deps.tempCleaner.resolvePortFilePath(input.tempRelativePath)
-          : `sticker-${md5.slice(0, 12)}.${input.ext}`
-
-      const targets = resolveTargetPlatforms(input.targetPlatforms)
-      for (const platform of targets) {
-        await syncSinglePlatformToPort(logicalId, shortDesc, md5, input.ext, input.bytes, platform, filePathForPort)
-      }
-
-      const cleanedTempFile = await cleanupImportTempFile(input.purpose, input.tempRelativePath, logicalId)
-      const latest = deps.index.get(logicalId)
-
-      return {
-        ok: true,
-        logicalId,
-        contentMd5: md5,
-        reusedExisting,
-        cleanedTempFile,
-        bindings: latest?.bindings ?? [],
+      // 仅串行处理同一内容。每次仍按自己的用途、目标平台和临时路径处理。
+      const run = () => ingestOne(input, md5)
+      const task = (ingests.get(md5) ?? Promise.resolve()).then(run, run)
+      ingests.set(md5, task)
+      try {
+        return await task
+      } finally {
+        if (ingests.get(md5) === task) ingests.delete(md5)
       }
     },
 

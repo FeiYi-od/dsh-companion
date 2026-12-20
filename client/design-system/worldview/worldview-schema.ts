@@ -428,10 +428,10 @@ export interface WorldBridge {
  * 做成跨题材通用即可。"
  */
 export type PlaceCategory =
-  | 'home' // 居所：市区公寓 / 宗门竹庐 / 客栈客房 / 胶囊公寓
-  | 'workplace' // 职责地：工作室 / 炼丹房 / 冒险者公会 / 衙门书房
-  | 'food_shop' // 补给市集：餐饮与书店 / 坊市酒楼 / 灵草摊
-  | 'outdoor_third' // 散心秘境：河畔步道 / 后山剑崖 / 霓虹天台
+  | 'home' // 居所：示例居所二楼 / 宗门竹庐 / 客栈客房 / 胶囊公寓
+  | 'workplace' // 职责地：博物馆修复室 / 炼丹房 / 冒险者公会 / 衙门书房
+  | 'food_shop' // 补给市集：点心铺与旧书摊 / 坊市酒楼 / 灵草摊
+  | 'outdoor_third' // 散心秘境：水乡长堤 / 后山剑崖 / 霓虹天台
 
 export type PlaceStatus = 'normal' | 'closed' | 'renovating'
 

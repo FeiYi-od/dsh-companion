@@ -60,7 +60,7 @@ export type WorkspaceListResult =
   | { readonly ok: false; readonly reason: string }
 
 export type WorkspaceReadTextResult =
-  | { readonly ok: true; readonly content: string; readonly bytes: number; readonly truncated: boolean }
+  | { readonly ok: true; readonly content: string; readonly bytes: number; readonly truncated: boolean; readonly nextOffset?: number }
   | { readonly ok: false; readonly reason: string }
 
 export interface WorkspaceOverviewOptions {
@@ -79,6 +79,7 @@ export interface WorkspaceOverviewFile extends Omit<WorkspaceFileEntry, 'kind'> 
 }
 
 export interface WorkspaceOverview {
+  readonly archive?: { readonly pending: number; readonly issue?: string }
   readonly policy: WorkspaceStoragePolicy
   readonly usage: WorkspaceStorageUsage
   readonly categories: readonly { readonly id: WorkspaceFileCategory; readonly label: string; readonly count: number; readonly bytes: number }[]
@@ -158,6 +159,7 @@ export interface RecordAuditInput {
   readonly at?: number
 }
 
+type Visibility = (root: WorkspaceRootKind, path: string) => boolean
 export interface WorkspaceFsGuard {
   resolveSafePath(root: WorkspaceRootKind, relativePath: string): SafePathResult
   ensureRoots(): void
@@ -165,8 +167,9 @@ export interface WorkspaceFsGuard {
   overview(options?: WorkspaceOverviewOptions): WorkspaceOverview
   openFile(root: WorkspaceRootKind, relativePath: string): Promise<WorkspaceOpenFileResult>
   assertQuota(additionalBytes: number): QuotaCheckResult
-  list(root: WorkspaceRootKind, relativeDir?: string, limit?: number): WorkspaceListResult
-  readText(root: WorkspaceRootKind, relativePath: string, maxBytes?: number): Promise<WorkspaceReadTextResult>
+  list(root: WorkspaceRootKind, relativeDir?: string, limit?: number, visible?: Visibility): WorkspaceListResult
+  find(query: string, limit?: number, visible?: Visibility): readonly WorkspaceFileEntry[]
+  readText(root: WorkspaceRootKind, relativePath: string, maxBytes?: number, offsetBytes?: number, visible?: Visibility): Promise<WorkspaceReadTextResult>
   writeFile(input: WorkspaceWriteInput): WorkspaceWriteResult
   rename(root: WorkspaceRootKind, fromRel: string, toRel: string): WorkspaceRenameResult
   remove(root: WorkspaceRootKind, relativePath: string, reason?: string): WorkspaceRemoveResult
@@ -242,11 +245,11 @@ function normalizeRelPosix(raw: string): string {
     .join('/')
 }
 
-function writeBytesAtomic(filePath: string, bytes: Uint8Array): void {
+export function writeBytesAtomic(filePath: string, bytes: Uint8Array): void {
   mkdirSync(dirname(filePath), { recursive: true })
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${randomBytes(4).toString('hex')}.tmp`
   try {
-    writeFileSync(tmpPath, bytes)
+    writeFileSync(tmpPath, bytes, { flag: 'wx', mode: 0o600 })
     renameSync(tmpPath, filePath)
   } catch (error) {
     try {
@@ -382,6 +385,9 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
         if (st.isSymbolicLink()) {
           try {
             const realCur = realpathSync(cur)
+            if (managed(root, normalizedRel) || managed(root, normalizeRelPosix(relative(rootReal, realCur)))) {
+              return { ok: false, reason: '归档目录禁止通过符号链接访问' }
+            }
             if (!isInsideRoot(realCur, rootReal)) {
               return { ok: false, reason: `检测到符号链接越界，已拒绝访问：${normalizedRel}` }
             }
@@ -486,6 +492,22 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
     return total
   }
 
+  function matches(entry: Omit<WorkspaceFileEntry, 'kind'>, query: string): boolean {
+    const alias = entry.root !== 'work' ? '' : entry.relativePath.startsWith('diaries/') ? '日记'
+      : entry.relativePath.startsWith('creations/') ? '自主创作 作品' : ''
+    const key = [entry.relativePath, alias, entry.note].join(' ').toLowerCase()
+    return query.toLowerCase().trim().split(/\s+/u).every(term => key.includes(term))
+  }
+
+  function find(query: string, limit = 30, visible?: Visibility): readonly WorkspaceFileEntry[] {
+    const files: WorkspaceFileEntry[] = []
+    const meta = activeAssetMetaMap()
+    for (const root of ['work', 'download'] as const) scanRootFiles(root, rootDirFor(root), meta, files)
+    return files.filter(entry => (!visible || visible(entry.root, entry.relativePath)) && matches(entry, query))
+      .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt) || b.relativePath.localeCompare(a.relativePath))
+      .slice(0, Number.isFinite(limit) ? Math.min(200, Math.max(1, Math.floor(limit))) : 30)
+  }
+
   function usage(topN = 10): WorkspaceStorageUsage {
     const policy = deps.getPolicy()
     const metaMap = activeAssetMetaMap()
@@ -529,9 +551,10 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
     const policy = deps.getPolicy()
     const metaMap = activeAssetMetaMap()
     const scanned: WorkspaceFileEntry[] = []
-    // Give both roots a share of the catalog budget even when one is very large.
+    // Keep download scans bounded. Work archives must remain searchable even
+    // when more than 1,000 entries have accumulated across years and projects.
     const downloadBudget = { remaining: 1000, truncated: false }
-    const workBudget = { remaining: 1000, truncated: false }
+    const workBudget = { remaining: Infinity, truncated: false }
     const downloadBytes = scanRootFiles('download', resolve(policy.downloadDir), metaMap, scanned, downloadBudget)
     const workBytes = scanRootFiles('work', resolve(policy.workDir), metaMap, scanned, workBudget)
     const scanTruncated = downloadBudget.truncated || workBudget.truncated
@@ -546,12 +569,13 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
       const type = workspaceFileType(ext)
       const slash = entry.relativePath.indexOf('/')
       const prefixed = slash < 0 ? undefined : byCategory.get(entry.relativePath.slice(0, slash))
-      const category = prefixed ?? byCategory.get(type.category)!
+      const archiveFolder = prefixed?.id === 'creations' || prefixed?.id === 'diaries'
+      const category = (archiveFolder && entry.root !== 'work' ? undefined : prefixed) ?? byCategory.get(type.category)!
       category.count += 1
       category.bytes += entry.bytes
       if (options.root !== undefined && options.root !== 'all' && entry.root !== options.root) continue
       if (options.category !== undefined && options.category !== category.id) continue
-      if (!entry.relativePath.toLowerCase().includes(q)) continue
+      if (q && !matches(entry, q)) continue
       files.push({ ...entry, name, ext, category: category.id, mimeType: type.mimeType, previewable: type.previewable })
     }
     const limit = options.limit !== undefined && Number.isFinite(options.limit)
@@ -598,9 +622,10 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
     return { ok: true, usage: current }
   }
 
-  function list(root: WorkspaceRootKind, relativeDir = '', limit = 200): WorkspaceListResult {
+  function list(root: WorkspaceRootKind, relativeDir = '', limit = 200, visible?: Visibility): WorkspaceListResult {
     const resolved = resolveSafePath(root, relativeDir)
     if (!resolved.ok) return resolved
+    if (visible && !visible(root, resolved.relativePath)) return { ok: false, reason: '该归档不属于当前角色或世界' }
 
     if (!existsSync(resolved.fullPath)) {
       if (resolved.relativePath === '') return { ok: true, entries: [] }
@@ -620,6 +645,7 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
       const full = join(resolved.fullPath, entry.name)
       const rel = resolved.relativePath === '' ? entry.name : `${resolved.relativePath}/${entry.name}`
       try {
+        if (visible && !visible(root, rel)) continue
         const childStat = statSync(full)
         const isDir = entry.isDirectory()
         const meta = isDir ? undefined : metaMap.get(`${root}:${rel}`)
@@ -646,9 +672,10 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
     return { ok: true, entries: items.slice(0, maxItems) }
   }
 
-  async function readText(root: WorkspaceRootKind, relativePath: string, maxBytes = 256 * 1024): Promise<WorkspaceReadTextResult> {
+  async function readText(root: WorkspaceRootKind, relativePath: string, maxBytes = 256 * 1024, offsetBytes = 0, visible?: Visibility): Promise<WorkspaceReadTextResult> {
     const resolved = resolveSafePath(root, relativePath)
     if (!resolved.ok) return resolved
+    if (visible && !visible(root, resolved.relativePath)) return { ok: false, reason: '该归档不属于当前角色或世界' }
     if (resolved.relativePath === '') {
       return { ok: false, reason: '请指定要读取的文件相对路径' }
     }
@@ -662,16 +689,19 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
 
     const extension = extname(resolved.relativePath).toLowerCase()
     const isDocument = extension === '.pdf' || extension === '.docx'
+    if (!Number.isSafeInteger(offsetBytes) || offsetBytes < 0 || offsetBytes > st.size || (isDocument && offsetBytes !== 0)) {
+      return { ok: false, reason: '请使用上次读取返回的 nextOffset 续读 UTF-8 文本' }
+    }
     if (isDocument && st.size > MAX_INPUT_BYTES) return { ok: false, reason: '超过 32 MiB 上限' }
 
     const cap = Number.isFinite(maxBytes) ? Math.max(1, Math.min(MAX_INPUT_BYTES, Math.floor(maxBytes))) : 256 * 1024
-    const toRead = isDocument ? st.size : Math.min(st.size, cap)
+    const toRead = isDocument ? st.size : Math.min(st.size - offsetBytes, cap)
     const buf = Buffer.allocUnsafe(toRead)
     let offset = 0
     const fd = openSync(resolved.fullPath, 'r')
     try {
       while (offset < toRead) {
-        const readLen = readSync(fd, buf, offset, toRead - offset, offset)
+        const readLen = readSync(fd, buf, offset, toRead - offset, offsetBytes + offset)
         if (readLen === 0) break
         offset += readLen
       }
@@ -689,9 +719,21 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
       return { ok: true, content: result.text, bytes: st.size, truncated: result.truncated }
     }
 
-    const truncated = st.size > cap
+    const truncated = st.size > offsetBytes + offset
     const content = decodeChatText(bytes, truncated)
     if (content === undefined) return { ok: false, reason: '无法读取文本编码或不支持此文件格式' }
+    // A UTF-8 stream decoder buffers any incomplete final character. Resume at
+    // that character, counting any leading BOM only on the very first page.
+    if (offsetBytes || truncated) {
+      try {
+        const decoded = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: truncated })
+        const nextOffset = offsetBytes + Buffer.byteLength(decoded)
+        if (truncated && nextOffset === offsetBytes) return { ok: false, reason: '请增大 maxBytes，至少容纳一个完整字符' }
+        return { ok: true, content: offsetBytes ? decoded : content, bytes: st.size, truncated, ...(truncated ? { nextOffset } : {}) }
+      } catch {
+        if (offsetBytes) return { ok: false, reason: '续读位置不是有效的 UTF-8 文本边界' }
+      }
+    }
     return { ok: true, content, bytes: st.size, truncated }
   }
 
@@ -899,6 +941,11 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
     return [...memoryAudits].sort((a, b) => b.at - a.at || b.id - a.id).slice(0, cap)
   }
 
+  function managed(root: WorkspaceRootKind, path: string): boolean {
+    return root === 'work' && /^(?:creations|diaries)(?:\/|$)/iu.test(path)
+  }
+  const protectedFile = { ok: false, reason: '自主创作和日记为只读归档，请另存副本编辑' } as const
+
   function writeFile(input: WorkspaceWriteInput): WorkspaceWriteResult {
     const resolved = resolveSafePath(input.root, input.relativePath)
     if (!resolved.ok) {
@@ -917,6 +964,7 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
       return { ok: false, reason }
     }
 
+    if (managed(input.root, resolved.relativePath)) return protectedFile
     let existingBytes = 0
     if (existsSync(resolved.fullPath)) {
       const st = lstatSync(resolved.fullPath)
@@ -999,6 +1047,7 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
       recordAudit({ action: 'rename', root, target: `${fromRel} -> ${toRel}`, outcome: 'denied', detail: toResolved.reason })
       return toResolved
     }
+    if (managed(root, fromResolved.relativePath) || managed(root, toResolved.relativePath)) return protectedFile
     if (fromResolved.relativePath === '' || toResolved.relativePath === '') {
       const reason = '重命名源路径与目标路径均不能为空'
       recordAudit({ action: 'rename', root, target: `${fromRel} -> ${toRel}`, outcome: 'denied', detail: reason })
@@ -1091,6 +1140,7 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
       return { ok: false, reason: msg }
     }
 
+    if (managed(root, resolved.relativePath)) return protectedFile
     const freedBytes = computeBytesRecursive(resolved.fullPath)
     rmSync(resolved.fullPath, { recursive: true, force: false })
 
@@ -1140,6 +1190,7 @@ export function createWorkspaceFsGuard(deps: WorkspaceFsGuardDeps): WorkspaceFsG
     openFile,
     assertQuota,
     list,
+    find,
     readText,
     writeFile,
     rename,

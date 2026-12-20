@@ -41,7 +41,7 @@ function forwardHeaders(input: IncomingHttpHeaders): IncomingHttpHeaders {
 }
 
 /** Authenticated loopback-only proxy. Chromium never resolves or connects to a page origin directly. */
-export async function createBrowserNetwork(upstream: () => string) {
+export async function createBrowserNetwork(upstream: () => string | Promise<string>, official?: (url:URL)=>boolean) {
   const username = 'companion'
   const password = randomBytes(32).toString('hex')
   const expectedAuth = Buffer.from('Basic ' + Buffer.from(username + ':' + password).toString('base64'))
@@ -64,9 +64,19 @@ export async function createBrowserNetwork(upstream: () => string) {
 
   async function dial(target: URL, port: number, signal: AbortSignal): Promise<Socket> {
     signal.throwIfAborted()
+    const proxy = parsePublicProxy(await upstream())
+    signal.throwIfAborted()
+    if(official){
+      if(port!==443||!official(target))throw Error('不属于本站')
+      // 仅固定官网浏览器允许代理解析站点域名。普通网页工具继续校验并固定公网 IP。
+      if(proxy){
+        const peer=await proxySocket(proxy,{domain:hostname(target)},port,signal)
+        track(peer)
+        return peer
+      }
+    }
     const address = await browserAddress(target)
     signal.throwIfAborted()
-    const proxy = parsePublicProxy(upstream())
     // Use the checked address for both direct and upstream CONNECT paths.
     const socket = proxy ? await proxySocket(proxy, address, port, signal)
       : connect({ host: address.address, family: address.family, port })

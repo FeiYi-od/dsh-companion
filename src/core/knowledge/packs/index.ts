@@ -8,6 +8,7 @@
 
 import type { LorePack } from '../lore-pack.ts'
 import { PACK_ANCIENT_ALLUSIONS } from './ancient-allusions.ts'
+import { PACK_JIANGNAN_CULTURE } from './jiangnan-culture.ts'
 import { PACK_MODERN_DAILY } from './modern-daily.ts'
 import { PACK_SCIFI_TECH } from './scifi-tech.ts'
 import { PACK_WESTERN_MAGIC } from './western-magic.ts'
@@ -16,6 +17,7 @@ import { PACK_XIANXIA_SYSTEM } from './xianxia-system.ts'
 /** 静态常识包（内置、随代码发布）。 */
 export const LORE_PACK_REGISTRY: Readonly<Record<string, LorePack>> = {
   pack_ancient_allusions: PACK_ANCIENT_ALLUSIONS,
+  pack_jiangnan_culture: PACK_JIANGNAN_CULTURE,
   pack_xianxia_system: PACK_XIANXIA_SYSTEM,
   pack_western_magic: PACK_WESTERN_MAGIC,
   pack_scifi_tech: PACK_SCIFI_TECH,
@@ -30,7 +32,18 @@ export function lorePackOf(id: string): LorePack | undefined {
 /**
  * 按题材能挂哪些包。
  *
- * 优先匹配世界 ID；其次匹配题材；未指定两者的包通用。
+ * ## worldId 优先（2026-11-09）
+ *
+ * 原来这里只按 `genre` 匹配，而 `genre: undefined` 被当成"对所有题材开放"。
+ * 结果 `pack_jiangnan_culture`（水乡老城的水桥台门）会挂到任何世界 ——
+ * 换成 `deepseek-harbor` 之后，她还在念"乌篷船是以舟为车"。
+ *
+ * 现在三档：
+ * ```
+ * 有 worldId  只给那个世界（江南文化 → sample-oldtown）
+ * 有 genre    只给那个题材（古风 → ancient，赛博 → scifi）
+ * 都没有      真·通用（目前没有这种包）
+ * ```
  */
 export function lorePacksForGenre(genre: string, worldId?: string): readonly LorePack[] {
   return Object.values(LORE_PACK_REGISTRY).filter((pack) => {

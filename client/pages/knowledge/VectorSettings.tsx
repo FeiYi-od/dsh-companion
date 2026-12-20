@@ -106,11 +106,11 @@ export function VectorSettings(): JSX.Element {
       subtitle={!loaded ? '读取中…' : config.enabled ? '配置为启用' : '配置为关闭'}
     >
       <Notice kind="info" variant="inline">
-        这里配置本地 Ollama 向量服务。知识库当前使用标题与关键词检索。
+        知识库当前使用标题与关键词检索。
       </Notice>
 
       <div className="dshc-form-grid dshc-field--bounded">
-        <Field label="Ollama 地址" hint={`默认 ${PRESET_BASE_URL}`}>
+        <Field label="Ollama 地址">
           {({ inputId }) => (
             <Input
               id={inputId}

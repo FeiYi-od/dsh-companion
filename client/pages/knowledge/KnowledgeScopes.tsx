@@ -20,7 +20,7 @@ export function KnowledgeScopes({ choices, docs, save, onSaved, loading, error }
     <Panel title="会话范围" variant="glass">
       {error === null ? null : <Notice kind="danger">{error}</Notice>}
       {loading ? <p role="status">正在读取会话…</p> : null}
-      {uniqueChoices.length === 0 && !loading && error === null ? <p>在 DSH 或接入平台发一条消息后，这里会列出该会话。</p> : null}
+      {uniqueChoices.length === 0 && !loading && error === null ? <p>暂无会话。收到 DSH 或接入平台的消息后自动列出。</p> : null}
       {uniqueChoices.length === 0 ? null : (
         <Field label="会话">
           {({ inputId }) => (
@@ -82,7 +82,7 @@ function ScopeRuleForm({
         <fieldset className="dshc-kb-form" disabled={saving}>
           <legend>参与检索的资料</legend>
           {availableIds.length !== docIds.length ? <Notice kind="warn">部分已选资料不存在，重新保存时会移除这些选项。</Notice> : null}
-          {docs.length === 0 ? <p>请先导入资料。</p> : docs.map(({ docId, title, enabled }) => (
+          {docs.length === 0 ? <p>暂无可选资料。</p> : docs.map(({ docId, title, enabled }) => (
             <label key={docId}>
               <input type="checkbox" checked={docIds.includes(docId)} onChange={(event) => {
                 const checked = event.target.checked

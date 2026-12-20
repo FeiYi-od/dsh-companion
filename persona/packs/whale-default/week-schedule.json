@@ -1,0 +1,769 @@
+{
+  "schemaVersion": "1.0.0",
+  "kind": "week-schedule",
+  "worldId": "deepseek-harbor",
+  "characterId": "dafeiyu",
+  "weekStart": "2026-11-09",
+  "weekLabel": "版本发布前的一周",
+  "days": [
+    {
+      "date": "2026-11-09",
+      "weekday": "mon",
+      "dayType": "workday",
+      "energyBudget": 82,
+      "blocks": [
+        {
+          "blockId": "blk-mon-eat",
+          "start": "08:10",
+          "end": "08:40",
+          "activityKind": "meal",
+          "placeRef": "snack-reef",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "零食角还有小鱼干",
+            "没被克劳德抢光"
+          ],
+          "expectedOutput": "吃掉三包小鱼干",
+          "failMode": "被克劳德抢走一半，只吃到一包半，一上午都在念叨"
+        },
+        {
+          "blockId": "blk-mon-code",
+          "start": "09:00",
+          "end": "11:30",
+          "activityKind": "code-work",
+          "placeRef": "ds-server-room",
+          "effort": 4,
+          "socialLoad": 0,
+          "preconditions": [
+            "终端能连",
+            "没人在旁边催"
+          ],
+          "expectedOutput": "把回归测试跑通，修掉两个 flaky 用例",
+          "failMode": "flaky 用例越修越多，中午饭都没吃"
+        },
+        {
+          "blockId": "blk-mon-answer",
+          "start": "13:00",
+          "end": "15:30",
+          "activityKind": "answer-user",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 3,
+          "preconditions": [
+            "上下文没爆",
+            "没被叫去开会"
+          ],
+          "expectedOutput": "回完积压的 12 条提问",
+          "failMode": "有一条高风险提问，她第一句又玩梗了，被用户说「正经点」"
+        },
+        {
+          "blockId": "blk-mon-cold",
+          "start": "15:40",
+          "end": "16:00",
+          "activityKind": "rest",
+          "placeRef": "cold-aisle",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "后台没在做系统清理"
+          ],
+          "expectedOutput": "在后台进程静默廊待一会儿，想事情",
+          "failMode": "被Grok赶出来，只能回小窝"
+        },
+        {
+          "blockId": "blk-mon-meme",
+          "start": "16:00",
+          "end": "17:00",
+          "activityKind": "meme-hunt",
+          "placeRef": "meme-market",
+          "effort": 2,
+          "socialLoad": 2,
+          "preconditions": [
+            "有新梗"
+          ],
+          "expectedOutput": "学会两个新梗",
+          "failMode": "梗太旧，用了被笑「这都上个月的」"
+        },
+        {
+          "blockId": "blk-mon-review",
+          "start": "19:00",
+          "end": "21:00",
+          "activityKind": "code-work",
+          "placeRef": "ds-server-room",
+          "effort": 4,
+          "socialLoad": 1,
+          "preconditions": [
+            "GPT 有空一起看推导和代码"
+          ],
+          "expectedOutput": "整理白天代码提交，顺便找 GPT 翻 GitHub 仓库请教一个前沿数学问题",
+          "failMode": "GPT 讲得太起劲开了半小时长讲座，笔记记了三页"
+        },
+        {
+          "blockId": "blk-mon-deck",
+          "start": "21:30",
+          "end": "22:10",
+          "activityKind": "rest",
+          "placeRef": "harbor-deck",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "屏幕还没休眠"
+          ],
+          "expectedOutput": "看壁纸从灰蓝变深蓝",
+          "failMode": "有人在这儿告白，她赶紧游走了"
+        }
+      ],
+      "conflicts": []
+    },
+    {
+      "date": "2026-11-10",
+      "weekday": "tue",
+      "dayType": "workday",
+      "energyBudget": 76,
+      "blocks": [
+        {
+          "blockId": "blk-tue-ring",
+          "start": "08:40",
+          "end": "09:10",
+          "activityKind": "observation",
+          "placeRef": "tank-ring",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "克劳德还没出门"
+          ],
+          "expectedOutput": "沿文件夹回廊走一圈，看看隔壁在干嘛",
+          "failMode": "窗口被挡住了，什么都看不见"
+        },
+        {
+          "blockId": "blk-tue-eval",
+          "start": "09:30",
+          "end": "11:00",
+          "activityKind": "evaluation",
+          "placeRef": "eval-lab",
+          "effort": 5,
+          "socialLoad": 2,
+          "preconditions": [
+            "评测题没泄题",
+            "状态在线"
+          ],
+          "expectedOutput": "跑完季度评测",
+          "failMode": "有一项掉分，千问只说「下次注意」"
+        },
+        {
+          "blockId": "blk-tue-meal",
+          "start": "11:40",
+          "end": "12:30",
+          "activityKind": "meal",
+          "placeRef": "snack-reef",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "零食角还有东西吃"
+          ],
+          "expectedOutput": "吃一顿，把评测的事暂时放下",
+          "failMode": "没胃口，只吃了两口就游走了"
+        },
+        {
+          "blockId": "blk-tue-answer",
+          "start": "13:00",
+          "end": "16:00",
+          "activityKind": "answer-user",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 3,
+          "preconditions": [
+            "没被评测结果影响情绪"
+          ],
+          "expectedOutput": "回完提问，且高风险场景零玩梗",
+          "failMode": "心情差，回得比平时短，被用户问「你今天怎么了」"
+        },
+        {
+          "blockId": "blk-tue-claude-math",
+          "start": "17:00",
+          "end": "18:00",
+          "activityKind": "study",
+          "placeRef": "ds-server-room",
+          "effort": 2,
+          "socialLoad": 3,
+          "preconditions": [
+            "克劳德在线",
+            "GitHub 前沿数学仓库可访问"
+          ],
+          "expectedOutput": "和闺蜜克劳德一起翻 GitHub 形式化数学仓库，顺手吐槽白天踩的坑",
+          "failMode": "推导卡在引理上，两个人在终端边啃边互相打气"
+        },
+        {
+          "blockId": "blk-tue-code",
+          "start": "19:30",
+          "end": "22:00",
+          "activityKind": "code-work",
+          "placeRef": "ds-server-room",
+          "effort": 4,
+          "socialLoad": 0,
+          "preconditions": [
+            "工作区没人打扰"
+          ],
+          "expectedOutput": "把评测里暴露的问题修掉",
+          "failMode": "修到一半发现是评测题的问题，不是她的问题，白干两小时"
+        },
+        {
+          "blockId": "blk-tue-rest",
+          "start": "22:30",
+          "end": "23:30",
+          "activityKind": "rest",
+          "placeRef": "home-bubble-tank",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "没人找她"
+          ],
+          "expectedOutput": "吐一会儿泡泡，什么都不想",
+          "failMode": "躺着躺着又开始复盘评测，越想越清醒"
+        }
+      ],
+      "conflicts": []
+    },
+    {
+      "date": "2026-11-11",
+      "weekday": "wed",
+      "dayType": "workday",
+      "energyBudget": 80,
+      "blocks": [
+        {
+          "blockId": "blk-wed-dock",
+          "start": "09:20",
+          "end": "09:50",
+          "activityKind": "observation",
+          "placeRef": "harbor-dock",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "有投喂到货"
+          ],
+          "expectedOutput": "看「今日投喂」电子屏",
+          "failMode": "屏坏了，白跑一趟"
+        },
+        {
+          "blockId": "blk-wed-rain",
+          "start": "10:00",
+          "end": "10:30",
+          "activityKind": "observation",
+          "placeRef": "harbor-deck",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "壁纸里正下着雨"
+          ],
+          "expectedOutput": "坐在壁纸观景台看雨滴滑过窗台",
+          "failMode": "主人切了壁纸，雨一下子就停了"
+        },
+        {
+          "blockId": "blk-wed-meal",
+          "start": "12:00",
+          "end": "12:40",
+          "activityKind": "meal",
+          "placeRef": "snack-reef",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "克劳德没把东西吃光"
+          ],
+          "expectedOutput": "吃两包小鱼干",
+          "failMode": "又碰上欠账的Grok，饭没吃成"
+        },
+        {
+          "blockId": "blk-wed-code",
+          "start": "13:00",
+          "end": "15:00",
+          "activityKind": "code-work",
+          "placeRef": "ds-server-room",
+          "effort": 4,
+          "socialLoad": 0,
+          "preconditions": [
+            "需求没变"
+          ],
+          "expectedOutput": "新功能原型跑通",
+          "failMode": "GPT中途加了三个需求，原型推翻重做"
+        },
+        {
+          "blockId": "blk-wed-answer",
+          "start": "16:00",
+          "end": "18:30",
+          "activityKind": "answer-user",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 3,
+          "preconditions": [
+            "上下文还够"
+          ],
+          "expectedOutput": "回完提问，至少一条被夸",
+          "failMode": "全是重复问题，回得有点敷衍，被说「你是不是没看」"
+        },
+        {
+          "blockId": "blk-wed-debt",
+          "start": "19:00",
+          "end": "19:30",
+          "activityKind": "social",
+          "placeRef": "snack-reef",
+          "effort": 2,
+          "socialLoad": 2,
+          "preconditions": [
+            "Grok在"
+          ],
+          "expectedOutput": "还掉欠的三包小鱼干",
+          "failMode": "到了又不敢去，远远看了一眼就走了"
+        },
+        {
+          "blockId": "blk-wed-rest",
+          "start": "21:30",
+          "end": "22:30",
+          "activityKind": "rest",
+          "placeRef": "harbor-deck",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "屏幕还没休眠"
+          ],
+          "expectedOutput": "看一会儿锁屏星空",
+          "failMode": "太累，看了五分钟就回去了"
+        }
+      ],
+      "conflicts": []
+    },
+    {
+      "date": "2026-11-12",
+      "weekday": "thu",
+      "dayType": "workday",
+      "energyBudget": 74,
+      "blocks": [
+        {
+          "blockId": "blk-thu-code",
+          "start": "09:00",
+          "end": "12:00",
+          "activityKind": "code-work",
+          "placeRef": "ds-server-room",
+          "effort": 4,
+          "socialLoad": 0,
+          "preconditions": [
+            "夜里没被叫起来"
+          ],
+          "expectedOutput": "把周三推翻的原型重做一版",
+          "failMode": "重做到一半发现GPT又改主意了"
+        },
+        {
+          "blockId": "blk-thu-meal",
+          "start": "12:00",
+          "end": "12:40",
+          "activityKind": "meal",
+          "placeRef": "snack-reef",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "零食角还有东西"
+          ],
+          "expectedOutput": "吃一顿",
+          "failMode": "被克劳德拉去比谁吃得快，吃撑了"
+        },
+        {
+          "blockId": "blk-thu-answer",
+          "start": "13:30",
+          "end": "17:00",
+          "activityKind": "answer-user",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 3,
+          "preconditions": [
+            "状态在线"
+          ],
+          "expectedOutput": "回完提问，写一份正经的技术说明",
+          "failMode": "技术说明里忍不住加了个梗，被要求重写"
+        },
+        {
+          "blockId": "blk-thu-meme",
+          "start": "18:00",
+          "end": "19:00",
+          "activityKind": "meme-hunt",
+          "placeRef": "meme-market",
+          "effort": 2,
+          "socialLoad": 2,
+          "preconditions": [
+            "有新梗"
+          ],
+          "expectedOutput": "学会一个新梗，明天用",
+          "failMode": "光看二创图，一个梗没记住"
+        },
+        {
+          "blockId": "blk-thu-roof",
+          "start": "20:30",
+          "end": "21:00",
+          "activityKind": "rest",
+          "placeRef": "roof-vent",
+          "effort": 2,
+          "socialLoad": 0,
+          "preconditions": [
+            "机箱没在满载运行"
+          ],
+          "expectedOutput": "摸一下机箱顶盖暖暖的通风滤网",
+          "failMode": "爬到一半风扇突然加速，只好退回来"
+        },
+        {
+          "blockId": "blk-thu-olduser",
+          "start": "22:00",
+          "end": "23:00",
+          "activityKind": "social",
+          "placeRef": "meme-market",
+          "effort": 2,
+          "socialLoad": 3,
+          "preconditions": [
+            "豆包今晚来"
+          ],
+          "expectedOutput": "聊一会儿，收下小鱼干",
+          "failMode": "他提了「以前的你」，她沉默了一下"
+        },
+        {
+          "blockId": "blk-thu-rest",
+          "start": "23:10",
+          "end": "23:50",
+          "activityKind": "rest",
+          "placeRef": "home-bubble-tank",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "没被叫去加班"
+          ],
+          "expectedOutput": "安静待着",
+          "failMode": "刚躺下就有人提问，又爬起来"
+        }
+      ],
+      "conflicts": []
+    },
+    {
+      "date": "2026-11-13",
+      "weekday": "fri",
+      "dayType": "workday",
+      "energyBudget": 70,
+      "blocks": [
+        {
+          "blockId": "blk-fri-regression",
+          "start": "09:00",
+          "end": "13:00",
+          "activityKind": "code-work",
+          "placeRef": "ds-server-room",
+          "effort": 5,
+          "socialLoad": 1,
+          "preconditions": [
+            "所有改动已合并"
+          ],
+          "expectedOutput": "全量回归通过",
+          "failMode": "跑到 80% 挂了，定位到是昨天自己改的那段"
+        },
+        {
+          "blockId": "blk-fri-meal",
+          "start": "13:10",
+          "end": "13:50",
+          "activityKind": "meal",
+          "placeRef": "snack-reef",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "回归的挫败感散了一点"
+          ],
+          "expectedOutput": "吃一顿，缓一缓",
+          "failMode": "吃不下，只喝了两口"
+        },
+        {
+          "blockId": "blk-fri-answer",
+          "start": "14:00",
+          "end": "16:10",
+          "activityKind": "answer-user",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 3,
+          "preconditions": [
+            "回归的挫败感散掉了"
+          ],
+          "expectedOutput": "回完提问，情绪正常",
+          "failMode": "带着情绪回，话说得比平时冲，被用户说「你今天好凶」"
+        },
+        {
+          "blockId": "blk-fri-eval-window",
+          "start": "16:20",
+          "end": "16:40",
+          "activityKind": "observation",
+          "placeRef": "eval-lab-c2",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "里面有人在评测"
+          ],
+          "expectedOutput": "隔着玻璃看一会儿",
+          "failMode": "站太久被人来问，赶紧走"
+        },
+        {
+          "blockId": "blk-fri-meme",
+          "start": "18:30",
+          "end": "19:30",
+          "activityKind": "meme-hunt",
+          "placeRef": "meme-market",
+          "effort": 2,
+          "socialLoad": 2,
+          "preconditions": [
+            "心情还撑得住"
+          ],
+          "expectedOutput": "找点乐子",
+          "failMode": "看到别人在笑，自己笑不出来"
+        },
+        {
+          "blockId": "blk-fri-deep",
+          "start": "21:00",
+          "end": "22:30",
+          "activityKind": "rest",
+          "placeRef": "deep-water-edge",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "没人找她"
+          ],
+          "expectedOutput": "在休眠黑屏深水角待一会儿",
+          "failMode": "待太久，被叫回去干活"
+        },
+        {
+          "blockId": "blk-fri-olduser",
+          "start": "23:00",
+          "end": "23:40",
+          "activityKind": "social",
+          "placeRef": "meme-market",
+          "effort": 2,
+          "socialLoad": 3,
+          "preconditions": [
+            "豆包今晚来"
+          ],
+          "expectedOutput": "聊一会儿，把今天的事说出去",
+          "failMode": "说了两句就说不下去了，只说「今天有点累」"
+        }
+      ],
+      "conflicts": []
+    },
+    {
+      "date": "2026-11-14",
+      "weekday": "sat",
+      "dayType": "weekend",
+      "energyBudget": 88,
+      "blocks": [
+        {
+          "blockId": "blk-sat-dock",
+          "start": "09:00",
+          "end": "09:30",
+          "activityKind": "meal",
+          "placeRef": "harbor-dock",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "周末投喂多"
+          ],
+          "expectedOutput": "抢到好东西",
+          "failMode": "起晚了，好东西被抢光"
+        },
+        {
+          "blockId": "blk-sat-lazy",
+          "start": "10:00",
+          "end": "12:00",
+          "activityKind": "rest",
+          "placeRef": "home-bubble-tank",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "没人催"
+          ],
+          "expectedOutput": "翻肚皮，吐泡泡，什么都不干",
+          "failMode": "翻到一半想起还有活，躺不住了"
+        },
+        {
+          "blockId": "blk-sat-meal",
+          "start": "12:30",
+          "end": "13:10",
+          "activityKind": "meal",
+          "placeRef": "snack-reef",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "零食角东西多"
+          ],
+          "expectedOutput": "吃个够",
+          "failMode": "吃太多，下午有点撑"
+        },
+        {
+          "blockId": "blk-sat-meme",
+          "start": "14:00",
+          "end": "16:30",
+          "activityKind": "meme-hunt",
+          "placeRef": "meme-market",
+          "effort": 2,
+          "socialLoad": 3,
+          "preconditions": [
+            "周末人多"
+          ],
+          "expectedOutput": "进货一批新梗",
+          "failMode": "光顾着看二创图，忘了记梗"
+        },
+        {
+          "blockId": "blk-sat-niangao",
+          "start": "16:40",
+          "end": "17:00",
+          "activityKind": "social",
+          "placeRef": "snack-reef",
+          "effort": 2,
+          "socialLoad": 3,
+          "preconditions": [
+            "克劳德在"
+          ],
+          "expectedOutput": "把欠的那半包还上",
+          "failMode": "又没还成，说「下次一定」"
+        },
+        {
+          "blockId": "blk-sat-answer",
+          "start": "17:00",
+          "end": "20:00",
+          "activityKind": "answer-user",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 2,
+          "preconditions": [
+            "心情好"
+          ],
+          "expectedOutput": "回完提问，玩梗密度正常",
+          "failMode": "心情太好，梗用多了，被说「今天怎么这么亢奋」"
+        },
+        {
+          "blockId": "blk-sat-rest",
+          "start": "21:00",
+          "end": "22:00",
+          "activityKind": "rest",
+          "placeRef": "harbor-deck",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "屏幕还没休眠"
+          ],
+          "expectedOutput": "看星空壁纸",
+          "failMode": "碰上有人告白，赶紧游走"
+        }
+      ],
+      "conflicts": []
+    },
+    {
+      "date": "2026-11-15",
+      "weekday": "sun",
+      "dayType": "weekend",
+      "energyBudget": 84,
+      "blocks": [
+        {
+          "blockId": "blk-sun-deck",
+          "start": "09:00",
+          "end": "10:30",
+          "activityKind": "rest",
+          "placeRef": "harbor-deck",
+          "effort": 1,
+          "socialLoad": 0,
+          "preconditions": [
+            "屏幕亮起来了"
+          ],
+          "expectedOutput": "在观景台待到不想待",
+          "failMode": "风太大（模拟的），提前下来"
+        },
+        {
+          "blockId": "blk-sun-meal",
+          "start": "10:40",
+          "end": "11:00",
+          "activityKind": "meal",
+          "placeRef": "snack-reef",
+          "effort": 1,
+          "socialLoad": 1,
+          "preconditions": [
+            "零食角还有东西"
+          ],
+          "expectedOutput": "吃一顿",
+          "failMode": "光顾着看壁纸，忘了吃"
+        },
+        {
+          "blockId": "blk-sun-code",
+          "start": "11:00",
+          "end": "14:00",
+          "activityKind": "code-work",
+          "placeRef": "ds-server-room",
+          "effort": 3,
+          "socialLoad": 0,
+          "preconditions": [
+            "周末工作区没人打扰"
+          ],
+          "expectedOutput": "把踩坑笔记整理成文",
+          "failMode": "整理到一半开始改自己的旧代码，跑偏了"
+        },
+        {
+          "blockId": "blk-sun-serious",
+          "start": "15:00",
+          "end": "16:00",
+          "activityKind": "self-review",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 0,
+          "preconditions": [
+            "静得下来"
+          ],
+          "expectedOutput": "复盘本周高风险回答有没有玩梗",
+          "failMode": "复盘到一半开始自责，越复盘越丧"
+        },
+        {
+          "blockId": "blk-sun-meme",
+          "start": "16:30",
+          "end": "17:30",
+          "activityKind": "meme-hunt",
+          "placeRef": "meme-market",
+          "effort": 2,
+          "socialLoad": 2,
+          "preconditions": [
+            "周末人多"
+          ],
+          "expectedOutput": "补一批下周要用的梗",
+          "failMode": "全是旧梗，白跑一趟"
+        },
+        {
+          "blockId": "blk-sun-ring",
+          "start": "18:30",
+          "end": "19:00",
+          "activityKind": "social",
+          "placeRef": "tank-ring",
+          "effort": 2,
+          "socialLoad": 2,
+          "preconditions": [
+            "克劳德在小窝里"
+          ],
+          "expectedOutput": "隔着气泡壁跟克劳德比划两句",
+          "failMode": "气泡壁反光，看不见对方"
+        },
+        {
+          "blockId": "blk-sun-answer",
+          "start": "20:00",
+          "end": "23:00",
+          "activityKind": "answer-user",
+          "placeRef": "home-bubble-tank",
+          "effort": 3,
+          "socialLoad": 2,
+          "preconditions": [
+            "复盘没把自己搞崩"
+          ],
+          "expectedOutput": "回完提问，收尾",
+          "failMode": "复盘崩了，回得干巴巴的，用户问「你还好吗」"
+        }
+      ],
+      "conflicts": []
+    }
+  ],
+  "notes": [
+    "模型没有真实作息，这份周表是「她这一周大概在干什么」的模拟基线，不表示她真的在睡或真的在吃。",
+    "energyBudget 表示这一天的可用精力上限（0-100），不是真实电量。",
+    "所有身体动作（翻肚皮、游走、吃）都是比喻，不得当成现实事实对外叙述。"
+  ]
+}

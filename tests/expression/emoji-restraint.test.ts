@@ -19,19 +19,24 @@ test('countDecorativeEmoji 正确统计普通与复合 Emoji', () => {
   assert.equal(countDecorativeEmoji('红心 ❤️ 闪烁 ✨'), 2)
 })
 
-test('TELL_RULES 保留既有 11 条规则顺序并追加 emoji-overuse 与 3 条 DeepSeek 语癖', () => {
-  assert.equal(TELL_RULES.length, 15)
+test('TELL_RULES 保留既有 11 条规则顺序并追加 emoji-overuse 与 3 条 DeepSeek 语癖及 2 条捧读/数值规则', () => {
+  assert.equal(TELL_RULES.length, 17)
   assert.equal(TELL_RULES[0]?.id, 'summary-opener')
   assert.equal(TELL_RULES[10]?.id, 'too-long')
   const rule = TELL_RULES[11]
   assert.equal(rule?.id, 'emoji-overuse')
   assert.equal(rule?.kind, 'phrase')
 
-  // 0.1.0-m111：三条 DeepSeek 语癖规则追加在末尾，旧规则 id 与顺序不变
-  assert.deepEqual(TELL_RULES.slice(12).map((entry) => entry.id), ['deepseek-dialectic', 'stage-direction', 'forced-metaphor'])
+  // 0.1.0-m111 & 0.1.0-m154：新规则只追加在末尾，旧规则 id 与顺序不变
+  assert.deepEqual(
+    TELL_RULES.slice(12).map((entry) => entry.id),
+    ['deepseek-dialectic', 'stage-direction', 'forced-metaphor', 'echo-parrot', 'status-narration'],
+  )
   assert.equal(TELL_RULES[12]?.kind, 'phrase')
   assert.equal(TELL_RULES[13]?.kind, 'structure')
   assert.equal(TELL_RULES[14]?.kind, 'phrase')
+  assert.equal(TELL_RULES[15]?.kind, 'phrase')
+  assert.equal(TELL_RULES[16]?.kind, 'phrase')
 
   // 文本中出现 ≥2 个 emoji（连续或分散）应命中 emoji-overuse
   const consecutive = detectTells('今天超级开心 😊✨')

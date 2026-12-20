@@ -1,22 +1,6 @@
 /**
- * 文件存储（m114）
- *
- * 一个专门的「看盘 + 翻文件」页面，管两刀切：
- *
- *   1. 存储路径与可视化空间占用 —— 改下载区/工作区目录与 GB 上限，
- *      再用一条按类别分段的配额条 + 六张可点的类别卡说明"空间被谁吃了"；
- *   2. 可视化文件浏览器 —— 左列表右预览：图片直接贴图、音频视频直接播、
- *      文本/PDF/docx 走 `workspace/read` 抽正文摘录，其余给类型徽标 + 下载。
- *
- * 数据只来自一次 `workspace/overview`：它同时带策略、占用、六类统计和文件清单，
- * 页面自己**不再拼多个请求** —— m113 的 `stickers` 页每加一块统计就多打一发网络，
- * 这里一次拿全，刷新就是一个按钮。
- *
- * 安全边界（都写在这里，改代码前先看）：
- *   · `workspace/read|overview|raw` 只对可信 owner 会话开放（非 owner 403）；
- *   · 媒体走 `workspace/raw` 的相对 URL，服务端只认 `download=1` 才是附件；
- *   · `.svg` 之类被归为图片但 `previewable: 'none'` 的文件**不内嵌**，
- *     一律只给下载，避免把可执行内容当图片喂给浏览器。
+ * 文件存储。总览返回全局统计与筛选后的文件，文本经 workspace/read 读取。
+ * 托管作品和日记只提供预览与下载。源码仅作为文本节点显示，不内嵌 raw。
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -30,20 +14,23 @@ import {
   type WorkspaceCategoryStat,
   type WorkspaceOverview,
   type WorkspaceOverviewFile,
+  type WorkspaceOverviewQuery,
   type WorkspaceScope,
   type WorkspaceStoragePolicy,
 } from '../../api/storage.ts'
 import { PanelApiError, type AnyTransport } from '../../api/transport.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { Button, Field, Input, Notice, Panel, SearchField, Segmented } from '../../design-system/components/index.ts'
 import { PageShell } from '../PageShell.tsx'
 import {
+  archiveFolder,
   buildQuotaSegments,
   CATEGORY_LABELS,
   excerptTitle,
-  filterByCategory,
-  filterByQuery,
   formatBytes,
   formatModifiedAt,
+  isArchiveCategory,
+  isCreationSource,
   isPdf,
   parseGigabytes,
   previewKindOf,
@@ -61,8 +48,40 @@ export interface FileStoragePageProps {
 
 const DEFAULT_HTTP_TRANSPORT: AnyTransport = { kind: 'http' }
 
-/** 「全部」在类别筛选里表示"清掉过滤"，不是第七个类别。 */
+type StorageOverview = WorkspaceOverview & {
+  readonly archive?: { readonly pending: number; readonly issue?: string }
+  readonly request: WorkspaceOverviewQuery
+}
+
 type CategoryFilter = WorkspaceFileCategory | 'all'
+
+/** 根据面板可用宽度分成 2、4 或 8 列，避免最后一类独占一行。 */
+const STORAGE_LAYOUT = `
+  .dshc-root .dshc-storage .dshc-panel__head { flex-wrap: wrap; }
+  .dshc-root .dshc-storage__section { container-type: inline-size; }
+  .dshc-root .dshc-storage__cats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dshc-root .dshc-storage__cat { grid-template-areas: 'icon label' 'icon count'; block-size: 100%; }
+  .dshc-root .dshc-storage__cat-label { font-weight: var(--dshc-fw-medium); }
+  .dshc-root .dshc-storage__cat-count { overflow-wrap: anywhere; }
+  @container (max-width: 17rem) {
+    .dshc-root .dshc-storage__cat-icon { display: none; }
+  }
+  @container (min-width: 36rem) {
+    .dshc-root .dshc-storage__cats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
+  @container (min-width: 72rem) {
+    .dshc-root .dshc-storage__cats { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  }
+  .dshc-root .dshc-storage [data-category="creations"] {
+    background-color: color-mix(in srgb, var(--dshc-viz-series-4), var(--dshc-viz-series-5));
+  }
+  .dshc-root .dshc-storage [data-category="diaries"] { background-color: var(--dshc-viz-series-2); }
+  .dshc-root .dshc-storage__list { max-block-size: 56vh; overflow-y: auto; }
+  .dshc-root .dshc-storage__row[data-managed] .dshc-storage__row-name {
+    white-space: normal; overflow-wrap: anywhere; display: -webkit-box;
+    -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+`
 
 const SCOPE_OPTIONS = [
   { value: 'all', label: '全部' },
@@ -109,7 +128,7 @@ function CategoryCard({
   active,
   onToggle,
 }: {
-  readonly category: { readonly id: WorkspaceFileCategory; readonly label: string; readonly count: number; readonly bytes: number }
+  readonly category: WorkspaceCategoryStat
   readonly active: boolean
   readonly onToggle: () => void
 }): JSX.Element {
@@ -126,8 +145,7 @@ function CategoryCard({
     >
       <span className="dshc-storage__cat-icon" aria-hidden="true">{meta?.icon ?? '件'}</span>
       <span className="dshc-storage__cat-label">{category.label}</span>
-      <span className="dshc-storage__cat-num">{formatBytes(category.bytes)}</span>
-      <span className="dshc-storage__cat-count">{category.count} 个</span>
+      <span className="dshc-storage__cat-count">{category.count} 个 · {formatBytes(category.bytes)}</span>
     </button>
   )
 }
@@ -188,8 +206,9 @@ function FileRow({
 }): JSX.Element {
   const kind = previewKindOf(file)
   const badge = typeBadge(file)
+  const managed = archiveFolder(file) !== undefined
   return (
-    <li className="dshc-storage__row" data-selected={selected ? 'true' : 'false'} data-kind={kind}>
+    <li className="dshc-storage__row" data-selected={selected ? 'true' : 'false'} data-kind={kind} data-managed={managed || undefined}>
       <button
         type="button"
         className="dshc-storage__row-main"
@@ -220,7 +239,7 @@ function FileRow({
           <span className="dshc-read__meta">
             {formatBytes(file.bytes)} · {formatModifiedAt(file.modifiedAt)} · {CATEGORY_LABELS[file.category] ?? file.category}
             {' · '}
-            {PREVIEWABLE_HINT[kind] ?? PREVIEWABLE_HINT.none}
+            {isCreationSource(file) ? '源码' : PREVIEWABLE_HINT[kind] ?? PREVIEWABLE_HINT.none}
           </span>
         </span>
       </button>
@@ -236,9 +255,13 @@ function FileRow({
         >
           下载
         </a>
-        <Button size="sm" variant="danger" onClick={onDelete} loading={deleting} disabled={deleting}>
-          删除
-        </Button>
+        {managed ? (
+          <span className="dshc-badge dshc-badge--muted">自动归档</span>
+        ) : (
+          <Button size="sm" variant="danger" onClick={onDelete} loading={deleting} disabled={deleting}>
+            删除
+          </Button>
+        )}
       </span>
     </li>
   )
@@ -273,7 +296,7 @@ function PreviewPane({
       </div>
       <div>
         <dt>类型</dt>
-        <dd>{file.mimeType}</dd>
+        <dd>{isCreationSource(file) ? `${typeBadge(file)} 源码` : file.mimeType}</dd>
       </div>
     </dl>
   )
@@ -319,7 +342,9 @@ function PreviewPane({
       {kind === 'text' ? (
         <div className="dshc-storage__excerpt">
           <div className="dshc-storage__preview-head">
-            <span className="dshc-storage__ellipsis">{excerptTitle(file)}</span>
+            <span className="dshc-storage__ellipsis">
+              {isCreationSource(file) ? '源码预览 · 仅显示纯文本，不会执行' : excerptTitle(file)}
+            </span>
             {excerpt?.truncated === true ? <span className="dshc-badge dshc-badge--muted">已截断，仅显示前段</span> : null}
             {isPdf(file) ? (
               <a
@@ -350,7 +375,7 @@ function PreviewPane({
 
       {kind === 'none' ? (
         <p className="dshc-storage__placeholder">
-          这个格式不支持在面板里内嵌预览，可以下载后用本机程序打开。
+          此格式不支持预览，可下载后打开。
         </p>
       ) : null}
 
@@ -362,19 +387,23 @@ function PreviewPane({
 /* ────────────────────────── 页面 ────────────────────────── */
 
 export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStoragePageProps = {}): JSX.Element {
-  const [overview, setOverview] = useState<WorkspaceOverview | undefined>(undefined)
+  const [overview, setOverview] = useState<StorageOverview | undefined>(undefined)
   const [loading, setLoading] = useState(true)
   const [refreshError, setRefreshError] = useState<string | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [syncTick, setSyncTick] = useState(0)
+  const refresh = useCallback(() => setRevision((current) => current + 1), [])
 
   const [scope, setScope] = useState<WorkspaceScope>('all')
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<CategoryFilter>('all')
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
 
-  const [downloadDir, setDownloadDir] = useState('')
-  const [workDir, setWorkDir] = useState('')
-  const [maxGb, setMaxGb] = useState('')
-  const [policyDirty, setPolicyDirty] = useState(false)
+  // 搜索、切换分类和同步刷新都不能覆盖尚未保存的路径。
+  const [edits, setEdits] = useState<{ downloadDir?: string; workDir?: string; maxGb?: string }>({})
+  const downloadDir = edits.downloadDir ?? overview?.policy.downloadDir ?? ''
+  const workDir = edits.workDir ?? overview?.policy.workDir ?? ''
+  const maxGb = edits.maxGb ?? String(overview?.policy.maxStorageGb ?? '')
   const [saving, setSaving] = useState(false)
   const [policyError, setPolicyError] = useState<string | null>(null)
   const [toast, setToast] = useState<{ readonly kind: 'success' | 'danger'; readonly text: string } | null>(null)
@@ -382,8 +411,6 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
   const [deletingKey, setDeletingKey] = useState<string | null>(null)
   const [excerpt, setExcerpt] = useState<ExcerptState | undefined>(undefined)
 
-  /** 只有最后一次发出的预览请求能落地（用户连点两行时）。 */
-  const requestSeq = useRef(0)
   const alive = useRef(true)
 
   useEffect(() => {
@@ -393,45 +420,49 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
     }
   }, [])
 
-  const applyOverview = useCallback((next: WorkspaceOverview) => {
-    setOverview(next)
-    setDownloadDir(next.policy.downloadDir)
-    setWorkDir(next.policy.workDir)
-    setMaxGb(String(next.policy.maxStorageGb))
-  }, [])
-
-  const refresh = useCallback(
-    async (options: { readonly keepPolicyForm?: boolean } = {}) => {
-      setLoading(true)
-      try {
-        const next = await fetchWorkspaceOverview(transport, { root: scope, limit: LIST_LIMIT })
-        if (!alive.current) return
-        if (options.keepPolicyForm === true) {
-          // 保存成功后回读：策略输入框保留用户刚输入的原文，不被服务端规整后的值回填打断
-          setOverview(next)
-        } else {
-          applyOverview(next)
-        }
-        setRefreshError(null)
-      } catch (error) {
-        if (!alive.current) return
-        setRefreshError(describeError(error, '读取存储总览失败'))
-      } finally {
-        if (alive.current) setLoading(false)
-      }
-    },
-    [applyOverview, scope, transport],
-  )
+  // 类别和关键词在服务端截取前生效。清理旧请求，避免较慢的响应覆盖新筛选。
+  const keyword = query.trim()
+  const request = useMemo<WorkspaceOverviewQuery>(() => ({
+    root: isArchiveCategory(category) ? 'work' : scope,
+    category: category === 'all' ? undefined : category,
+    q: keyword || undefined,
+    limit: LIST_LIMIT,
+  }), [category, keyword, scope])
 
   useEffect(() => {
-    void refresh()
-  }, [refresh])
+    let cancelled = false
+    setLoading(true)
+    const load = async () => {
+      try {
+        const next = await fetchWorkspaceOverview(transport, request)
+        if (cancelled) return
+        setOverview({ ...next, request })
+        setRefreshError(null)
+      } catch (error) {
+        if (!cancelled) setRefreshError(describeError(error, '读取存储总览失败'))
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+    const timer = window.setTimeout(() => void load(), request.q ? 250 : 0)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [request, revision, syncTick, transport])
+
+  const archive = overview?.archive
+  const issue = archive?.issue?.trim()
+  useEffect(() => {
+    if (!archive?.pending || issue || loading || refreshError) return
+    const timer = window.setTimeout(() => setSyncTick((tick) => tick + 1), 5000)
+    return () => window.clearTimeout(timer)
+  }, [archive, issue, loading, refreshError])
 
   /* ── 策略表单 ── */
 
-  const onPolicyChange = (setter: (value: string) => void) => (event: { currentTarget: HTMLInputElement }) => {
-    setter(event.currentTarget.value)
-    setPolicyDirty(true)
+  const onPolicyChange = (key: keyof typeof edits) => (event: { currentTarget: HTMLInputElement }) => {
+    setEdits({ ...edits, [key]: event.currentTarget.value })
     setPolicyError(null)
   }
 
@@ -454,9 +485,13 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
         maxStorageGb: gb,
       } satisfies Partial<WorkspaceStoragePolicy>)
       if (!alive.current) return
-      setPolicyDirty(false)
+      setEdits({})
+      setSelectedKey(null)
+      setOverview((current) => current && {
+        ...current, policy: saved.policy, usage: saved.usage, files: [], archive: undefined,
+      })
       setToast({ kind: 'success', text: `已保存：上限 ${saved.policy.maxStorageGb} GB，当前占用 ${formatBytes(saved.usage.totalBytes)}` })
-      await refresh({ keepPolicyForm: true })
+      refresh()
     } catch (error) {
       if (!alive.current) return
       setPolicyError(describeError(error, '保存存储策略失败'))
@@ -467,10 +502,8 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
 
   /* ── 列表 ── */
 
-  const files = useMemo(() => {
-    const all = overview?.files ?? []
-    return sortNewestFirst(filterByQuery(filterByCategory(all, category), query))
-  }, [category, overview, query])
+  // 服务端还会匹配作品别名和备注，不能再按路径做一次子串过滤。
+  const files = useMemo(() => overview?.request === request ? sortNewestFirst(overview.files) : [], [overview, request])
 
   const selected = useMemo(
     () => files.find((file) => fileKey(file) === selectedKey) ?? null,
@@ -479,30 +512,33 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
 
   /* 选中项被删/被筛掉后，预览区跟着清空，别留一个已经不存在的文件。 */
   useEffect(() => {
-    if (selectedKey !== null && selected === null && !loading) setSelectedKey(null)
-  }, [loading, selected, selectedKey])
+    if (selectedKey !== null && selected === null && overview?.request === request) setSelectedKey(null)
+  }, [overview, request, selected, selectedKey])
 
-  /* ── 正文摘录：只有 text 形态才请求 ── */
-
+  // 同步轮询会返回新的文件对象。同一文件未改动时保留当前正文和滚动位置。
+  const textFile = selected && previewKindOf(selected) === 'text' ? selected : null
+  const textRoot = textFile?.root
+  const textPath = textFile?.relativePath
+  const textBytes = textFile?.bytes ?? 0
   useEffect(() => {
-    if (selected === null || previewKindOf(selected) !== 'text') {
+    if (!textRoot || !textPath) {
       setExcerpt(undefined)
       return
     }
-    const key = fileKey(selected)
-    const seq = ++requestSeq.current
-    setExcerpt({ key, loading: true, ok: false, content: '', reason: '', truncated: false, bytes: selected.bytes })
+    const key = fileKey({ root: textRoot, relativePath: textPath })
+    let cancelled = false
+    setExcerpt({ key, loading: true, ok: false, content: '', reason: '', truncated: false, bytes: textBytes })
     void (async () => {
       try {
-        const result = await readWorkspaceFileContent(transport, { root: selected.root, path: selected.relativePath })
-        if (!alive.current || requestSeq.current !== seq) return
+        const result = await readWorkspaceFileContent(transport, { root: textRoot, path: textPath })
+        if (cancelled) return
         setExcerpt(
           result.ok
             ? { key, loading: false, ok: true, content: result.content, reason: '', truncated: result.truncated, bytes: result.bytes }
-            : { key, loading: false, ok: false, content: '', reason: result.reason, truncated: false, bytes: selected.bytes },
+            : { key, loading: false, ok: false, content: '', reason: result.reason, truncated: false, bytes: textBytes },
         )
       } catch (error) {
-        if (!alive.current || requestSeq.current !== seq) return
+        if (cancelled) return
         setExcerpt({
           key,
           loading: false,
@@ -510,16 +546,18 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
           content: '',
           reason: describeError(error, '读取正文失败（可能是权限不足或文件已被删除）'),
           truncated: false,
-          bytes: selected.bytes,
+          bytes: textBytes,
         })
       }
     })()
-  }, [selected, transport])
+    return () => { cancelled = true }
+  }, [textRoot, textPath, textBytes, textFile?.modifiedAt, revision, transport])
 
   /* ── 删除 ── */
 
   const onDelete = useCallback(
     async (file: WorkspaceOverviewFile) => {
+      if (archiveFolder(file) !== undefined) return
       const confirmed = window.confirm(`确定删除「${rootLabel(file.root)} / ${file.relativePath}」吗？\n删除后不可恢复。`)
       if (!confirmed) return
       setDeletingKey(fileKey(file))
@@ -529,7 +567,7 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
         if (result.ok) {
           setToast({ kind: 'success', text: `已删除 ${result.relativePath}，释放 ${formatBytes(result.freedBytes)}` })
           if (selectedKey === fileKey(file)) setSelectedKey(null)
-          await refresh({ keepPolicyForm: true })
+          refresh()
         } else {
           // 服务端拒绝删除（越权/仍被占用）不是异常，是给人看的一句话
           setToast({ kind: 'danger', text: `删除失败：${result.relativePath}` })
@@ -545,6 +583,7 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
   )
 
   const onCategoryToggle = (id: WorkspaceFileCategory) => {
+    if (isArchiveCategory(id) && scope === 'download') setScope('work')
     setCategory((current) => (current === id ? 'all' : id))
   }
 
@@ -557,7 +596,9 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
     anchor.click()
   }
 
-  const categories: readonly WorkspaceCategoryStat[] = overview?.categories ?? []
+  const categories = useMemo(() => STORAGE_CATEGORIES.map(({ id, label }) =>
+    overview?.categories.find((stat) => stat.id === id) ?? { id, label, count: 0, bytes: 0 },
+  ), [overview])
   const usage = overview?.usage
   const tone = usage === undefined ? 'ok' : quotaTone(usage)
   const activeCategoryLabel = category === 'all' ? null : CATEGORY_LABELS[category]
@@ -565,18 +606,19 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
   return (
     <PageShell
       title="文件存储"
-      purpose="收藏与工作区文件，随时预览与整理。"
+      purpose="查找自主创作、日记和其他文件，预览或下载。"
       dataSource="workspace/overview + storage/policy/save + workspace/raw"
       dataState={loading && overview === undefined ? 'loading' : refreshError !== null ? 'error' : 'ready'}
       actions={
         <>
-          <Button variant="ghost" size="sm" onClick={() => void refresh()} loading={loading} disabled={deletingKey !== null}>
+          <Button variant="ghost" size="sm" onClick={refresh} loading={loading} disabled={deletingKey !== null}>
             刷新
           </Button>
         </>
       }
     >
       <div className="dshc-storage">
+        <style>{STORAGE_LAYOUT}</style>
         {refreshError !== null ? (
           <Notice kind="danger" title="读取失败">
             {refreshError}
@@ -592,10 +634,9 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
           </Notice>
         ) : null}
 
-        {/* ── 第一刀：路径与空间占用 ── */}
         <Panel
-          title="存储路径与空间占用"
-          subtitle={usage === undefined ? '正在统计…' : `${formatBytes(usage.totalBytes)} / ${usage.limitGb.toFixed(1)} GB · 共 ${String(usage.fileCount)} 个文件`}
+          title="文件分类"
+          subtitle={usage === undefined ? (loading ? '正在统计…' : undefined) : `共 ${usage.fileCount} 个文件`}
           actions={
             usage === undefined ? null : (
               <span className="dshc-badge" data-tone={tone}>
@@ -605,15 +646,29 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
           }
         >
           <div className="dshc-storage__section">
-            <div className="dshc-storage__usage">
-              <div className="dshc-storage__usage-head">
-                <span className="dshc-storage__usage-num">{usage === undefined ? '—' : formatBytes(usage.totalBytes)}</span>
-                <span className="dshc-read__meta">
-                  上限 {usage === undefined ? '—' : `${usage.limitGb.toFixed(1)} GB`}
-                  {' · 已用 '}
-                  {usage === undefined ? '—' : `${(usage.ratio * 100).toFixed(1)}%`}
+            <div className="dshc-storage__filterline">
+              <span className="dshc-read__meta">
+                新作品和日记自动存入工作区。源记录会保留，更换工作区后会自动补齐。内置表情请到「表情包」页查看。
+              </span>
+              {archive && !issue ? (
+                <span className="dshc-badge dshc-badge--muted" role="status">
+                  {archive.pending > 0 ? `归档同步中 · ${archive.pending} 项待同步` : '归档已同步'}
                 </span>
-              </div>
+              ) : null}
+            </div>
+            {issue ? (
+              <Notice kind="danger" title="归档同步异常">
+                {archive?.pending ? `${archive.pending} 项待同步。 ` : ''}{issue}
+              </Notice>
+            ) : null}
+            <ul className="dshc-storage__cats" aria-label="按类别筛选文件">
+              {categories.map((item) => (
+                <li key={item.id}>
+                  <CategoryCard category={item} active={category === item.id} onToggle={() => onCategoryToggle(item.id)} />
+                </li>
+              ))}
+            </ul>
+            <div className="dshc-storage__usage">
               {usage === undefined ? <div className="dshc-storage__bar" data-empty="true" /> : (
                 <QuotaBar categories={categories} limitBytes={usage.limitBytes} usage={usage} />
               )}
@@ -627,6 +682,7 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
                 {usage === undefined ? null : (
                   <>
                     <span className="dshc-storage__legend-sep" aria-hidden="true" />
+                    <span>已用 {formatBytes(usage.totalBytes)} / {usage.limitGb.toFixed(1)} GB（{(usage.ratio * 100).toFixed(1)}%）</span>
                     <span className="dshc-storage__legend-item">
                       <span className="dshc-storage__swatch" data-root="download" aria-hidden="true" />
                       下载区 {formatBytes(usage.downloadBytes)}
@@ -639,109 +695,26 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
                 )}
               </div>
               {usage?.hardExceeded === true ? (
-                <p className="dshc-storage__warn">已经超出空间上限，新的下载与写入会被拒绝。先删掉一些旧文件再继续。</p>
+                <p className="dshc-storage__warn">空间已满，新的下载与写入会被拒绝。请清理普通文件或提高空间上限。</p>
               ) : usage?.softWarning === true ? (
                 <p className="dshc-storage__warn">占用已接近上限，建议清理大文件。</p>
-              ) : null}
-            </div>
-
-            <ul className="dshc-storage__cats" aria-label="按类别筛选文件">
-              {categories.length === 0
-                ? STORAGE_CATEGORIES.map((item) => (
-                    <li key={item.id}>
-                      <CategoryCard
-                        category={{ id: item.id, label: item.label, count: 0, bytes: 0 }}
-                        active={category === item.id}
-                        onToggle={() => onCategoryToggle(item.id)}
-                      />
-                    </li>
-                  ))
-                : categories.map((item) => (
-                    <li key={item.id}>
-                      <CategoryCard category={item} active={category === item.id} onToggle={() => onCategoryToggle(item.id)} />
-                    </li>
-                  ))}
-            </ul>
-            <div className="dshc-storage__filterline">
-              <span className="dshc-read__meta">
-                {activeCategoryLabel === null ? '当前显示全部类别' : `只看「${activeCategoryLabel}」`}
-              </span>
-              {activeCategoryLabel !== null ? (
-                <Button size="sm" variant="ghost" onClick={() => setCategory('all')} aria-label="清除类别筛选，显示全部文件">
-                  全部
-                </Button>
               ) : null}
             </div>
           </div>
         </Panel>
 
-        {/* ── 路径与配额表单 ── */}
-        <Panel title="路径与配额" subtitle="调整本地目录与空间上限，保存后自动刷新统计">
-          <form
-            className="dshc-storage__form"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void savePolicy()
-            }}
-          >
-            <div className="dshc-form-grid">
-              <Field label="下载区路径（downloadDir）" hint="Agent 下载的图片、音频、文档默认落在这里。">
-                {(ids) => (
-                  <Input
-                    id={ids.inputId}
-                    aria-describedby={ids.describedBy}
-                    value={downloadDir}
-                    onChange={onPolicyChange(setDownloadDir)}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder="例如 D:\\陪伴空间\\downloads"
-                  />
-                )}
-              </Field>
-              <Field label="工作区路径（workDir）" hint="临时文件、生成结果与草稿的存放位置。">
-                {(ids) => (
-                  <Input
-                    id={ids.inputId}
-                    aria-describedby={ids.describedBy}
-                    value={workDir}
-                    onChange={onPolicyChange(setWorkDir)}
-                    spellCheck={false}
-                    autoComplete="off"
-                    placeholder="例如 D:\\陪伴空间\\workspace"
-                  />
-                )}
-              </Field>
-              <Field label="空间上限（GB）" hint="两个目录合计的上限；超出后新的写入会被拒绝。" error={policyError ?? undefined}>
-                {(ids) => (
-                  <Input
-                    id={ids.inputId}
-                    aria-describedby={ids.describedBy}
-                    value={maxGb}
-                    onChange={onPolicyChange(setMaxGb)}
-                    inputMode="decimal"
-                    spellCheck={false}
-                    autoComplete="off"
-                    state={policyError === null ? undefined : 'error'}
-                  />
-                )}
-              </Field>
-            </div>
-            <div className="dshc-storage__actions">
-              <Button type="submit" variant="primary" loading={saving} disabled={saving}>
-                保存路径与配额
-              </Button>
-              {policyDirty ? <span className="dshc-read__meta">有未保存的修改</span> : null}
-            </div>
-          </form>
-        </Panel>
-
-        {/* ── 第二刀：浏览器 ── */}
         <Panel
           title="文件浏览器"
           subtitle={
-            overview === undefined
-              ? '正在读取目录…'
-              : `${String(files.length)} 个文件${overview.scanTruncated ? '（目录过大，统计为至少值）' : ''}`
+            overview === undefined ? undefined :
+              `${activeCategoryLabel ?? '全部类别'} · ${files.length >= LIST_LIMIT ? '最近 ' : ''}${files.length} 个文件${overview.scanTruncated ? '（目录过大，仅统计部分文件）' : ''}`
+          }
+          actions={
+            activeCategoryLabel !== null ? (
+              <Button size="sm" variant="ghost" onClick={() => setCategory('all')} aria-label="清除类别筛选，显示全部文件">
+                清除分类
+              </Button>
+            ) : null
           }
         >
           <div className="dshc-storage__browser">
@@ -751,7 +724,10 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
                   label="浏览范围"
                   options={SCOPE_OPTIONS.map((option) => ({ ...option }))}
                   value={scope}
-                  onChange={(value) => setScope(value as WorkspaceScope)}
+                  onChange={(value) => {
+                    if (value === 'download' && isArchiveCategory(category)) setCategory('all')
+                    setScope(value as WorkspaceScope)
+                  }}
                   size="sm"
                   as="radiogroup"
                 />
@@ -760,21 +736,23 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
                     label="按文件名或路径搜索"
                     value={query}
                     onChange={setQuery}
-                    placeholder="文件名或路径"
+                    placeholder="文件名、身份或路径"
                     loading={loading}
-                    empty={files.length === 0 && query.trim() !== ''}
+                    empty={!loading && !refreshError && files.length === 0 && keyword !== ''}
                   />
                 </div>
               </div>
 
-              {loading && overview === undefined ? (
+              {loading && files.length === 0 ? (
                 <p className="dshc-storage__placeholder" role="status">正在读取目录…</p>
+              ) : refreshError && files.length === 0 ? (
+                <p className="dshc-storage__placeholder">暂时无法读取文件，请刷新后重试。</p>
               ) : files.length === 0 ? (
                 <p className="dshc-storage__placeholder">
-                  {query.trim() !== ''
-                    ? `没有匹配「${query.trim()}」的文件`
+                  {keyword !== ''
+                    ? `没有匹配「${keyword}」的文件`
                     : category === 'all'
-                      ? '这两个目录里还没有文件。Agent 下载东西后会出现在这里。'
+                      ? `${scope === 'all' ? '下载区和工作区' : rootLabel(scope)}暂无文件。`
                       : `「${CATEGORY_LABELS[category]}」里还没有文件`}
                 </p>
               ) : (
@@ -799,7 +777,7 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
             <div className="dshc-storage__preview-pane" aria-live="polite">
               {selected === null ? (
                 <p className="dshc-storage__placeholder dshc-storage__placeholder--center">
-                  点击左侧任意文件即可预览图片、播放音视频或阅读文档
+                  选择文件以预览
                 </p>
               ) : (
                 <PreviewPane
@@ -810,6 +788,70 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
               )}
             </div>
           </div>
+        </Panel>
+
+        {/* ── 路径与配额表单 ── */}
+        <Panel title="路径与配额">
+          <GuideDetail title="两个目录有什么区别">下载区存放下载的图片、音频和文档。工作区存放草稿和自动归档的文件。作品在 creations 下按身份和类型分组，日记在 diaries 下按身份分组。</GuideDetail>
+          <form
+            className="dshc-storage__form"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void savePolicy()
+            }}
+          >
+            <div className="dshc-form-grid">
+              <Field label="下载区路径（downloadDir）">
+                {(ids) => (
+                  <Input
+                    id={ids.inputId}
+                    aria-describedby={ids.describedBy}
+                    value={downloadDir}
+                    onChange={onPolicyChange('downloadDir')}
+                    disabled={saving}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="例如 D:\\陪伴空间\\downloads"
+                  />
+                )}
+              </Field>
+              <Field label="工作区路径（workDir）" hint="更换路径后，作品和日记会自动同步到新工作区。">
+                {(ids) => (
+                  <Input
+                    id={ids.inputId}
+                    aria-describedby={ids.describedBy}
+                    value={workDir}
+                    onChange={onPolicyChange('workDir')}
+                    disabled={saving}
+                    spellCheck={false}
+                    autoComplete="off"
+                    placeholder="例如 D:\\陪伴空间\\workspace"
+                  />
+                )}
+              </Field>
+              <Field label="空间上限（GB）" hint="两个目录合计的上限；超出后新的写入会被拒绝。" error={policyError ?? undefined}>
+                {(ids) => (
+                  <Input
+                    id={ids.inputId}
+                    aria-describedby={ids.describedBy}
+                    value={maxGb}
+                    onChange={onPolicyChange('maxGb')}
+                    disabled={saving}
+                    inputMode="decimal"
+                    spellCheck={false}
+                    autoComplete="off"
+                    state={policyError === null ? undefined : 'error'}
+                  />
+                )}
+              </Field>
+            </div>
+            <div className="dshc-storage__actions">
+              <Button type="submit" variant="primary" loading={saving} disabled={saving}>
+                保存路径与配额
+              </Button>
+              {Object.keys(edits).length > 0 ? <span className="dshc-read__meta">有未保存的修改</span> : null}
+            </div>
+          </form>
         </Panel>
       </div>
     </PageShell>

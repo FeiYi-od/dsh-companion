@@ -122,16 +122,18 @@ export function createPluginInstaller(options: { dataDir: string; packageRoot: s
 }
 
 /** Report channel login even when the owner has disabled automatic replies. */
-export async function probeDouyin() {
+export async function probeDouyin(includeIdentity=false) {
   try {
     const token = process.env['DSH_DOUYIN_TOKEN']
     const response = await fetch('http://127.0.0.1:6732/state', {
       redirect: 'error', signal: AbortSignal.timeout(1200), headers: token ? { 'x-douyin-token': token } : {},
     })
     if (!response.ok) return undefined
-    const body = await response.json() as {ok?:boolean; data?:{port?:number; loggedIn?:boolean; phase?:string; relay?:boolean}}
+    const body = await response.json() as {ok?:boolean; data?:{port?:number; loggedIn?:boolean; phase?:string; relay?:boolean; uname?:unknown;uid?:unknown}}
     if (body.ok && body.data?.port === 6732 && typeof body.data.phase === 'string') {
-      return { channelOnline: true, loggedIn: body.data.loggedIn === true, relay: body.data.relay === true }
+      const uname = body.data.loggedIn===true && typeof body.data.uname==='string' ? body.data.uname.trim().slice(0,80) : ''
+      const uid=includeIdentity&&body.data.loggedIn===true&&typeof body.data.uid==='string'?body.data.uid:''
+      return { channelOnline:true,loggedIn:body.data.loggedIn===true,relay:body.data.relay===true,...(uname?{uname}:{}),...(uid?{uid}:{}) }
     }
   } catch { /* Not installed. */ }
   return undefined

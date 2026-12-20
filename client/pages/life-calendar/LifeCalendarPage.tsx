@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Button, Icon, Notice, Segmented, Slider } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
 import { resolveLeisureWeights } from '../../../src/core/life/generation-settings.ts'
 import type { LifeBlock, LifeCalendarModel, LifeSchedulePreview, LifeScheduleSettings, PanelApi } from '../../api/companion.ts'
@@ -92,16 +93,16 @@ const RHYTHM = [
 ] as const
 
 const OPTIONS = [
-  { key: 'sensoryDetails', title: '日常细节', note: '在安排中写出具体的动作和场景。' },
-  { key: 'enableStudy', title: '自主学习', note: '在合适的空档给阅读和学习留时间。' },
-  { key: 'rotateBrowsePlatforms', title: '自主轮换平台', note: '每天留出 1 个休闲时段轮换平台，设置 3 次及以上时留出 2 个。其余时段按兴趣和权重分配。' },
+  { key: 'sensoryDetails', title: '日常细节' },
+  { key: 'enableStudy', title: '自主学习' },
+  { key: 'rotateBrowsePlatforms', title: '自主轮换平台' },
   { key: 'allowPublicBrowsing', title: '浏览未接入平台', note: '未登录的站点只浏览公开内容，不代替账号登录、点赞或发言。需要开启网页读取。' },
-  { key: 'enableBilibiliBrowsing', title: '浏览 B 站', note: '在休闲时段安排刷 B 站，结合人设兴趣看视频。' },
-  { key: 'enableZhihuBrowsing', title: '刷知乎', note: '在休闲时段翻翻感兴趣的话题和问答。' },
-  { key: 'enableDouyinBrowsing', title: '刷抖音', note: '在休闲时段刷刷感兴趣的短视频和短剧动态。' },
-  { key: 'enableXiaoheiheBrowsing', title: '刷小黑盒', note: '在休闲时段逛逛游戏资讯和社区动态。' },
-  { key: 'enableTiebaBrowsing', title: '逛贴吧', note: '在休闲时段翻翻常逛贴吧的热帖与讨论。' },
-  { key: 'enableNovelReading', title: '上网看小说', note: '寻找公开 TXT 或本地书架小说，每次连看几集并自动记录追更进度。' },
+  { key: 'enableBilibiliBrowsing', title: '浏览 B 站' },
+  { key: 'enableZhihuBrowsing', title: '刷知乎' },
+  { key: 'enableDouyinBrowsing', title: '刷抖音' },
+  { key: 'enableXiaoheiheBrowsing', title: '刷小黑盒' },
+  { key: 'enableTiebaBrowsing', title: '逛贴吧' },
+  { key: 'enableNovelReading', title: '上网看小说' },
   { key: 'enableWorldEvents', title: '生活插曲', note: '允许世界里的小变化加入时间轴。' },
 ] as const
 
@@ -247,7 +248,7 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
     <section className="dshc-calendar__sheet dshc-glass dshc-glass--2" id="schedule-settings" aria-label="生成设置">
       <div className="dshc-calendar__sheet-head">
         <h3>生成设置</h3>
-        <p>按人设和世界观安排日常。新设置按角色所在时区从明天起生效。</p>
+        <p>新设置按角色所在时区从明天起生效。</p>
       </div>
       {settings.kind === 'loading' ? <p role="status">正在读取设置…</p> : null}
       {settings.kind === 'error' ? <Notice variant="inline" kind="warn">{settings.message}</Notice> : null}
@@ -256,21 +257,24 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
           <fieldset disabled={!canSave || saving} className="dshc-calendar__settings-fields">
             <legend className="dshc-calendar__sr-only">生成偏好</legend>
             <div className="dshc-calendar__setting dshc-calendar__rhythm">
-              <div><strong>生活节奏</strong><span>调整一天安排的密度。</span></div>
+              <div><strong>生活节奏</strong></div>
               <Segmented as="radiogroup" label="生活节奏" value={data.rhythm} options={RHYTHM}
                 onChange={(value) => update({ rhythm: value as LifeScheduleSettings['rhythm'] })} />
             </div>
-            {OPTIONS.map(({ key, title, note }) => (
-              <label className="dshc-calendar__setting" key={key}>
-                <div><strong>{title}</strong><span>{note}</span></div>
-                <input className="dshc-calendar__toggle" type="checkbox" role="switch" checked={data[key] === true}
-                  onChange={(event) => update({ [key]: event.currentTarget.checked })} />
-              </label>
-            ))}
+            {OPTIONS.map((option) => {
+              const { key, title } = option
+              return (
+                <label className="dshc-calendar__setting" key={key}>
+                  <div><strong>{title}</strong>{'note' in option ? <span>{option.note}</span> : null}</div>
+                  <input className="dshc-calendar__toggle" type="checkbox" role="switch" checked={data[key] === true}
+                    onChange={(event) => update({ [key]: event.currentTarget.checked })} />
+                </label>
+              )
+            })}
             <div className="dshc-calendar__weight-head">
               <h4>平台冲浪与看小说频率</h4>
-              <p>权重为 0 或关闭对应开关后，该项目退出自动安排。权重越高，额外分到休闲时段的机会越多。</p>
-              <p>聊到某个平台的作品或加入待看单，会暂时提高对应平台的权重。</p>
+              <GuideDetail title="休闲时段如何分配">关闭开关或将权重设为 0 可取消自动安排。开启轮换后，每天预留 1 个时段轮换平台，每天休闲 3 次及以上时预留 2 个。其余时段按兴趣和权重分配，聊到作品或加入待看单会暂时提高对应平台的权重。</GuideDetail>
+              <GuideDetail title="小说追更">小说来自公开 TXT 或本地书架，系统会自动记录阅读进度。</GuideDetail>
             </div>
             {LEISURE_OPTIONS.map(({ key, label }) => (
               <div className="dshc-calendar__setting dshc-calendar__weight" key={key}>
@@ -280,7 +284,6 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
             ))}
             <div className="dshc-calendar__weight-head">
               <h4>细项频次与追更节奏</h4>
-              <p>自由调节每天的冲浪/看小说次数、一次看几集、每周学习天数与社交串门频率。</p>
             </div>
             <div className="dshc-calendar__setting dshc-calendar__weight">
               <Slider label="每天冲浪/休闲次数" min={1} max={4} step={1} value={dailyLeisureSlots}

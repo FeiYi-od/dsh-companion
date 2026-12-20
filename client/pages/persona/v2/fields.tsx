@@ -19,29 +19,9 @@ import { useState, type JSX, type ReactNode } from 'react'
 
 import { Button, Input } from '../../../design-system/components/index.ts'
 
-/** 分组容器：统一间距与标题层级。 */
-/**
- * 分组的容器。
- *
- * **不收 `title`** —— 标题由外层 `<details>` 的折叠头渲染（规范要求固定 52px）。
- * 这里只管"这组影响什么"那一句说明，以及统一间距。
- */
-export function Group({
-  purpose,
-  children,
-}: {
-  /** 一句话说明这组影响什么（生成器读它做什么）。 */
-  readonly purpose: string
-  readonly children: ReactNode
-}): JSX.Element {
-  return (
-    <div className="dshc-pv2-group">
-      <p className="dshc-read__meta" style={{ margin: 0 }}>
-        {purpose}
-      </p>
-      {children}
-    </div>
-  )
+/** 分组标题由外层折叠头渲染。 */
+export function Group({ children }: { readonly children: ReactNode }): JSX.Element {
+  return <div className="dshc-pv2-group">{children}</div>
 }
 
 /** 窄字段两两并排（身高 + 体型、性别 + 生日）。 */

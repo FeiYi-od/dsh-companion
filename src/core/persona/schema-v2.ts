@@ -177,7 +177,7 @@ export interface IdentityTransition {
   /** 0-100（when = seniority-reached）。 */
   readonly threshold?: number
   readonly to: 'active' | 'paused' | 'ended'
-  /** 转变后的新头衔（例如「自由撰稿人」）。 */
+  /** 转变后的新头衔（例如「正式修复师」）。 */
   readonly nextTitle?: string
 }
 
@@ -619,7 +619,7 @@ export function normalizeNpcDynamic(value: unknown): NpcDynamicFields {
 export interface CalendarModel {
   /** 是否同步现实节假日。 */
   readonly followRealHolidays: boolean
-  /** 本地特有的年度大事（合成示例：「每年十月年度音乐节」）。 */
+  /** 本地特有的年度大事：「每年十月示例城庙会」。 */
   readonly localEvents: readonly { readonly name: string; readonly monthDay: string; readonly note?: string }[]
 }
 

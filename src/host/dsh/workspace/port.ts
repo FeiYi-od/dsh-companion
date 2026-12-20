@@ -18,6 +18,7 @@
  *    因为 Docker 端口可能是别人写的。
  */
 import type { Result } from '../../../contracts/common.ts'
+import type { SandboxSource } from './source.ts'
 
 /** 产物引用：**账本只存引用不存正文**（和"引文 ≤30 字"同一条理由）。 */
 export interface ArtifactRef {
@@ -90,5 +91,7 @@ export interface WorkspacePort {
   readFile(input: ReadFileInput): Promise<Result<string>>
   runCode(input: RunCodeInput): Promise<Result<RunResult>>
   listArtifacts(input: { readonly projectSlug: string }): Promise<Result<readonly ArtifactRef[]>>
+  /** 仅供宿主补档当前身份的源码，不注册为 Agent 工具。 */
+  archiveSources?(): Iterable<SandboxSource>
   health(): Promise<Result<WorkspaceHealth>>
 }

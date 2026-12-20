@@ -3,6 +3,10 @@ import {createHash,randomUUID} from 'node:crypto'
 import type {DatabaseSync} from 'node:sqlite'
 import type {CompanionErrorCode,Result} from '../../../contracts/common.ts'
 import type {ArtifactRef,RunResult,WorkspacePort} from './port.ts'
+import {
+  notifySandboxSaved,scopedSandboxSources,validSandboxPath as valid,validSandboxProject as slug,
+  type SandboxSaved,type SandboxSource,
+} from './source.ts'
 
 export const SANDBOX_SOCKET='/run/dsh-sandbox.sock'
 type File={name:string;text:string}
@@ -13,10 +17,8 @@ type Options={
   repair?:(code:string,diagnosis:string)=>Promise<string|undefined>
   report?:(state:string)=>void
   scope:()=>string
+  onSaved?:SandboxSaved
 }
-const valid=(name:string)=>typeof name==='string'&&/^[a-zA-Z0-9_./-]{1,200}$/u.test(name)&&
-  name.split('/').every(part=>part!==''&&part!=='.'&&part!=='..')
-const slug=(name:string)=>typeof name==='string'&&/^[a-z0-9][a-z0-9-]{0,39}$/u.test(name)
 const ok=<T>(value:T):Result<T>=>({ok:true,value})
 const fail=(code:CompanionErrorCode,message:string):Result<never>=>({ok:false,error:{code,message,retryable:false}})
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex')
@@ -51,6 +53,16 @@ export function requestSandbox(input:Request):Promise<Reply>{
   })
 }
 
+/** 宿主可在创建端口之前补档。只取指定身份的当前源码，不读取 previous 或执行输出。 */
+export function* iterateSandboxSources(db:DatabaseSync,identity:string):Generator<SandboxSource>{
+  if(!identity||!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='companion_sandbox_files'").get())return
+  const rows=db.prepare('SELECT project,path,content FROM companion_sandbox_files WHERE scope=? ORDER BY project,path')
+  for(const {project,path,content} of rows.iterate(identity)){
+    if(!slug(project)||!valid(path)||typeof content!=='string')continue
+    yield {identity,relativePath:project+'/'+path,content}
+  }
+}
+
 export function createIsolatedWorkspace(db:DatabaseSync,options:Options):WorkspacePort{
   db.exec('CREATE TABLE IF NOT EXISTS companion_sandbox_files (scope TEXT,project TEXT,path TEXT,content TEXT NOT NULL,previous TEXT,version TEXT NOT NULL,created TEXT NOT NULL,PRIMARY KEY(scope,project,path)) WITHOUT ROWID')
   const find=db.prepare('SELECT content,version,created FROM companion_sandbox_files WHERE scope=? AND project=? AND path=?')
@@ -77,10 +89,12 @@ export function createIsolatedWorkspace(db:DatabaseSync,options:Options):Workspa
       if(!slug(project)||!valid(path)||typeof content!=='string')return fail('INVALID_ARGUMENT','项目或文件名无效')
       if(Buffer.byteLength(content)>65536)return fail('QUOTA_EXCEEDED','单文件上限 64 KiB')
       const scope=options.scope()
+      if(!scope)return fail('FORBIDDEN_SCOPE','缺少沙箱身份')
       const total=db.prepare('SELECT count(*) AS n,coalesce(sum(length(cast(content as blob))),0) AS bytes FROM companion_sandbox_files WHERE NOT(scope=? AND project=? AND path=?)').get(scope,project,path)
       if(Number(total?.n)>=1024||Number(total?.bytes)+Buffer.byteLength(content)>50*1024*1024)return fail('QUOTA_EXCEEDED','工作区配额已满')
       const at=new Date().toISOString()
-      save.run(scope,project,path,content,randomUUID(),at)
+      if(save.run(scope,project,path,content,randomUUID(),at).changes!==1)return fail('UNAVAILABLE','源码未保存')
+      notifySandboxSaved(options.onSaved,scope,project,path,content)
       return ok(ref(project,path,content,at))
     },
     async readFile({projectSlug,path,lineRange}){
@@ -92,6 +106,7 @@ export function createIsolatedWorkspace(db:DatabaseSync,options:Options):Workspa
     async listArtifacts({projectSlug}){
       return ok(list.all(options.scope(),projectSlug).map(r=>ref(projectSlug,String(r.path),String(r.content),String(r.created))))
     },
+    archiveSources:scopedSandboxSources(options.scope,identity=>iterateSandboxSources(db,identity)),
     async runCode({projectSlug:project,command,args}){
       const entry=args[0]??''
       if(!slug(project)||command!=='node'||args.length!==1||!valid(entry)||entry.startsWith('-')||!/\.[cm]?js$/u.test(entry))
@@ -138,6 +153,7 @@ export function createIsolatedWorkspace(db:DatabaseSync,options:Options):Workspa
         const retry=await call({entry,files:files.map(f=>f.name===entry?{...f,text:candidate}:f)})
         if('exitCode'in retry&&retry.exitCode===0&&!retry.truncated&&unchanged()&&
           replace.run(candidate,randomUUID(),new Date().toISOString(),scope,project,entry,source.version!).changes===1){
+          notifySandboxSaved(options.onSaved,scope,project,entry,candidate)
           report('修复副本在新容器复验通过，已保留上一版')
           return ok({...retry,repaired:true,durationMs:result.durationMs+retry.durationMs})
         }

@@ -93,7 +93,7 @@ export function TiebaPanel({ transport = fallback, onChanged }: {
   const accountName = state?.uname || state?.uid
   return (
     <ChannelShell>
-      <ChannelSection title="百度贴吧" hint="未登录也可以按吧名浏览，或直接打开公开帖子。"
+      <ChannelSection title="百度贴吧" hint="无需登录即可浏览公开帖"
         actions={<Button size="sm" disabled={busy} onClick={() => account('/state')}>刷新状态</Button>}>
         <ChannelStatus tone={state?.loggedIn ? 'ok' : state?.saved ? 'warn' : 'idle'}
           text={state?.loggedIn ? String(accountName) + ' · ' + nameOfMode[state.mode] :

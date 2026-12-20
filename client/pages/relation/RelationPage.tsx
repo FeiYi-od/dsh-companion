@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useState, type JSX } from 'react'
 
 import { Button, Notice, Panel } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { call } from '../../api/transport.ts'
 
 const transport = { kind: 'http' as const }
@@ -116,7 +117,7 @@ export function RelationPage(): JSX.Element {
   return (
     <div className="dshc-page">
       <Panel
-        title="亲密关系"
+        title="关系等级"
         subtitle={
           data === undefined
             ? '读取中……'
@@ -124,18 +125,12 @@ export function RelationPage(): JSX.Element {
               ? '还没有设主人'
               : `主人：${owner.displayName}${owner.implied === true ? '（未显式设置，按唯一联系人对待）' : ''}`
         }
-        actions={<span className="dshc-read__meta">一个主人 · 其余最高朋友</span>}
       >
-        <Notice kind="info" variant="inline" title="这里的规则">
-          <strong>主人只能有一个</strong>，好感度上限 100。
-          <br />
-          其他人最高只能到<strong>朋友（80）</strong>，最低<strong>拉黑（0）</strong>。
-          <br />
-          同一个人挂在多个平台时（QQ / 微信 / B站），好感度和记忆是<strong>共享的</strong>。
-        </Notice>
+        <GuideDetail title="关系与好感度">主人只能有一位，好感度上限为 100。其他联系人最高为朋友（80），拉黑后好感度归零。</GuideDetail>
+        <p className="dshc-read__meta">同一联系人在各平台共享好感度和记忆。</p>
 
         {items.length === 0 ? (
-          <Notice kind="warn">还没有任何联系人。等她收到第一条消息后这里会长出来。</Notice>
+          <Notice kind="warn">还没有任何联系人。收到首条消息后会自动添加。</Notice>
         ) : (
           <ul className="dshc-relation__list">
             {items.map((item) => {

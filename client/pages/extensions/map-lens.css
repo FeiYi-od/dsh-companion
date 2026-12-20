@@ -1,0 +1,138 @@
+/* 弹出时仍由原位置占据画幅，保持日程页的滚动位置。 */
+.dshc-root .dshc-map-lens {
+  position:relative;
+  width:100%;
+  min-width:0;
+  aspect-ratio:16/9;
+}
+.dshc-root .dshc-lens-panel {
+  display:block;
+  position:static;
+  inset:auto;
+  width:100%;
+  max-width:none;
+  max-height:none;
+  margin:0;
+  padding:0;
+  border:none;
+  background:transparent;
+  color:inherit;
+  overflow:visible;
+}
+.dshc-root .dshc-lens-panel[open] {
+  position:fixed;
+  inset:0;
+  display:flex;
+  flex-direction:column;
+  align-items:stretch;
+  height:100dvh;
+  gap:8px;
+  padding:max(8px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right))
+    max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left));
+  background:var(--dshc-amb-gradient,var(--dshc-bg-content));
+  overflow:hidden;
+  overscroll-behavior:contain;
+}
+.dshc-root .dshc-lens-open,.dshc-root .dshc-lens-tools {
+  border:1px solid var(--lg-border);
+  border-radius:14px;
+  background:var(--lg-opaque-fill,var(--lg-surface-2));
+  backdrop-filter:var(--dshc-appearance-backdrop,var(--lg-blur-control));
+  box-shadow:var(--lg-specular),var(--lg-shadow-card);
+}
+.dshc-root .dshc-lens-tools {
+  display:flex;
+  align-self:center;
+  align-items:center;
+  padding:3px;
+  gap:2px;
+}
+.dshc-root .dshc-lens-open,.dshc-root .dshc-lens-tools button {
+  display:grid;
+  place-items:center;
+  min-width:36px;
+  height:36px;
+  padding:0;
+  margin:0;
+  font:inherit;
+  font-size:.85rem;
+  font-weight:600;
+  font-variant-numeric:tabular-nums;
+  color:var(--dshc-fg-1);
+  cursor:pointer;
+  touch-action:manipulation;
+}
+.dshc-root .dshc-lens-tools button {
+  border:none;
+  border-radius:10px;
+  background:transparent;
+}
+.dshc-root .dshc-lens-tools button:nth-child(2) {min-width:4.2em}
+.dshc-root .dshc-lens-tools button:last-child {margin-inline-start:6px}
+.dshc-root .dshc-lens-open {
+  position:absolute;
+  top:6px;
+  right:6px;
+  z-index:1;
+  border-radius:12px;
+}
+.dshc-root :is(.dshc-lens-open,.dshc-lens-tools) svg {
+  width:19px;
+  height:19px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.dshc-root .dshc-lens-open:is(:hover,:focus-visible),
+.dshc-root .dshc-lens-tools button:not([aria-disabled=true]):is(:hover,:focus-visible) {
+  background:var(--lg-opaque-fill,var(--lg-surface-hover));
+  color:var(--dshc-fg-link);
+}
+.dshc-root .dshc-lens-tools button[aria-disabled=true] {color:var(--dshc-fg-disabled);cursor:default}
+/* 小画幅右上角可能有地标，入口贴上沿并在相邻工具栏留出位置。 */
+@container (max-width:1120px) {
+  .dshc-root .dshc-atlas-bar:has(+ .dshc-map-lens) {padding-inline-end:44px}
+  .dshc-root .dshc-atlas-bar + .dshc-map-lens .dshc-lens-open {top:auto;bottom:calc(100% + 10px);right:0}
+}
+@media (pointer:coarse) {
+  .dshc-root .dshc-lens-tools button {min-width:42px;height:42px}
+}
+
+/* 直接调整画幅，让角色画布按实际尺寸重绘，保留 Atlas 的百分比定位。 */
+.dshc-root .dshc-lens-panel[open] .dshc-lens-view {
+  flex:1;
+  min-height:0;
+  container-type:size;
+  display:flex;
+  overflow:auto;
+  overscroll-behavior:contain;
+  overflow-anchor:none;
+  user-select:none;
+  border-radius:16px;
+}
+.dshc-root .dshc-lens-view[data-zoomed=true] {cursor:grab}
+.dshc-root .dshc-lens-view[data-dragging=true] {cursor:grabbing}
+.dshc-root .dshc-lens-panel[open] .dshc-lens-frame {
+  flex:none;
+  margin:auto;
+  width:calc(min(100cqw,100cqh * 16 / 9) * var(--lens-zoom));
+  aspect-ratio:16/9;
+}
+.dshc-root .dshc-lens-view[data-zoomed=true] .dshc-atlas-world .dshc-atlas-pin {
+  width:clamp(25px,5cqi,calc(50px * var(--lens-zoom)));
+}
+.dshc-root .dshc-lens-panel[open] img {-webkit-user-drag:none}
+.dshc-root .dshc-lens-footer {
+  min-width:0;
+  max-height:30dvh;
+  padding:4px 6px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  overflow-wrap:anywhere;
+}
+.dshc-root .dshc-lens-footer :is(.dshc-atlas-bar,.dshc-atlas-line) > * {
+  min-width:0;
+  max-width:100%;
+}

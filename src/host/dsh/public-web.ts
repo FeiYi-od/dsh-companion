@@ -65,8 +65,9 @@ export function targetUrl(value: string): URL {
 
 export const hostname = (url: URL): string => url.hostname.replace(/^\[|\]$/gu, '').replace(/\.$/u, '')
 
-export async function proxySocket(proxy: URL, address: Address, port: number, signal: AbortSignal): Promise<Socket> {
-  const authority = (address.family === 6 ? '[' + address.address + ']' : address.address) + ':' + port
+export async function proxySocket(proxy: URL, address: Address | {domain:string}, port: number, signal: AbortSignal): Promise<Socket> {
+  if('domain' in address&&(!/^[a-z0-9.-]+$/iu.test(address.domain)||port!==443))throw new PublicWebError('无效的代理目标')
+  const authority = ('domain' in address ? address.domain : address.family === 6 ? '[' + address.address + ']' : address.address) + ':' + port
   const authorization = proxy.username || proxy.password
     ? 'Basic ' + Buffer.from(decodeURIComponent(proxy.username) + ':' + decodeURIComponent(proxy.password)).toString('base64')
     : undefined

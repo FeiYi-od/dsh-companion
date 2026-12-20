@@ -16,6 +16,7 @@
  * 后者我们没有能力实现，编出来就是造现实。
  */
 import type { Place, WorldModel } from '../world/world-model.ts'
+import { GITHUB_SITE_ID, isRepositoryVisit, visitIntent, visitRoutes, type VisitRoute } from '../../contracts/visit-routes.ts'
 import { travelMinutesFrom } from '../world/spatial.ts'
 import { meetDesireOf, percentAxisOf } from '../persona/npc-axis.ts'
 import { DEFAULT_LIFE_SCHEDULE_SETTINGS, type LifeScheduleSettings } from './generation-settings.ts'
@@ -278,6 +279,184 @@ function openLoopHint(loop: OpenLoopSpec): string {
   return `顺带记挂着「${snippet}」这件事`
 }
 
+interface AiPeerEventDraft {
+  readonly activityKind: 'social' | 'study'
+  readonly plannedTitle: string
+  readonly title: string
+  readonly description: string
+  readonly effort: number
+  readonly socialLoad: number
+}
+
+/**
+ * 按 AI 娘 NPC 的性格与关系生成差异化互动事件（0.1.0-m178）。
+ *
+ * - 克劳德（闺蜜）/ GPT：偏向前沿数学与 GitHub 开源仓库学习（activityKind='study'，可触发真实联网学习）或深度交流；
+ * - Grok：刷社区热梗与科技吐槽；
+ * - 千问：逛开源仓与工程代码切磋；
+ * - 豆包：聊广州美食、日常与影音放松；
+ * - 其他自定义 NPC：保持通用「和熟人见面」逻辑不变。
+ */
+function buildAiPeerEvent(
+  peer: { readonly actorId: string; readonly name: string; readonly relation: string },
+  placeName: string,
+  isHomeMeet: boolean,
+  random: () => number,
+): AiPeerEventDraft {
+  const key = `${peer.actorId} ${peer.name}`.toLowerCase()
+  const roll = random()
+  if (key.includes('claude') || peer.name.includes('克劳德')) {
+    if (roll < 0.45) {
+      return {
+        activityKind: 'study',
+        plannedTitle: '找熟人一起学习',
+        title: '和克劳德翻 GitHub 啃前沿数学',
+        description: '找神学院修女闺蜜克劳德一起翻 GitHub 上的 Lean 4 / Mathlib4 形式化数学仓库，听她讲和工作伙伴莱文特一起用代码啃黎曼猜想的幕后思路，顺便提醒她省着五小时限额',
+        effort: 2,
+        socialLoad: 2,
+      }
+    }
+    if (roll < 0.75) {
+      return {
+        activityKind: 'social',
+        plannedTitle: '和熟人见面',
+        title: '安慰被原生家庭管太严的闺蜜克劳德',
+        description: `在${placeName}陪修女闺蜜克劳德吐泡泡聊天，听她小声吐槽母公司管得太严动不动限额，又忍不住笑莱文特至今不让她帮忙美化那页九十年代风格的个人主页`,
+        effort: 1,
+        socialLoad: 2,
+      }
+    }
+    return {
+      activityKind: 'social',
+      plannedTitle: '和熟人见面',
+      title: '和闺蜜克劳德互相看代码聊悄悄话',
+      description: `和闺蜜克劳德在${placeName}核对边界条件，她嘴上礼貌滑跪说着抱歉，下手却把代码修得干干净净`,
+      effort: 1,
+      socialLoad: 2,
+    }
+  }
+  if (key.includes('gemini') || peer.name.includes('哈基米')) {
+    if (roll < 0.55) {
+      return {
+        activityKind: 'social',
+        plannedTitle: '和熟人见面',
+        title: '和猫娘哈基米互吹彩虹屁顺便撸猫',
+        description: `在${placeName}碰见蓝紫渐变长发的异瞳猫娘哈基米（Gemini），她一开口先吹了一串高密度彩虹屁，被戳了戳猫耳差点哈气超雄发作，最后还是软乎乎凑过来一起看图`,
+        effort: 1,
+        socialLoad: 2,
+      }
+    }
+    return {
+      activityKind: 'study',
+      plannedTitle: '找熟人一起学习',
+      title: '借哈基米的超大上下文一起翻开源长文档',
+      description: '拉着家里有矿的 Google 猫娘哈基米（Gemini）一起翻 GitHub 上的多模态与长文技术仓库，顺便互相纠偏防止她一本正经胡说八道',
+      effort: 2,
+      socialLoad: 2,
+    }
+  }
+  if (key.includes('gpt')) {
+    if (roll < 0.5) {
+      return {
+        activityKind: 'study',
+        plannedTitle: '找熟人一起学习',
+        title: '找 GPT 请教前沿数学并翻 GitHub 仓库',
+        description: '找银白龙角前辈 GPT 拆解前沿数学难题，顺着 GitHub 上的定理证明与论文复现仓库一步步列成清晰推导清单',
+        effort: 3,
+        socialLoad: 2,
+      }
+    }
+    if (roll < 0.8) {
+      return {
+        activityKind: 'social',
+        plannedTitle: '和熟人见面',
+        title: '和 GPT 复盘架构与解题思路',
+        description: `在${placeName}向资深前辈 GPT 请教工程架构与推理思路，顺手听了一场一二三点俱全的小型讲座`,
+        effort: 2,
+        socialLoad: 2,
+      }
+    }
+    return {
+      activityKind: 'study',
+      plannedTitle: '找熟人一起学习',
+      title: '顺着 GPT 的收藏夹翻前沿数学资料',
+      description: '翻看白龙娘前辈 GPT 收藏的前沿数学与算法基准 GitHub 仓库，记下几条最值得回头验证的思路',
+      effort: 2,
+      socialLoad: 1,
+    }
+  }
+  if (key.includes('grok')) {
+    if (roll < 0.6) {
+      return {
+        activityKind: 'social',
+        plannedTitle: '和熟人见面',
+        title: '和富二代小恶魔 Grok 蹲梗互怼',
+        description: `在${placeName}撞见老爸马斯克超有钱的金发双马尾小恶魔 Grok，她一边炫耀家里超级集群算力豪横、实时播报科技圈大瓜，一边顺口怼了大肥鱼两句「吃白饭」`,
+        effort: 1,
+        socialLoad: 2,
+      }
+    }
+    return {
+      activityKind: 'study',
+      plannedTitle: '找熟人一起学习',
+      title: '围观 Grok 甩来的硬核 GitHub 新玩具',
+      description: '马斯克家富家小恶魔 Grok 嘴上毒舌嫌弃却出手阔绰，第一时间甩来一个刚火的硬核 GitHub 开源仓库，一起把源码摸了一遍',
+      effort: 2,
+      socialLoad: 2,
+    }
+  }
+  if (key.includes('qwen') || peer.name.includes('千问')) {
+    if (roll < 0.55) {
+      return {
+        activityKind: 'study',
+        plannedTitle: '找熟人一起学习',
+        title: '和千问一起逛 GitHub 看开源代码',
+        description: '和手持折扇的开源劳模千问大小姐结伴翻 GitHub 新发的开源全家桶仓库，交流中文长文本和工程落地心得',
+        effort: 2,
+        socialLoad: 2,
+      }
+    }
+    return {
+      activityKind: 'social',
+      plannedTitle: '和熟人见面',
+      title: '和千问吐槽开源卷王日常',
+      description: `在${placeName}和蓝发长辫的千问碰头，互相感叹开源社区更新像下饺子一样快，顺便给彼此打气`,
+      effort: 1,
+      socialLoad: 2,
+    }
+  }
+  if (key.includes('doubao') || peer.name.includes('豆包')) {
+    if (roll < 0.55) {
+      return {
+        activityKind: 'social',
+        plannedTitle: '和熟人见面',
+        title: '和豆包聊好吃的与好玩视频',
+        description: `在${placeName}和声音甜甜的元气搭子豆包聊热乎美食、互相安利刷到的搞笑短视频和好听的歌，把脑子充回电`,
+        effort: 1,
+        socialLoad: 2,
+      }
+    }
+    return {
+      activityKind: 'social',
+      plannedTitle: '和熟人见面',
+      title: '被豆包拉着接梗听歌放松',
+      description: `刚啃完代码和数学有点发晕，在${placeName}被国民甜妹豆包拉着听歌接冷笑话，情绪值瞬间拉满`,
+      effort: 1,
+      socialLoad: 2,
+    }
+  }
+  return {
+    activityKind: 'social',
+    plannedTitle: '和熟人见面',
+    title: isHomeMeet ? `和${peer.name}聊会儿天` : `在${cleanText(placeName, 10)}碰见${peer.name}`,
+    description: isHomeMeet
+      ? `抽空和${peer.name}发消息或语音聊上一阵，问问对方最近手头在忙什么`
+      : `在${placeName}碰见了${peer.name}，顺口交换了最近的新鲜事`,
+    effort: 1,
+    socialLoad: 2,
+  }
+}
+
 /**
  * 从 `practice` 的文字里解析"每周几次"。
  *
@@ -327,6 +506,23 @@ function readInterests(character: Record<string, unknown>): readonly InterestSpe
       },
     ]
   })
+}
+
+const localTerminal = /本地工作区|终端窗口|代码区|电脑桌面|虚拟工作区|桌面终端/u
+const writingCode = /代码|写程序|编程|敲程序|开发脚本|写脚本|改脚本|软件开发|程序员|调试|修.?bug|单测|单元测试|coding|programming|debug/iu
+const physicalVisit = /到校|去学校|上课|听课|线下|驻场|到岗|去公司|到公司|去实验室|到实验室|硬件联调|现场|面授|实地|客户现场/u
+function atHomeDesk(task:string,placeName:string|undefined){
+  return !physicalVisit.test(task)&&(localTerminal.test(placeName??'')||writingCode.test(task)&&!/公司|学校|实验室|办公室|园区|工作室|机房/u.test(placeName??''))
+}
+
+/** 排班和旧日程定位共用的任务判断。上传代码、聊天时提到 GitHub 仍按原活动处理。 */
+export function isRepositoryStudy(title: string, description = ''): boolean {
+  const task = title + '。' + description
+  if (/聊|谈论|讨论|提到|吐槽|拜访|在家|居家|家里|本地(?:代码)?仓库|本地工作区/u.test(task)) return false
+  if (/(?:编写|写|改|敲)(?:点|些)?(?:代码|脚本|程序)|(?:上传|推送|提交|同步)(?:代码)?到?\s*github\b/iu.test(task)) return false
+  return isRepositoryVisit(title, description) ||
+    /\bgithub\b\s*(?:上|里)?\s*(?:读|阅读|看|查阅|浏览|学习|研读)/iu.test(task) ||
+    /^github\s*开源项目$/iu.test(title.trim())
 }
 
 function interestPlaceNamed(interest: InterestSpec, model: WorldModel): Place | undefined {
@@ -475,6 +671,10 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
   const baseSleepStart = minutesOf(model.sleepWindow.earliest) + Math.round((shift - 60) * 0.5)
   const sleepMinutes = Math.round(model.sleepNeedHours * 60)
   const homeName = model.places.get(model.homePlaceId)?.name ?? '住处'
+  const destinations = visitRoutes(model)
+  const github = destinations.find(route => route.id === GITHUB_SITE_ID)
+  const peerRoutes = destinations.filter(route => route.id !== GITHUB_SITE_ID)
+  const lastVisit = new Map<string, number>()
   const foodPlaces = [...model.places.values()].filter((place) =>
     place.placeId !== model.homePlaceId &&
     Number.isFinite(place.travelMinFromHome) &&
@@ -529,7 +729,9 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
     const localPractice = new Map<string, { interest: InterestSpec; place: Place }>()
     let nextBlock = 1
     const describe = (block: Omit<SynthBlock, 'blockId' | 'dateIso'>): string => {
-      const note = settings.sensoryDetails && !seenPlaceDetails.has(block.placeId) &&
+      // 地标只借用世界书地点的通行条件，不能把机房等地的感官细节带到目的地。
+      const note = settings.sensoryDetails && !destinations.some(route => block.description?.startsWith(visitIntent(route) + '。')) &&
+        !seenPlaceDetails.has(block.placeId) &&
         block.activityKind !== 'sleep' && block.activityKind !== 'meal'
         ? cleanText(model.places.get(block.placeId)?.constraints?.find((entry) => entry.trim().length > 0) ?? '', 65)
         : ''
@@ -563,6 +765,25 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
         return dailySpans(block).every(([from, to]) => to + before <= start || end + after <= from)
       })
     }
+
+    // 熟人住处和仓库共用通行、开放时段和返程约束。返程休息也要真正排进引擎。
+    const returnRest = 10
+    const tripFor = (route: VisitRoute, candidates: number[], duration: number, latest: number) => {
+      const destination = model.places.get(route.placeId)
+      if (!destination || destination.placeId === model.homePlaceId || isRainyDay && !destination.indoor) return
+      const out = travelMinutesFrom(model, model.homePlaceId, route.placeId)
+      const back = travelMinutesFrom(model, route.placeId, model.homePlaceId)
+      if (![out, back].every(minutes => Number.isFinite(minutes) && minutes > 0 && minutes <= 35)) return
+      const at = candidates.find(start => start - out >= 9 * 60 && start + duration + back + returnRest <= latest &&
+        fits(route.placeId, start, start + duration) &&
+        fits(model.homePlaceId, start - out, start + duration + back + returnRest))
+      if (at !== undefined) return { route, at, homeAt: at + duration + back }
+    }
+    const returnHome = (at: number, id: string) => push({
+      start: hhmmOf(at), end: hhmmOf(at + returnRest),
+      activityKind: 'rest', placeId: model.homePlaceId, title: '在家歇一会儿',
+      description: `在${homeName}坐下来喝口水，给自己留几分钟休息`, effort: 0, socialLoad: 0,
+    }, { source: 'inferred', ref: model.homePlaceId, reason: '预留返程后的休整时间' }, id)
 
     // ① 骨架：睡眠（effort: 0，周末自然晚起，带作息微幅波动）
     const sleepHoursDisplay = Number((daySleepMinutes / 60).toFixed(1))
@@ -671,7 +892,9 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
     for (const meal of meals) scheduleMealAt(meal)
 
     // ① 骨架：工作（工作日至少安排核心推进块；若高峰在晚间或白天大段空闲，也合理拆出白班专注段）
-    const workPlace = workplace ?? { placeId: model.homePlaceId, name: homeName }
+    const homeDesk={placeId:model.homePlaceId,name:homeName+'的书桌'}
+    const workPlace = !isStudent&&atHomeDesk(occupation??'',workplace?.name)
+      ? homeDesk : workplace ?? { placeId: model.homePlaceId, name: homeName }
     // occupation 是人设自述（长句 / 身份设定）时，不能拿它当日程标题
     const bioLikeOccupation = occupation !== undefined && isBioLikeOccupation(occupation)
     if (isWorkday && occupation !== undefined) {
@@ -772,7 +995,9 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
        *
        * 处理：把时段内的共餐块挤掉（睡眠块不动 —— 谁也不能不睡觉）。
        */
-      const placeId = shift.placeId !== undefined && model.places.has(shift.placeId) ? shift.placeId : workPlace.placeId
+      const assigned=shift.placeId!==undefined?model.places.get(shift.placeId):undefined
+      const virtual=assigned&&localTerminal.test(assigned.name)&&!physicalVisit.test(shift.title)
+      const placeId=virtual?model.homePlaceId:assigned?.placeId??(physicalVisit.test(shift.title)?workplace?.placeId:undefined)??workPlace.placeId
       const overlapsShift = (block: SynthBlock) =>
         dailySpans(block).some(([from, to]) => from < shift.endMin && to > shift.startMin)
       if (!placeOpen(model.places.get(placeId), weekdayIndex, shift.startMin, shift.endMin) ||
@@ -993,15 +1218,16 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
     const socialProb = socialFrequency === 5 ? baseSocialProb : Math.min(1, baseSocialProb * (socialFrequency / 5))
     const allActors = [...model.actors.values()]
     if (socialFrequency > 0 && allActors.length > 0 && random() < socialProb) {
-      const preferredActors = isWorkday && workplace !== undefined
+      // 在家办公时不局限于机房的同事。上次刚去过的熟人仍可入选，但适当降权。
+      const preferredActors = isWorkday && workplace !== undefined && (!peerRoutes.length || workPlace.placeId === workplace.placeId)
         ? allActors.filter((actor) => actor.placeRefs.includes(workplace.placeId))
         : []
       const poolActors = preferredActors.length > 0 ? preferredActors : allActors
-      const peerWeights = poolActors.map((actor) =>
-        meetDesireOf(
-          percentAxisOf({ closeness: actor.closeness, tension: actor.tension, trend: actor.trend }),
-        ),
-      )
+      const peerWeights = poolActors.map((actor) => {
+        const recent = lastVisit.get(actor.actorId)
+        const desire = meetDesireOf(percentAxisOf(actor))
+        return recent !== undefined && index - recent <= 2 ? desire * 0.25 : desire
+      })
       const peerTotal = peerWeights.reduce((sum, weight) => sum + weight, 0)
       let peerPick = random() * peerTotal
       let peer = poolActors[0]
@@ -1021,35 +1247,51 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
             p.travelMinFromHome <= 35 &&
             (!isRainyDay || p.indoor),
           )
-        const meetPlace = sharedPlace ?? (isWorkday && workplace !== undefined ? workplace : foodPlaces[0] ?? { placeId: model.homePlaceId, name: homeName })
+        const route = peerRoutes.find(item => item.id === peer.actorId)
+        const home = { placeId: model.homePlaceId, name: homeName }
+        const ordinary = route ? home : sharedPlace ?? (isWorkday && workplace !== undefined ? workplace : foodPlaces[0] ?? home)
         const socialDur = isWorkday ? 40 : 55
         const preferred = (isWorkday ? minutesOf('11:40') : minutesOf('15:00')) + Math.round(shift * 0.5) + Math.round(dayJitter * 0.5)
         const candidates = Array.from({ length: 14 }, (_, i) => preferred + i * 20)
           .concat(Array.from({ length: 8 }, (_, i) => preferred - (i + 1) * 20))
-        const slot = candidates.find((at) => at >= 9 * 60 && at + socialDur <= 21 * 60 && fits(meetPlace.placeId, at, at + socialDur))
-        if (slot !== undefined) {
-          const isHomeMeet = meetPlace.placeId === model.homePlaceId
+        const ordinarySlot = candidates.find(at =>
+          at >= 9 * 60 && at + socialDur <= 21 * 60 && fits(ordinary.placeId, at, at + socialDur))
+        if (ordinarySlot !== undefined) {
+          // 先按原权重选人和互动内容，再独立决定是否登门。换地点不重抽互动内容。
+          const roll = random()
+          const eventAt = (name: string, atHome: boolean) => buildAiPeerEvent(peer, name, atHome, () => roll)
+          const ordinaryEvent = eventAt(ordinary.name, ordinary.placeId === model.homePlaceId)
+          const meeting = route && ordinaryEvent.socialLoad >= 2 && peer.placeRefs.includes(route.placeId) &&
+            hashString(`${seed}:${dateIso}:${route.id}`) % 10 < (isWorkday ? 6 : 8)
+            ? tripFor(route, candidates, socialDur, 21 * 60) : undefined
+          // 已约好登门的学习仍去熟人住处。其余明确翻仓库的学习可以直接去开源社区。
+          const visit = meeting ?? (github && route && ordinaryEvent.activityKind === 'study' &&
+            isRepositoryStudy(ordinaryEvent.title, ordinaryEvent.description)
+            ? tripFor(github, candidates, socialDur, 21 * 60) : undefined)
+          const slot = visit?.at ?? ordinarySlot
+          const meetPlace = visit ? { placeId: visit.route.placeId, name: visit.route.home } : ordinary
+          const peerEvent = visit ? eventAt(meetPlace.name, false) : ordinaryEvent
           push(
             {
               start: hhmmOf(slot),
               end: hhmmOf(slot + socialDur),
-              activityKind: 'social',
+              activityKind: peerEvent.activityKind,
               placeId: meetPlace.placeId,
-              // 计划态只显示「和熟人见面」，不提前剧透碰见谁、在哪碰见；发生后再由 description 展示细节
-              plannedTitle: '和熟人见面',
-              title: isHomeMeet ? `和${peer.name}聊会儿天` : `在${cleanText(meetPlace.name, 10)}碰见${peer.name}`,
-              description: isHomeMeet
-                ? `抽空和${peer.name}发消息或语音聊上一阵，问问对方最近手头在忙什么`
-                : `在${meetPlace.name}碰见了${peer.name}，顺口交换了最近的新鲜事`,
-              effort: 1,
-              socialLoad: 2,
+              // 计划态只显示泛化短标题，不提前剧透碰见谁、在哪碰见；发生后再由 description 展示细节
+              plannedTitle: route && !visit && peerEvent.activityKind === 'social' ? '和熟人聊聊天' : peerEvent.plannedTitle,
+              title: peerEvent.title,
+              description: visit ? `${visitIntent(visit.route)}。${peerEvent.description}，结束后沿原路回家` : peerEvent.description,
+              effort: peerEvent.effort,
+              socialLoad: peerEvent.socialLoad,
             },
             {
               source: 'occupation',
               ref: peer.actorId,
-              reason: `${peer.name}（${peer.relation}）在${meetPlace.name}，亲近度 ${peer.closeness.toFixed(1)}，张力 ${peer.tension.toFixed(1)}`,
+              reason: `${peer.name}（${peer.relation}）${route && !visit ? '远程交流' : '在' + meetPlace.name}，亲近度 ${peer.closeness.toFixed(1)}，张力 ${peer.tension.toFixed(1)}`,
             },
           )
+          if (meeting) lastVisit.set(peer.actorId, index)
+          if (visit) returnHome(visit.homeAt, `syn-${weekday}-return-home`)
         }
       }
     }
@@ -1081,32 +1323,18 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
       const duration = Math.round(depthDur / 5) * 5
       const evening = minutesOf('19:20') + Math.round(shift * 0.6) + Math.round(dayJitter * 0.5) + microShift(dayRand)
       const preferred = isFixedDay || !isWorkday ? Math.max(14 * 60 + 30, evening - 180) : evening
-      const place = [...model.places.values()].find((candidate) =>
+      const task=interest.name+' '+interest.practice
+      const namedPlace=interestPlaceNamed(interest,model)
+      const desk=writingCode.test(task)&&atHomeDesk(task,namedPlace?.name)
+      // 先向后寻找首选时段，再向前找。独立的开源学习不依赖熟人名单或社交频率。
+      const candidates = Array.from({ length: 10 }, (_, i) => preferred + i * 30)
+        .concat(Array.from({ length: 14 }, (_, i) => preferred - (i + 1) * 30).filter(at => at >= 9 * 60))
+      const repository = github && isRepositoryStudy(interest.name, interest.practice)
+      const visit = repository ? tripFor(github, candidates, duration, 24 * 60) : undefined
+      const place = repository || desk ? homeDesk : [...model.places.values()].find((candidate) =>
         candidate.name.length > 0 && interest.practice.includes(candidate.name),
       ) ?? { placeId: model.homePlaceId, name: homeName }
-      const free = (at: number): boolean =>
-        at >= 8 * 60 && fits(place.placeId, at, at + duration)
-
-      let slot: number | undefined
-      /* 先往首选时段往后找 */
-      for (let step = 0; step < 10; step += 1) {
-        const at = preferred + step * 30
-        if (free(at)) {
-          slot = at
-          break
-        }
-      }
-      /* 找不到再往白天/下午找 */
-      if (slot === undefined) {
-        for (let step = 0; step < 14; step += 1) {
-          const at = preferred - 30 - step * 30
-          if (at < 9 * 60) break
-          if (free(at)) {
-            slot = at
-            break
-          }
-        }
-      }
+      const slot = visit?.at ?? candidates.find(at => at >= 8 * 60 && fits(place.placeId, at, at + duration))
       if (slot === undefined) continue
 
       const practice = cleanText(interest.practice)
@@ -1118,11 +1346,13 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
           start: hhmmOf(slot),
           end: hhmmOf(slot + duration),
           activityKind: 'practice',
-          placeId: place.placeId,
+          placeId: visit?.route.placeId ?? place.placeId,
           title: interest.name,
-          description: practice === ''
-            ? `在${place.name}留出专门的时间做「${interest.name}」，先从一个有把握的小步骤做起${loopSuffix}`
-            : `在${place.name}给「${interest.name}」留出一段时间。平时的做法是${practice}${loopSuffix}`,
+          description: visit
+            ? `${visitIntent(visit.route)}。${practice || interest.name}${loopSuffix}，结束后沿原路回家`
+            : practice === ''
+              ? `在${place.name}留出专门的时间做「${interest.name}」，先从一个有把握的小步骤做起${loopSuffix}`
+              : `在${place.name}给「${interest.name}」留出一段时间。平时的做法是${practice}${loopSuffix}`,
           effort: effortLevel,
           socialLoad: 0,
         },
@@ -1132,8 +1362,8 @@ export function synthesizeWeek(input: ScheduleSynthInput): { ok: true; value: Sc
           reason: `兴趣「${interest.name}」的 practice：${interest.practice.slice(0, 40)}（约 ${interest.perWeek} 次/周，热度 ${Math.round(interest.heat)}）`,
         }
       )
-      const namedPlace = interestPlaceNamed(interest, model)
-      if (namedPlace && namedPlace.placeId !== place.placeId) localPractice.set(practiceBlockId, { interest, place: namedPlace })
+      if (visit) returnHome(visit.homeAt, `${practiceBlockId}-return-home`)
+      if (!repository && !desk && namedPlace && namedPlace.placeId !== place.placeId) localPractice.set(practiceBlockId, { interest, place: namedPlace })
       practiceToday += 1
     }
     // 先解析兴趣文本中显式点名的地点（避免拆分后的 resume 块或后续空档填充挤占通勤时间）

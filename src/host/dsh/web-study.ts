@@ -1,4 +1,5 @@
 import type { BrowsePages, BrowsedPage } from './daily-study.ts'
+import {githubBookmarks,type createGithubReader} from './github-discovery.ts'
 import type { createPublicWeb } from './public-web.ts'
 import type { SearchConfig, SearchHit } from './search-config.ts'
 
@@ -31,6 +32,10 @@ const TOPICS = [
     query: '叙事结构 短篇小说写作技巧', fallback: 'https://en.wikipedia.org/wiki/Short_story' },
   { match: /计算|系统|网络|架构|算法|赛博|cyber|network|system|algorithm/iu,
     query: '分布式系统 容错设计原理', fallback: 'https://en.wikipedia.org/wiki/Fault_tolerance' },
+  { match: /数学|形式化|证明|定理|前沿数学|黎曼|莱文特|lean|mathlib|riemann|levent|克劳德|claude|\bgpt\b|github/iu,
+    query: 'site:github.com leanprover-community mathlib4 formal mathematics theorem proving', fallback: 'https://github.com/leanprover-community/mathlib4' },
+  { match: /开源|模型权重|千问|qwen|gemini|哈基米|llm|transformer/iu,
+    query: 'site:github.com open source LLM architecture README', fallback: 'https://github.com/deepseek-ai/DeepSeek-V3' },
 ] as const
 
 const GENERIC = /^(?:今日新闻|最新消息|科技资讯|热点新闻|热点话题|今日热搜|热搜|新闻|资讯|科技|推荐|视频|游戏|随便看看|每日一读|大家快来看这个视频|(?:daily|latest|tech|breaking|top)\s+(?:news|headlines|stories)|news|video|trending|update)(?:\s*\d+)?$/iu
@@ -60,27 +65,42 @@ export function deriveCuriosityQueries(observations: readonly string[], limit = 
 }
 
 export function createWebStudy(options: {
+  readonly github?:ReturnType<typeof createGithubReader>
   readonly config: () => SearchConfig
   readonly web: Pick<ReturnType<typeof createPublicWeb>, 'open' | 'encyclopedia'>
   readonly search: (query: string, config: SearchConfig) => Promise<readonly SearchHit[]>
-  readonly environmentProxy?: () => string | undefined
+  readonly proxy?: (config: SearchConfig) => string | Promise<string>
+  readonly environmentProxy?: () => string | undefined | Promise<string | undefined>
 }): BrowsePages {
   return async ({ dateKey, topics, observations = [] }) => {
     const config = options.config()
     if (config.onlineStudyEnabled === false || config.webReadEnabled === false) return []
     const dayNumber = Math.floor(Date.parse(dateKey + 'T00:00:00Z') / 86_400_000)
     if (!Number.isFinite(dayNumber)) return []
-    const proxy = config.webProxy || options.environmentProxy?.() || ''
+    const proxy = async () => options.proxy
+      ? options.proxy(config)
+      : config.webProxy || await options.environmentProxy?.() || ''
     const signal = AbortSignal.timeout(35_000)
     const attempted = new Set<string>()
     const seen = new Set<string>()
     const pages: BrowsedPage[] = []
+    // 只使用完成的学习活动对应的公开书签，不向外部服务发送日程或人设原文。
+    const peerTopic=topics.find(topic=>topic.startsWith('GitHub · '))
+    if(options.github&&peerTopic){
+      for(const repo of githubBookmarks(peerTopic).slice(0,2)){
+        const result=await options.github({action:'readme',repo},signal)
+        if(result.ok&&result.action==='readme'&&result.text.length>=120){
+          return [{title:repo+' · README',url:'https://github.com/'+repo,text:result.text,topic:peerTopic}]
+        }
+        if(signal.aborted||!result.ok&&result.code==='RATE_LIMITED')break
+      }
+    }
     const collect = async (urls: readonly string[], topic: string, limit: number, fromObservation = false) => {
       for (const url of urls) {
         if (signal.aborted || pages.length >= limit) break
         if (attempted.has(url)) continue
         attempted.add(url)
-        const page = await options.web.open(url, proxy, signal).catch(() => undefined)
+        const page = await options.web.open(url, await proxy(), signal).catch(() => undefined)
         if (!page || page.text.length < 120 || seen.has(page.url)) continue
         seen.add(page.url)
         pages.push({ ...page, topic, ...(fromObservation ? { observationQuery: topic } : {}) })
@@ -88,7 +108,7 @@ export function createWebStudy(options: {
     }
     const searchTimeout = Math.min(Math.max(config.timeoutMs || 10_000, 6_000), 12_000)
     const search = (query: string) => options.search(query, { ...config, maxResults: 3, timeoutMs: searchTimeout }).catch(() => [])
-    const encyclopedia = (query: string) => options.web.encyclopedia(query, proxy, signal).catch(() => [])
+    const encyclopedia = async (query: string) => options.web.encyclopedia(query, await proxy(), signal).catch(() => [])
     const curiosity = config.enabled ? deriveCuriosityQueries(observations) : []
     if (curiosity.length > 0) {
       const hits = await Promise.all(curiosity.map(search))

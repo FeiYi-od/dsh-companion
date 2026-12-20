@@ -176,7 +176,8 @@ test('renderPersonaText：自检块第 4 条覆盖语癖与鲜活度，旧三条
     temperament: { traits: [{ trait: 'conscientiousness', level: 4 }] },
     expression: { askBackPolicy: 'never-asks' },
   })
-  assert.ok(text.includes('【发出去之前，用这三条过一遍】'))
+  assert.ok(text.includes('【发出去之前，用这五条过一遍】'))
+  assert.ok(text.includes('5. 别念内部状态数字'))
   assert.ok(text.includes('1. 这句话像不像她说的？不像就重写。'))
   assert.ok(text.includes('作为AI / 很高兴为您服务 / 希望对你有帮助 / 总之 / 需要注意的是'))
   assert.ok(text.includes('3. 闲聊是否有不必要的总结？实际任务需要的结构和细节应保留。'))

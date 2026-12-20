@@ -31,7 +31,7 @@
 export interface KnowledgeChunk {
   readonly chunkId: string
   readonly docId: string
-  /** 标题路径，例如 `['第 3 章', '材料选用']`。没有标题的文档是空数组。 */
+  /** 标题路径，例如 `['第 3 章', '补纸选配']`。没有标题的文档是空数组。 */
   readonly headingPath: readonly string[]
   readonly text: string
   readonly charCount: number
@@ -283,7 +283,7 @@ export function extractTriggers(text: string, limit = 12): readonly string[] {
     if (!STOP_WORDS.has(key)) counts.set(key, (counts.get(key) ?? 0) + 1)
   }
 
-  /* ③ 排序：次数优先，同次数**短的优先**（"补纸"比"材料选用"更可能是真词） */
+  /* ③ 排序：次数优先，同次数**短的优先**（"补纸"比"补纸选配"更可能是真词） */
   return [...counts.entries()]
     .sort((a, b) => {
       if (b[1] !== a[1]) return b[1] - a[1]

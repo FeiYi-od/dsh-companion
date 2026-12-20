@@ -130,6 +130,8 @@ export interface ContactStore {
   ): Result<{ readonly contact: Contact; readonly clamped: boolean; readonly actualDelta: number }>;
   /** 当前主人（最多一个）。 */
   owner(): Contact | undefined;
+  /** 切换身份时恢复主人好感的绝对值，不产生虚假的调分记录。 */
+  restoreOwnerFavorability?(score:number):void;
   /** 显式跨平台合并（§05.7）：必须给确认人。 */
   link(contactId: string, keys: readonly PlatformIdentityKey[], confirmedBy: string): Result<CrossPlatformLink>;
   /** 拆分合并关系（§05.13）：本次 link 作废，双方修订号递增。 */
@@ -369,6 +371,12 @@ export function createContactStore(options: ContactStoreOptions = {}): ContactSt
       };
       contacts.set(contactId, next);
       return { ok: true, value: { contact: next, clamped: change.clamped, actualDelta: change.actualDelta } };
+    },
+
+    restoreOwnerFavorability(score) {
+      const owner=api.owner()
+      if(!owner)return
+      contacts.set(owner.contactId,{...owner,favorability:clampFavorability(score,'owner'),favorabilityLog:[]})
     },
 
     owner() {

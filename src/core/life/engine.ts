@@ -1178,6 +1178,36 @@ export class LifeEngine {
 
   /* ------------------------------ 休息 ------------------------------ */
 
+  /**
+   * 居家互动只在当前时刻记一次身体变化。临时清醒的展示和到期恢复由宿主负责，
+   * 进行中的睡眠照常结算。被叫醒默认补记 3 分钟睡债，单次最多 5 分钟。
+   */
+  reactAtHome(kind: 'wake' | 'annoy' | 'comfort', awakeMinutes = 3): Result<{ readonly body: BodyState }> {
+    const effects = { wake: [-0.12, 3], annoy: [-0.06, 1], comfort: [0.05, -1] } as const
+    if (!Object.hasOwn(effects, kind)) {
+      return { ok: false, error: { code: 'INVALID_ARGUMENT', message: '未知的居家互动', retryable: false } }
+    }
+    if (kind === 'wake' && (!Number.isFinite(awakeMinutes) || awakeMinutes <= 0)) {
+      return { ok: false, error: { code: 'INVALID_ARGUMENT', message: '清醒时长必须是正的有限分钟数', retryable: false } }
+    }
+    const before = this.bodyState
+    const [moodDelta, stressDelta] = effects[kind]
+    this.bodyState = {
+      ...before,
+      mood: Math.min(2, Math.max(-2, before.mood + moodDelta)),
+      stress: Math.min(100, Math.max(0, before.stress + stressDelta)),
+      sleepDebtMin: kind === 'wake'
+        ? Math.min(2400, Math.max(0, before.sleepDebtMin) + Math.min(5, awakeMinutes))
+        : before.sleepDebtMin,
+    }
+    const recorded = this.recordBody(this.nowIso(), `home:${kind}`)
+    if (!recorded.ok) {
+      this.bodyState = before
+      return recorded
+    }
+    return { ok: true, value: { body: this.bodyState } }
+  }
+
   /** 休息或睡眠（抵睡眠债的只有 `sleep`）。 */
   rest(minutes: number, kind: 'rest' | 'sleep'): Result<{ readonly body: BodyState; readonly endedAt: string }> {
     if (!(minutes > 0)) {

@@ -1,0 +1,60 @@
+.dshc-root .dshc-atlas-world > .dshc-island-play {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+}
+
+/* 默认是静态纸船和星空。只在允许动态时播放有限次动画。 */
+@media (prefers-reduced-motion:no-preference) {
+  .dshc-root:not([data-dshc-motion=reduced]) .dshc-island-play:not([data-motion=off]) .dshc-island-boat {
+    animation:dshc-island-drift var(--island-drift) linear both;
+  }
+  .dshc-root:not([data-dshc-motion=reduced]) .dshc-island-play[data-motion=auto] .dshc-island-paper {
+    animation:dshc-island-bob 1.8s ease-in-out 4;
+  }
+  .dshc-root:not([data-dshc-motion=reduced]) .dshc-island-play[data-motion=auto] .dshc-island-ring {
+    transform-box:fill-box;
+    transform-origin:center;
+    animation:dshc-island-ripple 1.5s ease-out var(--island-delay,0s) both;
+  }
+  .dshc-root:not([data-dshc-motion=reduced]) .dshc-island-play[data-motion=auto] .dshc-island-sky {
+    transition:opacity .68s ease-in-out;
+  }
+  .dshc-root:not([data-dshc-motion=reduced]) .dshc-island-play[data-motion=auto] .dshc-island-meteor,
+  .dshc-root:not([data-dshc-motion=reduced]) .dshc-island-play[data-motion=eco] .dshc-island-meteor[data-main=true] {
+    animation:dshc-island-shoot .96s ease-in var(--island-delay) backwards;
+  }
+}
+
+/* 位移用 SVG 原画单位。从人字桥南侧，沿茶点屋与天文台之间的水道绕过沙滩。 */
+@keyframes dshc-island-drift {
+  0%   {transform:translate(812px,750px);opacity:0}
+  4%   {opacity:1}
+  8%   {transform:translate(830px,762px)}
+  16%  {transform:translate(842px,779px)}
+  22%  {transform:translate(843px,794px)}
+  29%  {transform:translate(837px,809px)}
+  36%  {transform:translate(822px,827px)}
+  45%  {transform:translate(800px,845px)}
+  55%  {transform:translate(770px,864px)}
+  68%  {transform:translate(725px,885px)}
+  80%  {transform:translate(683px,903px)}
+  90%  {transform:translate(653px,914px);opacity:1}
+  100% {transform:translate(624px,922px);opacity:0}
+}
+@keyframes dshc-island-bob {
+  25% {transform:translateY(-2px) rotate(-3deg)}
+  75% {transform:translateY(1px) rotate(2deg)}
+}
+@keyframes dshc-island-ripple {
+  from {transform:scale(.46);opacity:0}
+  18%  {opacity:.94}
+  to   {transform:scale(1.65);opacity:0}
+}
+@keyframes dshc-island-shoot {
+  from {transform:translateX(0);opacity:0}
+  38%,72% {opacity:1}
+  to {transform:translateX(-206px);opacity:0}
+}

@@ -5,11 +5,21 @@
  * 维护通道连接与登录状态、将出站文本/图片转发至 `/send`。
  */
 
+import { createHash } from 'node:crypto'
+import type { InboundMedia } from '../onebot11/inbound.ts'
+
+const MAX_VOICE_BYTES = 8 * 1024 * 1024
+const VOICE_UNCERTAIN = '微信语音回执不确定，请勿重发或补发文本'
+const VOICE_UNAVAILABLE = '当前微信通道不支持原生语音或账号不可用'
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024
+const PHOTO_UNAVAILABLE = '当前微信通道不支持单图发送或账号不可用'
+const PHOTO_UNCERTAIN = '微信图片回执不确定，请勿重发'
 export const WECHAT_RETRY_BACKOFF_MS = [5_000, 15_000, 60_000, 180_000] as const
 export const WECHAT_POLL_WAIT_MS = 25_000
 const DEFAULT_PORT = 6722
 
 export interface RemoteWechatMessage {
+  readonly selfWxid?: string
   readonly seq?: number
   readonly msgId?: string
   readonly id?: string
@@ -28,11 +38,12 @@ export interface RemoteWechatMessage {
   readonly text?: string
   readonly timestamp?: number
   readonly at?: string
-  readonly media?: readonly unknown[]
+  readonly media?: readonly unknown[] | Readonly<Record<string, unknown>>
   readonly raw?: unknown
 }
 
 export interface WechatInbound {
+  readonly replyToMsgId?: string
   readonly eventId: string
   readonly platform: 'wechat'
   readonly endpointId: string
@@ -44,7 +55,7 @@ export interface WechatInbound {
   readonly text: string
   readonly atMe: boolean
   readonly receivedAt: string
-  readonly media?: readonly never[]
+  readonly media?: readonly InboundMedia[]
   readonly raw: unknown
 }
 
@@ -65,6 +76,16 @@ export interface WechatChannelClientDeps {
   readonly fetch?: typeof fetch
   readonly setTimer?: (fn: () => void, ms: number) => unknown
   readonly clearTimer?: (handle: unknown) => void
+}
+
+export type WechatReceipt =
+  | { readonly ok: true; readonly status: 'acked'; readonly chunks: number }
+  | { readonly ok: false; readonly status: 'uncertain' | 'failed'; readonly reason: string }
+
+interface MediaScope {
+  readonly conversation: string
+  readonly accountId: string
+  readonly signal?: AbortSignal
 }
 
 export interface WechatChannelClient {
@@ -88,10 +109,56 @@ export interface WechatChannelClient {
     readonly conversation: string
     readonly text: string
     readonly replyTo?: string
-  }): Promise<
-    | { readonly ok: true; readonly status: 'acked'; readonly chunks: number }
-    | { readonly ok: false; readonly status: 'uncertain' | 'failed'; readonly reason: string }
-  >
+  }): Promise<WechatReceipt>
+  readVoice(input: MediaScope & { messageId: string }): Promise<Buffer | undefined>
+  sendVoice(input: MediaScope & { audio: Buffer; mime: string; requestId: string }): Promise<WechatReceipt>
+  sendPhoto?(input: MediaScope & { image: Buffer; mime: string; requestId: string }): Promise<WechatReceipt>
+}
+
+function matchesPhoto(image: Buffer, mime: string): boolean {
+  if (!Buffer.isBuffer(image) || image.length < 12 || image.length > MAX_PHOTO_BYTES) return false
+  switch (mime.toLowerCase()) {
+    case 'image/jpeg': return image.readUIntBE(0, 3) === 0xffd8ff && image.readUInt16BE(image.length - 2) === 0xffd9
+    case 'image/png': return image.toString('hex', 0, 8) === '89504e470d0a1a0a'
+    case 'image/webp': return image.toString('latin1', 0, 4) === 'RIFF' && image.toString('latin1', 8, 12) === 'WEBP'
+    default: return false
+  }
+}
+
+function privatePeer(conversation: string): string | undefined {
+  return /^wechat:dm:([a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127})$/u.exec(conversation)?.[1]
+}
+
+function validVoiceId(id: unknown): id is string {
+  return typeof id === 'string' && id.length > 0 && id.length <= 512 && id !== '.' && id !== '..' &&
+    !/[\s/\\\u0000-\u001f\u007f]/u.test(id)
+}
+
+async function readWave(response: Response): Promise<Buffer | undefined> {
+  if (!response.body || response.status !== 200 || Number(response.headers.get('content-length')) > MAX_VOICE_BYTES ||
+    !/^audio\/(?:x-)?wav(?:;|$)/iu.test(response.headers.get('content-type') ?? '')) {
+    await response.body?.cancel()
+    return
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.length
+      if (length > MAX_VOICE_BYTES) {
+        await reader.cancel()
+        return
+      }
+      chunks.push(value)
+    }
+    const audio = Buffer.concat(chunks, length)
+    if (audio.toString('latin1', 0, 4) === 'RIFF' && audio.toString('latin1', 8, 12) === 'WAVE') return audio
+  } finally {
+    reader.releaseLock()
+  }
 }
 
 export function toWechatInbound(message: RemoteWechatMessage, selfWxid: string): WechatInbound {
@@ -100,6 +167,22 @@ export function toWechatInbound(message: RemoteWechatMessage, selfWxid: string):
   const senderName = String(message.senderNickname ?? message.senderName ?? senderId)
   const senderAlias = typeof message.senderAlias === 'string' && message.senderAlias.trim() !== '' ? message.senderAlias.trim() : undefined
   const eventId = String(message.msgId ?? message.id ?? `wx-${String(message.seq ?? Date.now())}`)
+  const sourceId = message.msgId ?? message.id
+  const raw = message.raw as { type?: unknown; msgType?: unknown; MsgType?: unknown; direction?: unknown } | undefined
+  const parts: readonly unknown[] = Array.isArray(message.media) ? message.media : [message.media]
+  const voice = (raw?.type ?? raw?.msgType ?? raw?.MsgType) === 34 ||
+    parts.some(part => {
+      const kind = (part as { kind?: unknown } | undefined)?.kind
+      return kind === 'voice' || kind === 'audio'
+    })
+  // 旧通道可能只有 raw.type，新通道只传引用。绝不采用附件 URL、内联字节或合成事件号。
+  const peer = privatePeer(conversation)
+  const voiceRef = voice && validVoiceId(sourceId) && peer && !message.isGroup && !message.roomId &&
+    senderId === peer && senderId !== selfWxid && !!selfWxid && raw?.direction !== 'outgoing' &&
+    (!message.selfWxid || message.selfWxid === selfWxid) && !message.recalledMsgId
+  const media: readonly InboundMedia[] | undefined = voice
+    ? voiceRef ? [{ kind: 'audio', fileId: sourceId }] : undefined
+    : Array.isArray(message.media) ? message.media as InboundMedia[] : undefined
   const receivedAt =
     typeof message.at === 'string' && message.at !== ''
       ? message.at
@@ -116,15 +199,16 @@ export function toWechatInbound(message: RemoteWechatMessage, selfWxid: string):
     senderId,
     ...(senderAlias === undefined ? {} : { senderAlias }),
     senderName,
-    text: String(message.text ?? ''),
+    text: voice ? '[语音]' : String(message.text ?? ''),
+    ...(message.replyToMsgId?{replyToMsgId:String(message.replyToMsgId)}:{}),
     atMe: message.atMe === true,
     receivedAt,
-    ...(Array.isArray(message.media) ? { media: message.media as never[] } : {}),
-    raw: message.raw ?? message,
+    ...(media ? { media } : {}),
+    raw: voice ? { msgType: 34 } : message.raw ?? message,
   }
 }
 
-export function createWechatChannelClient(deps: WechatChannelClientDeps): WechatChannelClient {
+export function createWechatChannelClient(deps: WechatChannelClientDeps): WechatChannelClient & Required<Pick<WechatChannelClient, 'sendPhoto'>> {
   const port = deps.port ?? DEFAULT_PORT
   const doFetch = deps.fetch ?? fetch
   const setTimer = deps.setTimer ?? ((fn: () => void, ms: number): unknown => setTimeout(fn, ms))
@@ -155,6 +239,50 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
   let timer: unknown
   let generation = 0
   let inFlight: AbortController | undefined
+  let mediaSession = new AbortController()
+  const canUseMedia = (input: MediaScope) => {
+    const target = privatePeer(input.conversation)
+    return !stopped && !input.signal?.aborted && !!target && target !== input.accountId &&
+      /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/u.test(input.accountId) &&
+      (!running || (loggedIn && channelOnline && selfWxid === input.accountId))
+  }
+  const mediaRequest = (path: 'voice/send' | 'voice/read' | 'photo/send', input: MediaScope, fields: Record<string, string>, signal: AbortSignal) =>
+    doFetch(base + '/' + path, {
+      method: 'POST', redirect: 'error', signal,
+      headers: { ...headers, accept: path === 'voice/read' ? 'audio/wav' : 'application/json', 'content-type': 'application/json' },
+      body: JSON.stringify({ conversationId: input.conversation, accountId: input.accountId, ...fields }),
+    })
+  const mediaSignal = (input: MediaScope, ms: number) => AbortSignal.any([
+    mediaSession.signal, AbortSignal.timeout(ms), ...(input.signal ? [input.signal] : []),
+  ])
+  const failed = (reason: string): WechatReceipt => ({ ok: false, status: 'failed', reason })
+  const photos = new Map<string, { digest: string; result: Promise<WechatReceipt> }>()
+  const submitMedia = async (path: 'voice/send' | 'photo/send', input: MediaScope,
+    fields: Record<string, string>): Promise<WechatReceipt> => {
+    const photo = path === 'photo/send'
+    const unavailable = photo ? PHOTO_UNAVAILABLE : VOICE_UNAVAILABLE
+    const uncertain: WechatReceipt = { ok: false, status: 'uncertain', reason: photo ? PHOTO_UNCERTAIN : VOICE_UNCERTAIN }
+    const signal = mediaSignal(input, 33_000)
+    try {
+      const res = await mediaRequest(path, input, fields, signal)
+      if (signal.aborted) return uncertain
+      if ([404, 405, 501].includes(res.status)) return failed(unavailable)
+      if (res.status >= 400 && res.status < 500 && ![408,409].includes(res.status)) {
+        return failed('微信通道拒绝了媒体请求（HTTP ' + res.status + '）')
+      }
+      if (!res.ok) return uncertain
+      const reply = await res.json() as { ok?: boolean; data?: { status?: string; reason?: string } }
+      if (signal.aborted) return uncertain
+      if (reply.ok === true && reply.data?.status === 'acked') return { ok: true, status: 'acked', chunks: 1 }
+      if (reply.ok === false && reply.data?.status === 'failed') {
+        return failed(photo ? '微信图片发送失败' : reply.data.reason || '微信语音发送失败')
+      }
+      return uncertain
+    } catch (error) {
+      if ((error as { cause?: { code?: string } })?.cause?.code === 'ECONNREFUSED') return failed(unavailable)
+      return uncertain
+    }
+  }
   const handled = new Set<string>()
 
   const isCurrent = (gen: number): boolean => !stopped && gen === generation
@@ -212,6 +340,8 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
             ? d.profile.wxid
             : ''
       if (nextWxid !== selfWxid) {
+        mediaSession.abort()
+        mediaSession = new AbortController()
         resetCursor()
       }
       selfWxid = nextWxid
@@ -257,6 +387,7 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
         if (!isCurrent(gen)) return
         const seq = typeof rawMsg.seq === 'number' && Number.isSafeInteger(rawMsg.seq) ? rawMsg.seq : undefined
         if (seq !== undefined && seq > maxSeq) maxSeq = seq
+        if (rawMsg.selfWxid && rawMsg.selfWxid !== selfWxid) continue
         const recalledId = typeof rawMsg.recalledMsgId === 'string' ? rawMsg.recalledMsgId.trim() : ''
         if (recalledId !== '') {
           deps.onRecall?.({
@@ -312,6 +443,7 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
       if (running) return
       running = true
       stopped = false
+      if (mediaSession.signal.aborted) mediaSession = new AbortController()
       generation += 1
       void loop(generation)
     },
@@ -326,6 +458,7 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
       }
       inFlight?.abort()
       inFlight = undefined
+      mediaSession.abort()
     },
 
     status() {
@@ -343,6 +476,46 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
         channelOnline,
         loggedIn,
       }
+    },
+
+    async readVoice(input) {
+      if (!canUseMedia(input) || !validVoiceId(input.messageId)) return
+      const signal = mediaSignal(input, 20_000)
+      try {
+        const response = await mediaRequest('voice/read', input, { messageId: input.messageId }, signal)
+        const audio = await readWave(response)
+        if (!signal.aborted && canUseMedia(input)) return audio
+      } catch {
+        return undefined
+      }
+    },
+
+    async sendVoice(input) {
+      if (!canUseMedia(input)) return failed(VOICE_UNAVAILABLE)
+      if (!input.requestId.trim() || input.requestId.length > 512 || !Buffer.isBuffer(input.audio) ||
+        input.audio.length < 12 || input.audio.length > MAX_VOICE_BYTES || input.mime.length > 128 ||
+        !/^audio\/(?:mpeg|mp3|wav|wave|x-wav)(?:;|$)/iu.test(input.mime)) return failed('微信语音需要限额内的 MP3 或 WAV 和请求 ID')
+      return submitMedia('voice/send', input, {
+        requestId: input.requestId, audioBase64: input.audio.toString('base64'), mime: input.mime,
+      })
+    },
+
+    async sendPhoto(input) {
+      if (!canUseMedia(input)) return failed(PHOTO_UNAVAILABLE)
+      if (!input.requestId.trim() || input.requestId.length > 512 || !matchesPhoto(input.image, input.mime)) {
+        return failed('微信图片需要请求 ID 和不超过 10 MiB 的单张 JPEG、PNG 或 WebP')
+      }
+      // 主插件选择已绑定的主人。只向该私聊投递，通道断开后也不重发同一请求。
+      const key = JSON.stringify([input.accountId, input.conversation, input.requestId])
+      const digest = createHash('sha256').update(input.image).digest('hex')
+      const prior = photos.get(key)
+      if (prior) return prior.digest === digest ? prior.result : { ok: false, status: 'uncertain', reason: PHOTO_UNCERTAIN }
+      const result = submitMedia('photo/send', input, {
+        requestId: input.requestId, imageBase64: input.image.toString('base64'), mime: input.mime,
+      })
+      photos.set(key, { digest, result })
+      if (photos.size > 256) photos.delete(photos.keys().next().value!)
+      return result
     },
 
     async send(input) {

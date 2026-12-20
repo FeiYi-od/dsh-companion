@@ -24,6 +24,7 @@ import {
   type WechatStickerItem,
 } from '../../api/wechat.ts'
 import type { AnyTransport } from '../../api/transport.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { Button, Field, Input, Notice, useDshcId } from '../../design-system/components/index.ts'
 import {
   ChannelMetric,
@@ -332,6 +333,8 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
     )
   }
 
+  const ownAvatar=state.loggedIn&&profile?.wxid===state.selfWxid&&profile?.avatarUrl&&profile.avatarUrl.length<=131100&&
+    /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/]+={0,2}$/.test(profile.avatarUrl)?profile.avatarUrl:undefined
   const realNickname = profile?.nickname ?? state.selfNickname
   const realAlias = profile?.alias ?? state.selfAlias
   const realWxid = profile?.wxid ?? state.selfWxid
@@ -380,11 +383,9 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
         </Notice>
       )}
 
-      <ChannelSection
-        title="真实账号与连接状态"
-        hint="来自 GET /state 与 GET /profile；微信号（alias）仅在确认非 wxid_* 时展示"
-      >
+      <ChannelSection title="真实账号与连接状态">
         <div className="dshc-bili-account">
+          {ownAvatar?<img src={ownAvatar} width={48} height={48} alt="微信账号头像" className="dshc-pv2__avatar-image"/>:null}
           <ChannelRow label="协议后端" value={backendLabel} />
           <ChannelRow label="登录状态" value={state.loggedIn ? '已登录' : '未登录'} />
           <ChannelRow label="账号昵称" value={realNickname && realNickname !== '' ? realNickname : '—'} />
@@ -399,10 +400,8 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
       </ChannelSection>
 
       {/* ② 后端配置 */}
-      <ChannelSection
-        title="协议后端配置"
-        hint="支持 WeChatPadPro Docker 与 agent-wechat Rust（GeWeChat / OneBot11 桥接为预留槽位）"
-      >
+      <ChannelSection title="协议后端配置">
+        <GuideDetail title="微信协议后端配置">可选 WeChatPadPro Docker 或 agent-wechat Rust。GeWeChat 和 OneBot 11 桥接暂未开放。WebSocket 地址留空时会根据 HTTP 接口地址自动推导。</GuideDetail>
         <div className="dshc-bili-grid">
           <div className="dshc-bili-field">
             <label className="dshc-bili-field__label" htmlFor={backendSelectId}>
@@ -444,7 +443,7 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
             )}
           </Field>
 
-          <Field label="WebSocket 地址（wsUrl，可选）" hint="留空时由后端按 endpointUrl 自动推导">
+          <Field label="WebSocket 地址（wsUrl，可选）">
             {({ inputId, describedBy }) => (
               <Input
                 id={inputId}
@@ -484,10 +483,7 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
       </ChannelSection>
 
       {/* ③ 扫码登录 */}
-      <ChannelSection
-        title="扫码登录"
-        hint="向协议后端申请登录二维码并轮询确认状态（POST /login/qr + GET /login/qr/status）"
-      >
+      <ChannelSection title="扫码登录">
         <div className="dshc-bili-login">
           <div className="dshc-bili-login__qr">
             {qr?.image !== undefined ? (
@@ -506,7 +502,7 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
           <div className="dshc-bili-login__paste">
             <span className="dshc-bili-login__paste-title">实时扫码状态</span>
             <p className="dshc-bili-login__qr-hint" role="status" style={{ textAlign: 'left' }}>
-              {qrStatusText ?? (state.loggedIn ? '当前已登录真实账号；如需切换账号可重新扫码。' : '点击左侧按钮生成二维码后使用手机微信扫一扫。')}
+              {qrStatusText ?? (state.loggedIn ? '已登录，重新扫码可切换账号。' : '获取二维码后用微信扫码。')}
             </p>
             {qr?.url !== undefined && qr.image === undefined ? (
               <p className="dshc-bili-login__paste-hint">
@@ -520,7 +516,6 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
       {/* ④ 联系人 / 群聊与原生表情快览 */}
       <ChannelSection
         title="联系人、群聊与原生表情快览"
-        hint="汇总 GET /contacts、GET /groups 与 GET /stickers?limit=10"
         actions={
           <Button
             variant="ghost"
@@ -535,7 +530,7 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
       >
         {!state.loggedIn ? (
           <p className="dshc-bili-login__paste-hint">
-            请先完成微信扫码登录，随后可查看联系人真实微信号校验情况、群聊与原生表情数量。
+            请先扫码登录微信。
           </p>
         ) : (
           <>

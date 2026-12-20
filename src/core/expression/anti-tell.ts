@@ -140,6 +140,24 @@ export const TELL_RULES: readonly TellRule[] = [
     why: '过度雕琢的套路比喻和网文式神态描写很容易暴露模型腔',
     instead: ['写一个平常具体的细节', '用大白话直接讲感受'],
   },
+  /*
+   * 0.1.0-m154 追加：治捧读复述腔与系统状态数值播报（只追加不重排）。
+   */
+  {
+    id: 'echo-parrot',
+    kind: 'phrase',
+    pattern: /(?:你说[得的]很?有道理[，,]|听起来[，,]?\s*你(?:确实|好像)|我理解你想表达的是|你提到的这一点(?:很|非常)(?:重要|关键|有道理|有价值|有意思|到位|好|对))/,
+    why: '先复述再点评是客服/捧读腔，真人直接接话头',
+    instead: ['直接接对方的话头', '顺着说自己的看法'],
+  },
+  {
+    id: 'status-narration',
+    kind: 'phrase',
+    // 热度、电量也常指话题或设备，限分句开头或自述；温度单位前不截取部分数字。
+    pattern: /(?:精力值?|好感度|心情值|(?<=(?:^|[，,。！？!?；;：:\n]|我的?)(?:现在|当前)?[ \t]*)(?:热度|电量))[ \t]*(?:[掉降升涨][了到]|[加减]了|[只还]剩|是|为|[:：=](?:[ \t]*[+＋−-])?|[+＋−-]|(?=\d+[/％%]))[ \t]*\d+(?:\.\d+)?(?!\d|\.\d|[ \t]*(?:℃|°|摄氏度|度))/,
+    why: '直接念系统内部数值会瞬间出戏，应该用人的感受表达',
+    instead: ['用累了、有点蔫、挺开心这类日常说法', '直接说当下的状态，不报数字'],
+  },
 ]
 
 const DECORATIVE_EMOJI_RE =
@@ -169,6 +187,9 @@ export interface TellReport {
 
 const WEIGHT: Readonly<Record<TellKind, number>> = { structure: 1, phrase: 0.7, length: 0.5 }
 
+// 引用原话或代码示例不算捧读、报状态。保留分隔，避免把两侧拼成一句。
+const QUOTED_TEXT_RE = /^[ \t]*>.*|```[\s\S]*?```|`[^`\n]*`|「[^「」\n]*」|『[^『』\n]*』|“[^“”\n]*”|‘[^‘’\n]*’|"[^"\n]*"|'[^'\n]*'/gm
+
 /**
  * 检测一段生成文本里的 AI 味。
  *
@@ -176,8 +197,9 @@ const WEIGHT: Readonly<Record<TellKind, number>> = { structure: 1, phrase: 0.7, 
  */
 export function detectTells(text: string): TellReport {
   const hits: TellHit[] = []
+  const unquoted = text.replace(QUOTED_TEXT_RE, '…')
   for (const rule of TELL_RULES) {
-    const match = rule.pattern.exec(text)
+    const match = rule.pattern.exec(rule.id === 'echo-parrot' || rule.id === 'status-narration' ? unquoted : text)
     if (match === null) continue
     hits.push({ id: rule.id, kind: rule.kind, matched: (match[0] ?? '').slice(0, 24), why: rule.why })
   }

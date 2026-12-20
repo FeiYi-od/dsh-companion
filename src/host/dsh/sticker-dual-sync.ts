@@ -5,7 +5,8 @@
  * 受控 `downloadDir` 物理清理、防 SSRF 远程云图内存拉取与 `sticker_delivery` 投递台账。
  */
 
-import { rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { lstatSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { isAbsolute, relative, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import {
@@ -25,6 +26,7 @@ import {
   type SendLogicalStickerInput,
   type StickerDeliveryLedgerPort,
   type StickerIngestInput,
+  type StickerIngestResult,
   type StickerRemoteBytesResult,
   type StickerRemoteFetcherPort,
   type StickerTaggerPort,
@@ -35,8 +37,11 @@ import {
   DEFAULT_STICKER_DOWNLOAD_TIMEOUT_MS,
   detectImageMime,
   isSafePublicHttpUrl,
+  type StickerDownloadWriter,
 } from './sticker-downloader.ts'
+import type { WorkspaceFsGuard } from './workspace-fs-guard.ts'
 
+/** 兼容原先只接收清理通知的宿主。新增的本地留存必须接入工作区守卫。 */
 export interface StickerStorageGuardPort {
   markAssetCleaned(relativePath: string, logicalStickerId?: string): Promise<void> | void
   recordAudit?(entry: {
@@ -56,6 +61,9 @@ export interface StickerDualSyncDeps {
     | (() => Partial<Record<NativeStickerPlatform, NativeStickerPort>>)
   readonly tagger: StickerTaggerPort
   readonly downloader?: ReturnType<typeof createStickerDownloader>
+  readonly workspaceGuard?: Pick<
+    WorkspaceFsGuard, 'writeFile' | 'listAssets' | 'resolveSafePath' | 'remove' | 'markAssetCleaned'
+  >
   readonly guard?: StickerStorageGuardPort
   readonly fetchRemoteBytes?: StickerRemoteFetcherPort
   readonly fetchImpl?: typeof fetch
@@ -159,16 +167,22 @@ function createMemorySafeRemoteFetcher(fetchImpl: typeof fetch): StickerRemoteFe
   }
 }
 
+function matchesOriginal(fullPath: string, bytes: Uint8Array): boolean {
+  const stat = lstatSync(fullPath, { throwIfNoEntry: false })
+  return stat?.isFile() === true && stat.size === bytes.byteLength && readFileSync(fullPath).equals(bytes)
+}
+
 /** 创建 QQ / 微信原生表情包双端联动同步引擎。 */
 export function createStickerDualSync(deps: StickerDualSyncDeps) {
   const now = deps.now ?? (() => Date.now())
   const index = createNativeStickerIndex({ db: deps.db, now })
+  const workspace = deps.workspaceGuard
   const fetchImpl = deps.fetchImpl ?? fetch
   const downloader =
     deps.downloader ??
     createStickerDownloader({
       downloadDir: () => deps.policy().downloadDir,
-      fetchImpl,
+      ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
     })
 
   const getPort = (platform: NativeStickerPlatform): NativeStickerPort | undefined => {
@@ -177,13 +191,42 @@ export function createStickerDualSync(deps: StickerDualSyncDeps) {
   }
 
   const resolveInsideDownloadDir = (relativePath: string): string => {
+    if (workspace !== undefined) {
+      const safe = workspace.resolveSafePath('download', relativePath)
+      if (!safe.ok) throw new Error(safe.reason)
+      if (safe.relativePath === '') throw new Error('原图路径不能为空')
+      return safe.fullPath
+    }
     const baseDir = resolve(deps.policy().downloadDir)
     const target = resolve(baseDir, relativePath)
-    const rel = relative(baseDir, target)
+    if (isAbsolute(relativePath) || relativePath.split(/[/\\]/u).includes('..') || relativePath.includes(':')) {
+      throw new Error('非法下载区路径')
+    }
+    const rel = relative(realpathSync(baseDir), realpathSync(target))
     if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
       throw new Error(`非法下载区路径: ${relativePath}`)
     }
     return target
+  }
+
+  const store: StickerDownloadWriter = ({ relativePath, bytes, md5, purpose }) => {
+    if (workspace === undefined) return { ok: false, reason: '下载区文件守卫未接入，无法留存原图' }
+    try {
+      // 仅复用同用途且原图仍在的文件，避免重复采集堆积待同步原图，或误清理分享副本。
+      for (const asset of workspace.listAssets({ root: 'download', purpose, status: 'active' })) {
+        if (asset.md5 !== md5 || asset.bytes !== bytes.byteLength) continue
+        const safe = workspace.resolveSafePath('download', asset.relativePath)
+        if (safe.ok && matchesOriginal(safe.fullPath, bytes)) return safe
+      }
+      const target = workspace.resolveSafePath('download', relativePath)
+      if (!target.ok) return target
+      if (lstatSync(target.fullPath, { throwIfNoEntry: false }) !== undefined) {
+        return { ok: false, reason: '下载区已有同名文件，未覆盖原文件' }
+      }
+      return workspace.writeFile({ root: 'download', relativePath, content: bytes, purpose })
+    } catch {
+      return { ok: false, reason: '无法写入贴图原图，请检查下载区路径及写入权限' }
+    }
   }
 
   const coordinator = createStickerIngestCoordinator({
@@ -202,12 +245,28 @@ export function createStickerDualSync(deps: StickerDualSyncDeps) {
       resolvePortFilePath(relativePath) {
         return resolveInsideDownloadDir(relativePath)
       },
-      removeTempFile(relativePath) {
-        const fullPath = resolveInsideDownloadDir(relativePath)
-        rmSync(fullPath, { force: true })
+      removeTempFile(relativePath, bytes) {
+        try {
+          // 同步期间文件可能被替换，重新检查后仅清理本次导入的常规文件。
+          if (workspace !== undefined) {
+            const imports = workspace.listAssets({ root: 'download', purpose: 'sticker_import', status: 'active' })
+            if (!imports.some((asset) => asset.relativePath === relativePath)) return false
+          }
+          const fullPath = resolveInsideDownloadDir(relativePath)
+          if (!matchesOriginal(fullPath, bytes)) return false
+          if (workspace !== undefined) return workspace.remove('download', relativePath, '清理表情导入临时原图').ok
+          rmSync(fullPath)
+          return true
+        } catch {
+          return false
+        }
       },
       async markAssetCleaned(relativePath, logicalStickerId) {
-        await deps.guard?.markAssetCleaned(relativePath, logicalStickerId)
+        if (workspace !== undefined) {
+          workspace.markAssetCleaned({ root: 'download', relativePath, logicalStickerId })
+        } else {
+          await deps.guard?.markAssetCleaned(relativePath, logicalStickerId)
+        }
       },
     },
     deliveryLedger: createSqliteDeliveryLedger(deps.db),
@@ -219,8 +278,25 @@ export function createStickerDualSync(deps: StickerDualSyncDeps) {
   return {
     index,
 
-    ingestImage(input: StickerIngestInput) {
-      return coordinator.ingestImage(input)
+    async ingestImage(input: StickerIngestInput): Promise<StickerIngestResult> {
+      // 内置 GIF 等仅同步的直传始终走内存，已有下载路径的素材也不再复制。
+      if (input.purpose !== 'share_asset' || input.tempRelativePath) return coordinator.ingestImage(input)
+      if (input.bytes.byteLength > DEFAULT_STICKER_DOWNLOAD_MAX_BYTES) {
+        return { ok: false, cleanedTempFile: false, reason: '图片超过 4 MiB 上限' }
+      }
+      const detected = detectImageMime(input.bytes)
+      if (detected === undefined) {
+        return { ok: false, cleanedTempFile: false, reason: '不支持的图片格式（仅支持 PNG / JPEG / GIF / WebP）' }
+      }
+      const md5 = createHash('md5').update(input.bytes).digest('hex')
+      const stored = store({
+        relativePath: `sticker-${md5}.${detected.ext}`,
+        bytes: input.bytes,
+        md5,
+        purpose: input.purpose,
+      })
+      if (!stored.ok) return { ok: false, cleanedTempFile: false, reason: stored.reason }
+      return coordinator.ingestImage({ ...input, ...detected, tempRelativePath: stored.relativePath })
     },
 
     async acquireFromUrl(input: {
@@ -233,6 +309,7 @@ export function createStickerDualSync(deps: StickerDualSyncDeps) {
       const dl = await downloader.download({
         url: input.url,
         purpose: input.purpose,
+        ...(workspace === undefined ? {} : { store }),
       })
       if (!dl.ok) {
         return { ok: false as const, cleanedTempFile: false, reason: dl.reason }

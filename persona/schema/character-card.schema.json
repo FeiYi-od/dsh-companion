@@ -1274,7 +1274,7 @@
           "type": "string",
           "minLength": 6,
           "maxLength": 160,
-          "description": "可判定的进度信号（例如“演示流程顺利完成”）。"
+          "description": "可判定的进度信号（例如“补纸颜色一次通过”）。"
         }
       }
     },

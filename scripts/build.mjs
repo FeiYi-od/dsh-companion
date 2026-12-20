@@ -20,7 +20,7 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.resolve(SCRIPT_DIR, '..')
@@ -29,6 +29,9 @@ const OUT_BUNDLE = path.join(ROOT, 'lib', 'client.js')
 /** 宿主半边入口产物：`cordis.patch.yml` 的 insert 行按包名加载 `lib/index.js`，缺它整行起不来。 */
 const OUT_HOST = path.join(ROOT, 'lib', 'index.js')
 const OUT_PDF_WORKER = path.join(ROOT, 'lib', 'chat-pdf-worker.js')
+const SILK = path.dirname(fileURLToPath(import.meta.resolve('silk-wasm')))
+const OUT_SILK = path.join(ROOT, 'lib', 'silk.wasm')
+const OUT_CODEC = path.join(ROOT, 'lib', 'silk-codec.mjs')
 
 const CSS_FILES = [
   'client/design-system/tokens/tokens.css',
@@ -52,10 +55,32 @@ const CSS_FILES = [
    * 又要能覆盖其中几条（比如卡片背景）。
    */
   'client/pages/platforms/bilibili-panel.css',
+  'client/pages/extensions/extensions.css',
+  'client/pages/extensions/resident.css',
+  'client/pages/extensions/bubble-play.css',
+  'client/pages/extensions/map-lens.css',
+  'client/pages/extensions/map-weather.css',
+  'client/pages/extensions/journey.css',
+  'client/pages/extensions/visit-chat.css',
+  'client/pages/extensions/repository-panel.css',
+  'client/pages/extensions/island-play.css',
+  'client/pages/extensions/media.css',
+  'client/pages/extensions/selfie.css',
+  'client/pages/extensions/web-art.css',
+  'client/pages/vpn-settings.css',
+  'client/pages/extensions/web-art-viewport.css',
+  'client/pages/extensions/voice.css',
+  'client/pages/extensions/read-aloud.css',
+  'client/pages/extensions/singing-mix.css',
+  'client/pages/extensions/personal-voice.css',
+  'client/pages/extensions/voice-lab.css',
+  'client/pages/extensions/voice-device.css',
   // 模型用量页：只做排版，材质沿用 components.css 里的面板
   'client/pages/token-usage/token-usage.css',
   'client/pages/resource-monitor/resource-monitor.css',
   'client/pages/capabilities/CapabilitiesPage.css',
+  'client/components/page-guide-content.css',
+  'client/components/page-polish.css',
 ]
 
 const PKG = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
@@ -142,6 +167,8 @@ async function buildHostBundle() {
     format: 'esm',
     platform: 'node',
     target: ['node24'],
+    // yaml 的 CommonJS 入口引用 process 和 buffer。宿主以原生 ESM 加载，必须显式提供 require。
+    banner: { js: "import { createRequire as __companionRequire } from 'node:module'; const require = __companionRequire(import.meta.url);" },
     sourcemap: false,
     legalComments: 'none',
     logLevel: 'silent',
@@ -179,6 +206,8 @@ async function main() {
   const bundle = await buildBundle()
   const hostBundle = await buildHostBundle()
   const pdfWorker = await buildPdfWorker()
+  const silk = readFileSync(path.join(SILK, 'silk.wasm'))
+  const codec = readFileSync(path.join(SILK, 'index.mjs'))
 
   const leaks = reportExternalLeak(bundle)
   if (leaks.length > 0) {
@@ -189,6 +218,8 @@ async function main() {
 
   if (check) {
     const problems = []
+    if (!existsSync(OUT_SILK) || !readFileSync(OUT_SILK).equals(silk)) problems.push('语音解码器缺失或过期')
+    if (!existsSync(OUT_CODEC) || !readFileSync(OUT_CODEC).equals(codec)) problems.push('语音解码绑定缺失或过期')
     for (const [file, expected] of [
       [OUT_CSS_TS, cssModule],
       [OUT_BUNDLE, bundle],
@@ -204,7 +235,10 @@ async function main() {
       console.error('  修复：node scripts/build.mjs')
       process.exit(1)
     }
-    console.log(`✓ 客户端产物同步（${(bundle.length / 1024).toFixed(1)} KiB）`)
+    // 源码单测无法捕获打包后的第三方依赖在原生 ESM 中加载失败的问题。
+    const host = await import(pathToFileURL(OUT_HOST).href)
+    if (typeof host.composeCompanion !== 'function') throw new Error('宿主入口缺少 composeCompanion')
+    console.log(`✓ 宿主 ESM 入口可加载，客户端产物同步（${(bundle.length / 1024).toFixed(1)} KiB）`)
     return
   }
 
@@ -213,6 +247,8 @@ async function main() {
   writeFileSync(OUT_BUNDLE, bundle, 'utf8')
   writeFileSync(OUT_HOST, hostBundle, 'utf8')
   writeFileSync(OUT_PDF_WORKER, pdfWorker, 'utf8')
+  writeFileSync(OUT_SILK, silk)
+  writeFileSync(OUT_CODEC, codec)
   console.log(`✓ 已生成 ${path.relative(ROOT, OUT_CSS_TS)}（${(cssModule.length / 1024).toFixed(1)} KiB）`)
   console.log(`✓ 已生成 ${path.relative(ROOT, OUT_HOST)}（${(hostBundle.length / 1024).toFixed(1)} KiB，探针用 host 入口）`)
   console.log(`✓ 已生成 ${path.relative(ROOT, OUT_BUNDLE)}（${(bundle.length / 1024).toFixed(1)} KiB，React 走 external）`)

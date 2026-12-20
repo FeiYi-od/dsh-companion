@@ -158,7 +158,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
       </div>}
       {checking && <DouyinReplyLogin transport={transport} close={()=>{setChecking(false);void refresh()}} />}
     </ChannelSection> : null}
-    <ChannelSection title="消息与互动" hint="由陪伴插件统一处理对话，开关保存后生效">
+    <ChannelSection title="消息与互动" hint="保存后生效">
       {stats ? <div className="dshc-bili-metrics">
         <ChannelMetric label="今日收到" value={stats.today.inbound} />
         <ChannelMetric label="今日发出" value={stats.today.outbound} tone="accent" />
@@ -180,7 +180,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
       ) : null}
       {error ? <p role="alert">{error}</p> : null}
     </ChannelSection>
-    <ChannelSection title={name + '活动'} hint="角色记录与平台收发分开显示"
+    <ChannelSection title={name + '活动'}
       actions={<Button size="sm" variant="ghost" onClick={() => void refresh()}>刷新记录</Button>}>
       <div className="dshc-activity__tabs" role="group" aria-label={name + '活动分类'}>
         {tabs.map(label => <button key={label} type="button" aria-pressed={tab === label}
@@ -189,7 +189,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
       {!chat ? <div>
         <h5>{tab === '浏览记录' ? 'Agent 已读' : '本地' + tab} · {local.length}</h5>
         {!library ? <p className="dshc-read__meta">暂时无法读取角色记录。</p> : local.length === 0 ?
-          <p className="dshc-read__meta">{tab === '浏览记录' ? '读完分享链接或日程内容后，记录会出现在这里。' : '暂时没有标记，可以在浏览记录中添加。'}</p> : null}
+          <p className="dshc-read__meta">{tab === '浏览记录' ? '暂无浏览记录。' : '暂无标记，可在浏览记录中添加。'}</p> : null}
         {local.slice(0, limit).map(item => <div className="dshc-activity__line" key={item.url}>
           <div><a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
             <small>{'actor' in item ? item.actor === 'agent' ? 'Agent 兴趣标记' : '手动标记' : item.source} · {date(item.at)}</small></div>
@@ -212,7 +212,7 @@ export function ActivityPanel({ site, transport, onChanged, login, accountKey }:
       {Math.max(platform.length, local.length) > limit ? <Button size="sm" variant="ghost" onClick={() => setLimit(n => n + 12)}>查看更多</Button> : null}
       <details className="dshc-activity__advanced">
         <summary>从本机导入平台记录{imported.length ? ' · ' + imported.length + ' 条' : ''}</summary>
-        <p className="dshc-read__meta">可将导出内容整理为以下 JSON，支持浏览、点赞、收藏和评论。文件最多 2 MiB、5000 条。仅在此页展示，关闭后清除，不上传。</p>
+        <p className="dshc-read__meta">JSON 支持浏览、点赞、收藏和评论，最多 2 MiB、5000 条。仅在此页展示，关闭后清除，不上传。</p>
         <code style={{ display: 'block', overflowWrap: 'anywhere', marginBottom: 8 }}>
           {JSON.stringify({ site, items: [{ kind: '收藏', text: '作品标题', at: '2026-01-01T10:00:00+08:00' }] })}
         </code>

@@ -27,7 +27,7 @@ export interface PlatformSessionEnsureInput {
   readonly verifiedBilibiliSender?: string
   readonly platform: string
   readonly endpointId: string
-  /** 会话键，例如 `snowluma:private:100000001`。 */
+  /** 会话键由端点、类型与平台内标识组成。 */
   readonly conversation: string
   readonly kind: 'private' | 'group'
 }

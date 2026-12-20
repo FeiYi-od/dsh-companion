@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 入站事件源：WS 事件流 → `InboundMessage`。
  *
  * 背景：出站（`onebot-transport.ts`）已经跑通、`outbound-transport` 已 `available`；
@@ -29,7 +29,7 @@ export interface InboundMessage {
   readonly platform: 'qq-napcat' | 'qq-snowluma';
   readonly endpointId: string;
   readonly botUin: string;
-  /** 与 `conversationToAction` 同一套格式：`ep-x:private:10020002` / `ep-x:group:10000101`。 */
+  /** 会话键由端点、类型与平台内标识组成。 */
   readonly conversation: string;
   readonly senderId: string;
   readonly senderName: string;

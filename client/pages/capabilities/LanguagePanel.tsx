@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { languageGroups, type LanguageChange, type LanguageLevel, type LanguageMonitor, type LanguageRow } from '../../../src/contracts/providers/language-learning.ts'
 import { Button, Notice, Segmented } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 
 const groups = { owner: '主人交流', people: '熟人与群聊', books: '小说与漫画', screen: '动漫与影视' }
 const states = { observing: '观察中', growing: '加深中', steady: '保持中', fading: '淡出中' }
@@ -86,7 +87,7 @@ export function LanguagePanel({ read, save }: {
       <div className="dshc-quick__doctor-header">
         <div>
           <h2 id="dshc-influence">语言影响</h2>
-          <p>影响指数 0–100 · 各来源独立计算{data ? ' · 性格倾向 ' + data.inclination : ''}</p>
+          <p>影响指数 0–100{data ? ' · 性格倾向 ' + data.inclination : ''}</p>
         </div>
         <div className="dshc-quick__actions">
           {rows.length > 3 ? <Button variant="ghost" aria-expanded={all} onClick={() => setAll(!all)}>
@@ -95,8 +96,8 @@ export function LanguagePanel({ read, save }: {
         </div>
       </div>
       {fault ? <Notice variant="inline" kind="warn">暂时无法读取或保存学习记录。<Button size="sm" onClick={() => void request()}>重试</Button></Notice> : null}
+      <GuideDetail title="影响指数如何变化">各来源独立计算，主人交流的权重最高。接触越多，影响越深，停止接触后才会逐渐淡出。</GuideDetail>
       {settings && data ? <div className="dshc-language__detail">
-        <p>相处越久、接触越多，影响越深。主人权重最高。停止接触后才逐渐淡出。</p>
         <div className="dshc-quick__grid">
           {languageGroups.map(group => <label key={group} className="dshc-quick__doctor-header">
             {groups[group]}

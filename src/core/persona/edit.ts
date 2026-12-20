@@ -240,10 +240,21 @@ export function applyPersonaPatch(input: {
 
   // --- 世界书 ---
   let worldbookNext: Record<string, unknown> | undefined
+  if (patch.worldbook !== undefined && !Array.isArray(patch.worldbook)) {
+    return fail('INVALID_ARGUMENT', 'worldbook 必须是地点操作数组')
+  }
   if (patch.worldbook !== undefined && input.worldbook !== undefined) {
+    const valid = validateWorldbook(input.worldbook)
+    if (!valid.ok) return valid
     const wb = cloneDeep(input.worldbook)
     const places = Array.isArray(wb['places']) ? (wb['places'] as Record<string, unknown>[]) : []
     for (const entry of patch.worldbook) {
+      if (!isPlainObject(entry) || typeof entry.id !== 'string' || !entry.id.trim() ||
+          (entry.op !== 'delete' && entry.op !== 'upsert') ||
+          (entry.title !== undefined && typeof entry.title !== 'string') ||
+          (entry.body !== undefined && typeof entry.body !== 'string')) {
+        return fail('INVALID_ARGUMENT', '世界书地点操作格式无效')
+      }
       const index = places.findIndex((place) => place['placeId'] === entry.id)
       if (entry.op === 'delete') {
         if (index >= 0) {

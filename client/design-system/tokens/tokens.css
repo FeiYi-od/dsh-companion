@@ -1,6 +1,6 @@
 /* 自动生成，请勿手改：node client/design-system/tokens/generate.mjs */
 /* 规范：docs/liquid-glass-design-system.md §§3.3—3.11（唯一数据源） */
-/* tokens: 268 | groups: 9 | source-hash: 528b4838e161eafa */
+/* tokens: 276 | groups: 9 | source-hash: f92e5aac5854152c */
 /* 作用域：仅 .dshc-root 及其模式属性；不使用宿主根选择器、不加优先级强改 */
 
 :where(.dshc-root) {
@@ -47,6 +47,14 @@
   --dshc-cd-400: #F4706B;
   --dshc-cd-500: #D6382F;
   --dshc-cd-600: #A8251E;
+  --dshc-brand-qq: #6FB3E8;
+  --dshc-brand-bilibili: #7EC8E3;
+  --dshc-brand-wechat: #7BC47F;
+  --dshc-brand-xiaohongshu: #F09A9A;
+  --dshc-brand-douyin: #8B9FE8;
+  --dshc-brand-zhihu: #6C8FE0;
+  --dshc-brand-xiaoheihe: #7E7BE0;
+  --dshc-brand-tieba: #E8B87A;
   --dshc-fg-1: #101828;
   --dshc-fg-2: #475467;
   --dshc-fg-3: #667085;

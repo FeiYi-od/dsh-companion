@@ -231,8 +231,9 @@ const CPM_BY_EXTRAVERSION: Readonly<Record<number, number>> = {
 /**
  * 参与"外向度"计算的 trait 名。
  *
- * 不同人设配置可能使用不同特质名（如 `extraversion`、`warmth`、`playfulness`、
- * `sociability` 等）表达外向倾向，因此需要兼容多个常见字段名。
+ * 该角色的人设里没有 `extraversion`（她的 traits 是 warmth / playfulness /
+ * naivety / conscientiousness / loyalty / emotional-stability），所以不能只认
+ * 一个名字 —— 一个人设写 `extraversion`，另一个写 `warmth`，得都认。
  */
 const SOCIAL_TRAITS = ['extraversion', 'warmth', 'playfulness', 'sociability', 'talkativeness'] as const
 

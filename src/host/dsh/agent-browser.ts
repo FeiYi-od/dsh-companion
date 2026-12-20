@@ -18,7 +18,7 @@ interface Options {
   readonly bilibiliPlayer?:Parameters<typeof bindPlayerLogin>[1]
   readonly modulePath?: string
   readonly executablePath?: string
-  readonly proxy?: () => string
+  readonly proxy?: () => string | Promise<string>
 }
 
 interface Response {
@@ -173,6 +173,7 @@ export function createAgentBrowser(options: Options = {}) {
   const opening = new Set<string>()
   let starting: Promise<RunningBrowser> | undefined
   let running: RunningBrowser | undefined
+  let closing: Promise<void> | undefined
   let disposed = false
   let linkSequence = 0
 
@@ -196,11 +197,12 @@ export function createAgentBrowser(options: Options = {}) {
   sweep.unref()
 
   async function start(): Promise<RunningBrowser> {
+    if (disposed || closing) throw new Error('浏览器运行环境已关闭')
     if (running?.browser.isConnected()) return running
     if (starting !== undefined) return starting
     const initializing = (async () => {
       const driver = await loadChromium(options)
-      if (driver === undefined || disposed) throw new Error('浏览器运行环境不可用')
+      if (driver === undefined || disposed || closing) throw new Error('浏览器运行环境不可用')
       const network = await createBrowserNetwork(options.proxy ?? (() => ''))
       try {
         const browser = await driver.chromium.launch({
@@ -219,7 +221,7 @@ export function createAgentBrowser(options: Options = {}) {
             '--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1',
           ],
         })
-        if (disposed) {
+        if (disposed || closing) {
           await browser.close()
           throw new Error('浏览器运行环境已关闭')
         }
@@ -273,7 +275,7 @@ export function createAgentBrowser(options: Options = {}) {
         })
         const page = await context.newPage()
         signal.throwIfAborted()
-        if (disposed) throw new Error('浏览器运行环境已关闭')
+        if (disposed || running?.browser !== browser) throw new Error('浏览器运行环境已关闭')
         const state = { context, page, links: new Map<string, string>(), activeAt: Date.now() }
         context.on('page', (popup) => { void popup.close().catch(() => undefined) })
         page.on('framenavigated', (frame) => { if (frame === page.mainFrame()) state.links.clear() })
@@ -471,22 +473,31 @@ export function createAgentBrowser(options: Options = {}) {
     }
   }
 
+  async function closeBrowser(): Promise<void> {
+    for (const operation of operations.values()) operation.abort()
+    const contexts = [...sessions.keys()].map(remove)
+    const instance = running ?? await starting?.catch(() => undefined)
+    running = undefined
+    await Promise.allSettled([...contexts, instance?.network.close(), instance?.browser.close()])
+  }
+
+  // Drop existing tunnels on a route change, but allow the next action to start a fresh browser.
+  function reset(): Promise<void> {
+    return closing ??= closeBrowser().finally(() => { closing = undefined })
+  }
+
   return {
     execute,
     douyinDirectory,
     playVideo,
     readDouyin,
     closeSession,
+    reset,
     async dispose(): Promise<void> {
       if (disposed) return
       disposed = true
       clearInterval(sweep)
-      for (const operation of operations.values()) operation.abort()
-      await Promise.allSettled([...sessions.keys()].map(remove))
-      await starting?.catch(() => undefined)
-      const instance = running
-      await instance?.browser.close().catch(() => undefined)
-      await instance?.network.close()
+      await reset()
     },
   }
 }

@@ -157,12 +157,23 @@ export interface LegacyStickerItem {
   readonly bytes?: number
 }
 
+/** 随当前人设提供的只读表情，不计入上传库的数量和情绪统计。 */
+export interface BundledStickerItem {
+  readonly stickerId: string
+  readonly literal: string
+  readonly category: string
+  readonly scenes: readonly string[]
+  readonly aggression: number
+  readonly filename: string
+}
+
 export interface LegacyStickerList {
   readonly root?: string
   readonly total: number
   readonly byEmotion: Readonly<Record<string, number>>
   readonly byAddedBy: Readonly<Record<string, number>>
   readonly items: readonly LegacyStickerItem[]
+  readonly bundled?: readonly BundledStickerItem[]
 }
 
 const EMPTY_PLATFORM_STATS: PlatformBindingStats = {

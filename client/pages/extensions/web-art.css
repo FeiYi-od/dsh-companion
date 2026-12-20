@@ -1,0 +1,49 @@
+.dshc-root .dshc-webart {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:14px;min-width:0;
+  padding:clamp(14px,2cqi,22px);border:1px solid var(--lg-border);border-radius:var(--dshc-r-xl);
+  background:var(--lg-surface-2);box-shadow:var(--lg-shadow-card);color:var(--dshc-fg-1);
+  overflow-wrap:anywhere;
+}
+.dshc-root .dshc-webart .wa-heading,.dshc-root .dshc-webart .wa-row{
+  display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;min-width:0
+}
+.dshc-root .dshc-webart .wa-heading{justify-content:space-between}
+.dshc-root .dshc-webart .wa-heading strong{font-size:1.08rem}
+.dshc-root .dshc-webart :is(small,p){margin:0;color:var(--dshc-fg-2);font-size:.86rem;line-height:1.65}
+.dshc-root .dshc-webart button {
+  font:inherit;font-size:.9rem;font-weight:550;color:var(--dshc-fg-1);border:1px solid var(--lg-border);
+  background:var(--lg-surface-2);box-shadow:var(--lg-shadow-card);border-radius:14px;padding:9px 15px;cursor:pointer
+}
+.dshc-root .dshc-webart button:disabled:not([aria-pressed=true]){opacity:.57;cursor:default}
+.dshc-root .dshc-webart button:is(:hover:not(:disabled),:focus-visible,[aria-pressed=true]){
+  border-color:var(--dshc-bd-accent);box-shadow:0 0 0 2px var(--dshc-ca-100);background-color:color-mix(in srgb,var(--dshc-bd-accent) 10%,transparent)
+}
+.dshc-root .dshc-webart button.wa-primary{background:linear-gradient(115deg,var(--dshc-ca-700),var(--dshc-ca-600));color:var(--dshc-cn-0);border-color:transparent}
+.dshc-root .wa-sites{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px}
+.dshc-root .wa-sites button{display:flex;align-items:center;gap:12px;text-align:left;min-height:68px}
+.dshc-root .wa-sites button small{display:block;font-weight:400}
+.dshc-root .wa-mark{display:grid;place-items:center;font-size:1.4rem;border-radius:12px;min-width:38px;height:38px;color:var(--dshc-cn-0);background:linear-gradient(145deg,var(--dshc-ct-700),var(--dshc-ct-600))}
+.dshc-root .wa-mark.gemini{background:linear-gradient(135deg,var(--dshc-ca-600),var(--dshc-ca-500) 65%,var(--dshc-ct-400))}
+.dshc-root .wa-status{font-size:.92rem;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.dshc-root .wa-status:before{content:"";width:9px;height:9px;border-radius:50%;background:var(--dshc-cn-400);box-shadow:0 0 0 4px var(--dshc-cn-100)}
+.dshc-root .wa-status[data-state=ready]:before{background:var(--dshc-st-success-fg)}
+.dshc-root .wa-status:is([data-state=verify],[data-state=failed]):before{background:var(--dshc-st-warn-fg)}
+.dshc-root .dshc-webart .wa-note,.dshc-root .wa-confirm{padding:12px 16px;background:color-mix(in srgb,var(--dshc-bd-accent) 8%,transparent);border-radius:14px;color:var(--dshc-fg-1)}
+.dshc-root .wa-confirm .wa-row{margin-top:10px}
+.dshc-root .wa-confirm blockquote{max-height:150px;overflow:auto;white-space:pre-wrap;margin:10px 0;border-left:3px solid var(--dshc-bd-accent);padding:0 10px}
+.dshc-root .dshc-webart [role=alert]{color:var(--dshc-st-danger-fg)}
+.dshc-root .dshc-webart a{color:inherit;text-underline-offset:3px}
+.dshc-root .dshc-webart details summary{cursor:pointer;font-weight:550;font-size:.9rem}
+.dshc-root .dshc-webart details[open] summary{margin-bottom:8px}
+.dshc-root .dshc-webart details .wa-row{margin-top:10px}
+.dshc-root .dshc-webart .wa-upload{position:relative;font-size:.9rem;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.dshc-root .dshc-webart .wa-upload input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.dshc-root .dshc-webart .wa-upload:focus-within{outline:2px solid var(--dshc-bd-accent)}
+.dshc-root.wa-standalone{
+  --lg-border:var(--dshc-cn-150);--lg-surface-2:var(--dshc-cn-0);--lg-shadow-card:var(--dshc-g1-shadow);
+  display:grid;gap:20px;max-width:860px;margin:3vh auto;padding:12px;color:var(--dshc-fg-1);font:16px/1.5 "Segoe UI","Microsoft YaHei",sans-serif
+}
+.wa-standalone header{color:var(--dshc-fg-link)}.wa-standalone h1{margin:6px 0;color:var(--dshc-fg-1);font-size:1.9rem}
+.wa-standalone textarea{padding:12px;background:var(--dshc-cn-0);color:var(--dshc-fg-1);border:1px solid var(--dshc-cn-200);border-radius:12px;font:inherit;resize:vertical}
+.wa-standalone input{max-width:100%}.wa-standalone .wa-row img{height:82px;max-width:27%;object-fit:contain;border-radius:10px}
+.wa-standalone .wa-result img{width:100%;max-height:520px;object-fit:contain;display:block}

@@ -11,6 +11,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } fr
 
 import {
   createStickersApi,
+  type BundledStickerItem,
   type DownloadAssetPurpose,
   type EmojiPolicy,
   type LegacyStickerItem,
@@ -27,7 +28,9 @@ import {
   type WorkspaceStorageUsage,
 } from '../../api/stickers.ts'
 import { PanelApiError, type AnyTransport } from '../../api/transport.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { Button, Field, Input, Notice, Panel, Progress, Segmented } from '../../design-system/components/index.ts'
+import { BundledStickers } from './BundledStickers.tsx'
 
 export interface StickersPageProps {
   readonly transport?: AnyTransport
@@ -706,6 +709,37 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
     }
   }, [api, loadNativeStickers, loadStoragePolicy, nativeFilter, selectedFile, uploadHint, uploadPurpose])
 
+  // 单端模式由服务端按在线情况动态选端，不能在确认时承诺具体平台。
+  const canImportBundled = policy?.dualSyncStickers === true && dualSyncDraft && !savingPolicy && !storageUnavailable
+  async function importBundled(item: BundledStickerItem, fileName: string, gif: string, signal: AbortSignal) {
+    const current = await api.storagePolicyGet().catch(() => null)
+    if (current?.policy?.dualSyncStickers !== true) {
+      return { message: '无法确认双端联动仍已开启，未上传。请另存 GIF 后手动收藏。', error: true }
+    }
+    signal.throwIfAborted()
+    const dataBase64 = gif.slice(gif.indexOf(',') + 1)
+    const bytes = Math.floor(dataBase64.replace(/=+$/, '').length * 3 / 4)
+    if (bytes > 4 * 1024 * 1024) {
+      return { message: 'GIF 超过 4 MiB，未上传。请另存后手动处理。', error: true }
+    }
+    const result = await api.nativeUpload({
+      dataBase64,
+      fileName,
+      hintText: item.literal,
+      purpose: 'sticker_import',
+    })
+    if (!result.ok) return { message: '导入失败。' + result.reason, error: true }
+    if (!signal.aborted) void loadNativeStickers(nativeFilter)
+    const { qq, wechat } = result.platformResults
+    const label = (state?: PlatformStickerSyncState) =>
+      state === 'pending_sync' ? '待同步' : state ? SYNC_STATE_META[state]?.label ?? '状态未知' : '未返回状态'
+    const failed = (state?: PlatformStickerSyncState) => state !== 'synced' && state !== 'pending_sync'
+    return {
+      message: (result.deduped ? '已匹配已有表情。' : '') + 'QQ ' + label(qq) + ' · 微信 ' + label(wechat),
+      error: failed(qq) || failed(wechat),
+    }
+  }
+
   // ── 删除逻辑表情（可选同时删远端） ──
   const onRemoveNative = useCallback(
     async (logicalId: string): Promise<void> => {
@@ -826,10 +860,14 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
         </Notice>
       )}
 
+      {Array.isArray(legacyData?.bundled) && (
+        <BundledStickers items={legacyData.bundled} readImage={api.legacyRead}
+          onImport={canImportBundled ? importBundled : undefined} />
+      )}
+
       {/* ══════════════ 区块 A：存储目录、GB 配额与 Emoji 克制策略 ══════════════ */}
       <Panel
-        title="存储目录、GB 配额与 Emoji 克制策略"
-        subtitle="自定义下载区与 Agent 自主工作区路径；控制磁盘上限并抑制 AI 式 Emoji 滥用"
+        title="存储配额与 Emoji 策略"
         actions={
           policy === null ? null : (
             <Button variant="primary" size="sm" loading={savingPolicy} onClick={() => void onSavePolicy()}>
@@ -845,8 +883,9 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
         ) : null}
 
         <div className="dshc-stickers__section-body">
+          <GuideDetail title="两个目录有什么区别">下载目录存放临时表情和分享素材。Agent 在工作区整理文件、运行脚本。</GuideDetail>
           <div className="dshc-form-grid">
-            <Field label="自定义下载目录 (downloadDir)" hint="临时表情下载与分享素材存放在此目录">
+            <Field label="自定义下载目录 (downloadDir)">
               {({ inputId, describedBy }) => (
                 <Input
                   id={inputId}
@@ -857,7 +896,7 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
                 />
               )}
             </Field>
-            <Field label="自定义工作区目录 (workDir)" hint="Agent 自主文件整理与脚本工作沙箱">
+            <Field label="自定义工作区目录 (workDir)">
               {({ inputId, describedBy }) => (
                 <Input
                   id={inputId}
@@ -882,7 +921,7 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
                 />
               )}
             </Field>
-            <Field label="每日自主采集上限" hint="单日自主上网搜图入库配额（0–100）">
+            <Field label="每日自主采集上限" hint="搜图入库 0–100 张">
               {({ inputId, describedBy }) => (
                 <Input
                   id={inputId}
@@ -911,9 +950,9 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
                 setEmojiPolicyDraft(v === 'strict' || v === 'natural' ? v : 'restrained')
               }}
             >
-              <option value="strict">严格禁 Emoji（strict：完全不用 Unicode Emoji，优先原生表情）</option>
-              <option value="restrained">克制少用（restrained：极少点缀，避免 AI 腔）</option>
-              <option value="natural">自然表达（natural：按语境自然使用）</option>
+              <option value="strict">禁用 Unicode Emoji，优先原生表情</option>
+              <option value="restrained">克制少用</option>
+              <option value="natural">按语境自然使用</option>
             </select>
           </div>
 
@@ -1010,7 +1049,6 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
       {/* ══════════════ 区块 B：QQ / 微信原生表情双端联动 ══════════════ */}
       <Panel
         title="QQ / 微信原生表情双端联动"
-        subtitle="表情实体托管在 QQ 收藏表情 / 微信自定义表情，DSH 仅存轻量语义索引（不囤原图）"
         actions={
           <div className="dshc-stickers__actions">
             <Button variant="primary" size="sm" loading={nativeBusy} onClick={() => void onSyncPlatform('all')}>
@@ -1026,6 +1064,7 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
         }
       >
         <div className="dshc-stickers__section-body">
+          <GuideDetail title="原生表情存在哪里">表情保存在 QQ 收藏表情或微信自定义表情中。DSH 的表情库只保存语义索引。选择分享或复用时，下载区会保留原图。</GuideDetail>
           <div className="dshc-kb-facts" aria-label="原生表情同步统计">
             <div className="dshc-stickers__subcard">
               <span className="dshc-stickers__stat-label">逻辑表情总数</span>
@@ -1189,7 +1228,7 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
 
           {nativeItems.length === 0 ? (
             <p className="dshc-read__meta">
-              暂无原生表情索引。可以点击上方「双向同步 QQ &amp; 微信」拉取既有收藏，或通过链接/本地上传添加。
+              暂无原生表情索引。
             </p>
           ) : (
             <div className="dshc-stickers__list" aria-label="逻辑表情索引列表">
@@ -1258,11 +1297,10 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
 
       {/* ══════════════ 区块 C：下载区与工作区文件 & 审计台账 & 旧版兼容 ══════════════ */}
       <Panel
-        title="下载区、工作区文件与操作审计"
-        subtitle="查看或清理下载区/工作区文件、审查 Agent 操作记录，并保留旧版局部表情兼容入口"
+        title="文件、操作审计与旧版表情"
         actions={
           <div className="dshc-stickers__actions">
-            <Button variant="ghost" size="sm" onClick={() => setExplorerOpen((prev) => !prev)}>
+            <Button variant="ghost" size="sm" aria-expanded={explorerOpen} onClick={() => setExplorerOpen((prev) => !prev)}>
               {explorerOpen ? '收起' : '展开'}
             </Button>
             {explorerOpen ? (
@@ -1273,9 +1311,7 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
           </div>
         }
       >
-        {!explorerOpen ? (
-          <p className="dshc-read__meta">已收起。点击右上角「展开」查看文件列表、审计台账或旧版表情。</p>
-        ) : (
+        {explorerOpen && (
           <div className="dshc-stickers__section-body">
             <Segmented
               label="工作区与审计视图切换"
@@ -1352,14 +1388,14 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
                   </div>
                 )}
 
-                <Field label="在当前目录中筛选" hint="按文件名或备注筛选；子目录始终显示">
+                <Field label="在当前目录中筛选" hint="子目录始终显示">
                   {({ inputId, describedBy }) => (
                     <Input
                       id={inputId}
                       aria-describedby={describedBy}
                       type="search"
                       value={explorerQuery}
-                      placeholder="输入文件名关键词，例如 .pdf"
+                      placeholder="文件名或备注"
                       onChange={(event) => setExplorerQuery(event.currentTarget.value)}
                     />
                   )}
@@ -1503,7 +1539,7 @@ export function StickersPage({ transport = DEFAULT_HTTP_TRANSPORT }: StickersPag
             ) : (
               <div className="dshc-stickers__section-body">
                 <p className="dshc-read__meta">
-                  旧版局部表情包兼容视图（共 {String(legacyData?.total ?? 0)} 张）。新导入的表情建议使用上方「QQ / 微信原生表情双端联动」。
+                  旧版局部表情共 {String(legacyData?.total ?? 0)} 张。
                 </p>
                 <div className="dshc-stickers__stats">
                   {EMOTIONS.map((key) => {

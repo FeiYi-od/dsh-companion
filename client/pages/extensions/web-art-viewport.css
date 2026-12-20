@@ -1,0 +1,69 @@
+.dshc-root .dshc-web-art-viewport {
+  container-type:inline-size;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  min-width:0;
+  margin:0;
+  padding:10px;
+  gap:8px;
+  border:1px solid var(--lg-border);
+  border-radius:var(--dshc-r-lg);
+  background:var(--lg-surface-2);
+  box-shadow:var(--lg-shadow-card);
+  color:var(--dshc-fg-2);
+  font-size:.84rem;
+  line-height:1.6;
+}
+.dshc-root .dshc-web-art-viewport figcaption {
+  display:flex;
+  align-items:baseline;
+  flex-wrap:wrap;
+  gap:2px 12px;
+  padding-inline:4px;
+  overflow-wrap:anywhere;
+}
+.dshc-root .dshc-web-art-viewport figcaption strong {
+  direction:ltr;
+  unicode-bidi:isolate;
+  color:var(--dshc-fg-1);
+  font-size:.94rem;
+  font-weight:600;
+}
+.dshc-root .dshc-web-art-viewport kbd {font:inherit;white-space:nowrap}
+.dshc-root .dshc-web-art-scroll {
+  min-width:0;
+  overflow:auto;
+  border-radius:var(--dshc-r-sm);
+  background:var(--dshc-bg-sunken);
+  text-align:center;
+  touch-action:pan-x pan-y pinch-zoom;
+}
+.dshc-root .dshc-web-art-scroll:focus-within {
+  outline:var(--dshc-focus-w) solid var(--dshc-focus-color);
+  outline-offset:var(--dshc-focus-offset);
+  box-shadow:var(--dshc-focus-shadow);
+}
+.dshc-root .dshc-web-art-scroll img {
+  display:block;
+  margin-inline:auto;
+  width:100%;
+  max-width:1200px;
+  height:auto;
+  border:0;
+  padding:0;
+  user-select:none;
+  -webkit-touch-callout:none;
+}
+.dshc-root .dshc-web-art-scroll img[tabindex] {cursor:crosshair}
+.dshc-root .dshc-web-art-scroll img:focus-visible {outline:none;box-shadow:none}
+.dshc-root .dshc-web-art-touch {display:none}
+@container (max-width:720px) {
+  .dshc-root .dshc-web-art-scroll {max-height:65svh}
+  .dshc-root .dshc-web-art-scroll img {width:1200px;max-width:none}
+  .dshc-root .dshc-web-art-touch {display:inline}
+}
+@media (pointer:coarse) {
+  .dshc-root .dshc-web-art-scroll {max-height:65svh}
+  .dshc-root .dshc-web-art-scroll img {width:1200px;max-width:none}
+  .dshc-root .dshc-web-art-touch {display:inline}
+}

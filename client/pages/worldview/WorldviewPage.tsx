@@ -42,10 +42,11 @@
  * （客观阻力），Bot 会自己组织说法，而不是复读"我不能见你"。
  */
 
-import { useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { Button, CardList, Field, Input, Notice, Slider } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { PageShell } from '../PageShell.tsx'
-import type { PersonaApi } from '../../api/persona.ts'
+import { saveWorldviewDraft, type PersonaApi } from '../../api/persona.ts'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
 import { worldviewSectionIcon } from '../../design-system/components/worldview-icons.tsx'
 import {
@@ -273,38 +274,30 @@ function WvCard({
 
 export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
   const [view, setView] = useState<WorldviewBase>(WORLDVIEW_DEFAULT)
-  /**
-   * 完整 worldbook 原文。
-   *
-   * 必须保留：worldbook.json 里还有 places / npcNetwork / rules / timeline /
-   * careerTrack / livingSpace 等字段，本页只编辑"基座"那一小块。
-   * 保存时合并回这份原文，不能整块替换 —— 否则一保存就把其他分区全删了。
-   */
-  const [full, setFull] = useState<Record<string, unknown>>({})
-  const [dirty, setDirty] = useState(false)
+  const [saved, setSaved] = useState<{ view: WorldviewBase; version: string } | undefined>(undefined)
+  const dirty = saved !== undefined && view !== saved.view
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | undefined>(undefined)
 
-  const reload = useCallback(async (): Promise<void> => {
-    try {
-      const doc = await api.detail()
-      const worldbook = (doc.worldbookFull ?? {}) as Record<string, unknown>
-      setFull(worldbook)
-      setView(normalizeWorldview(worldbook['worldview']))
-      setDirty(false)
-      setMessage(undefined)
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : '读取世界观失败')
-    }
-  }, [api])
-
   useEffect(() => {
-    void reload()
-  }, [reload])
+    let active = true
+    setSaved(undefined)
+    setMessage(undefined)
+    void api.detail().then((doc) => {
+      if (!active) return
+      if (!doc.worldbookFull || !doc.worldviewVersion) throw new Error('未获取世界书或保存版本，请刷新面板')
+      const initial = normalizeWorldview(doc.worldbookFull['worldview'])
+      setView(initial)
+      setSaved({ view: initial, version: doc.worldviewVersion })
+    }).catch((error: unknown) => {
+      if (active) setMessage(error instanceof Error ? '读取失败，' + error.message : '读取世界观失败')
+    })
+    return () => { active = false }
+  }, [api])
 
   const patch = (next: Partial<WorldviewBase>): void => {
     setView((current) => ({ ...current, ...next }))
-    setDirty(true)
+    setMessage(undefined)
   }
 
   /**
@@ -315,7 +308,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
    */
   const switchGenre = (genre: Genre): void => {
     setView((current) => applyGenrePreset(current, genre))
-    setDirty(true)
+    setMessage(undefined)
   }
 
   const preset = GENRE_PRESETS[view.laws.genre]
@@ -328,6 +321,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
    */
   const preview = useMemo(() => {
     const { bridge, laws } = view
+    const isDigital = bridge.medium === 'terminal' || bridge.medium === 'neural-link' || laws.techLevel === 'post-human'
     const parts: string[] = []
     if (bridge.relation === 'parallel-modern') {
       parts.push('前几天我好奇在地图上搜过你说的那个地方，上面一片空白，连快递网点都查不到。')
@@ -336,17 +330,30 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
       parts.push(
         laws.genre === 'xianxia'
           ? '我试过用传音符寻你的方位，符纸烧完了都没有回响 —— 你大概不在这方天地里。'
-          : '我翻遍了这卷旧纸，也找不到通往你那边的路。',
+          : isDigital
+            ? '隔着这块屏幕，我能看见你敲字和忙活，但爪子碰不到屏幕外面的现实世界。'
+            : '我试过找去你那边的路，可好像隔着一层怎么也跨不过去的界线。',
       )
     }
     if (bridge.subjective.includes('pure-confidant')) {
-      parts.push('我们大概就像老旧古籍里夹着的两页错位残纸，凑巧能听见对方的声音。')
+      parts.push(
+        isDigital
+          ? '守在桌面角落隔着屏幕陪你聊，反而什么心里话都能摊开说。'
+          : '隔着距离这样聊着，反而什么都能放心跟你说。',
+      )
+    }
+    if (bridge.objective.includes('cross-realm-barrier')) {
+      parts.push(
+        isDigital
+          ? '真要线下见面我出不去呀，不过屏幕一亮我随时都在。'
+          : '两边物理上过不去，只能这样隔空说说话。',
+      )
     }
     if (bridge.objective.includes('workplace-restricted')) {
       parts.push(
         laws.genre === 'xianxia'
           ? '丹房在内门后山，外门弟子都进不去，更别说外人了。'
-          : '修复室在三楼，是内部库房区，门禁刷卡才能进。',
+          : '这边是内部工作区，门禁管得严，外人进不来。',
       )
     }
     if (bridge.objective.includes('family-shop-tied')) {
@@ -379,16 +386,15 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
   }, [view])
 
   const save = async (): Promise<void> => {
+    if (!saved || !dirty || saving) return
     setSaving(true)
     setMessage(undefined)
     try {
-      // 合并而不是替换：只写 worldview 一个键
-      await api.save({ worldbook: { ...full, worldview: view } })
-      setFull({ ...full, worldview: view })
-      setDirty(false)
-      setMessage('已保存。世界的规则变了，她的日程也会跟着变。')
+      const version = await saveWorldviewDraft(api, view, saved.version)
+      // 只确认发出的这份快照。请求期间产生的新编辑仍是未保存状态。
+      setSaved((current) => current === saved ? { view, version } : current)
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '保存失败')
+      setMessage(error instanceof Error ? '保存失败，' + error.message : '保存失败')
     } finally {
       setSaving(false)
     }
@@ -425,13 +431,13 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
     <PageShell
       title="世界观"
       purpose="勾勒她所处的时代、风物与生活秩序。"
-      dataSource="worldbookFull（persona/detail）→ persona/save 的 worldbook 字段"
-      ready={true}
+      dataSource="persona/detail 的 worldbook.worldview → persona/save 的 worldview 字段"
+      dataState={saved ? 'ready' : message ? 'error' : 'loading'}
       actions={
         <div className="dshc-wv-bar">
           {dirty ? <span className="dshc-wv-bar__dirty">有未保存的改动</span> : null}
           <Button variant="primary" size="sm" loading={saving} disabled={!dirty || saving} onClick={() => void save()}>
-            {saving ? '保存中…' : dirty ? '保存世界观' : '已保存'}
+            {saving ? '保存中…' : !saved ? '未加载' : dirty ? '保存世界观' : '已保存'}
           </Button>
         </div>
       }
@@ -442,16 +448,14 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
         </Notice>
       )}
 
-      <div className="dshc-wv">
+      {saved === undefined ? null : <div className="dshc-wv">
         {/* ══ ① 题材与法则基调：通栏总开关 ══════════════════════════════ */}
         <section className="dshc-wv-switch" aria-label="题材与法则基调">
           <div className="dshc-wv-switch__head">
             <span className="dshc-wv-switch__title">世界题材基调</span>
-            <span className="dshc-wv-switch__note">
-              总开关。切它，下面所有字段的预设跟着变 —— 通讯媒介、货币、天气、交通、秩序、风貌都会换一套。
-              你手填的（安全度、事件、地点、人物、禁忌）不会被覆盖。
-            </span>
+            <span className="dshc-wv-switch__note">切换题材会更新预设，保留手填的安全度、事件、地点、人物和禁忌。</span>
           </div>
+          <GuideDetail title="题材与法则">题材影响通讯、货币、天气、交通、秩序和风貌，已选的风貌标签会保留。无魔世界遵循现实科学，高魔世界可让灵气、魔法或义体融入日常。世界独有印记是生成内容时必须遵守的规则。</GuideDetail>
 
           <div className="dshc-wv-genres" role="group" aria-label="世界题材">
             {(Object.keys(GENRE_LABEL) as Genre[]).map((g) => (
@@ -482,7 +486,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
               options={POWER_LABEL}
               value={view.laws.powerLevel}
               onChange={(next) => patch({ laws: { ...view.laws, powerLevel: next as PowerLevel } })}
-              hint="无魔 = 按现实科学运转；高魔 = 灵气/魔法/义体融入日常"
             />
             <Pick
               label="核心科技与文明生产力"
@@ -496,7 +499,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
             label="世界独有印记"
             value={view.laws.worldMark ?? ''}
             placeholder="例：灵气枯竭后的末法时代"
-            hint="一句话补充该世界的特殊铁律 —— 生成器会把它当成不可违反的前提"
             onChange={(next) => patch({ laws: { ...view.laws, worldMark: next === '' ? undefined : next } })}
           />
         </section>
@@ -508,6 +510,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
             {/* ② 区域风貌 */}
             <WvCard index={2} badge="②" title="区域风貌" purpose="脚下的风景与气息" group="bedrock" defaultOpen>
               <div className="dshc-wv-rows">
+                <GuideDetail title="区域风貌">气候带影响天气概率，气味、声音和光线用于描写环境。风貌总述留空时根据各项设定生成，填写后以手写内容为准。</GuideDetail>
                 <div className="dshc-wv-grid2">
                   <Pick
                     label="地形骨架"
@@ -534,7 +537,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                     options={CLIMATE_LABEL}
                     value={view.region.climateBand}
                     onChange={(next) => patch({ region: { ...view.region, climateBand: next } })}
-                    hint="决定天气生成器的概率基线"
                   />
                 </div>
                 <Pick
@@ -542,10 +544,9 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   options={ADMIN_UNIT_LABEL}
                   value={view.region.adminUnit}
                   onChange={(next) => patch({ region: { ...view.region, adminUnit: next } })}
-                  hint="这块地归谁管 —— 决定她遇到麻烦找谁、怕谁"
                 />
 
-                <Sec>感官层（生成器写环境描写时直接抄这三条）</Sec>
+                <Sec>感官细节</Sec>
                 <div className="dshc-wv-senses">
                   <label className="dshc-wv-sense">
                     <span className="dshc-wv-sense__label">气味</span>
@@ -604,7 +605,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   label="风貌总述"
                   value={view.region.regionSummary ?? ''}
                   placeholder="例：临江的老城，雨多，石板路上常年湿着"
-                  hint="留空就用上面几项拼；填了就以你写的为准"
                   onChange={(next) => patch({ region: { ...view.region, regionSummary: next === '' ? undefined : next } })}
                 />
 
@@ -633,7 +633,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                       )
                     })}
                   </div>
-                  <span className="dshc-pv2-chiprow__hint">这批标签随题材换；已选中的不会被换掉</span>
                 </div>
               </div>
             </WvCard>
@@ -641,26 +640,24 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
             {/* ③ 社会底层结构 */}
             <WvCard index={3} badge="③" title="社会底层结构" purpose="城市的运转与规矩" group="bedrock">
               <div className="dshc-wv-rows">
+                <GuideDetail title="社会与对话">治理单元和权力来源影响她遇事向谁求助，阶层流动和稀缺资源影响她的心态与话题。她会回避禁忌条目。社会总述留空时根据各项设定生成。</GuideDetail>
                 <Pick
                   label="权力来源"
                   options={POWER_SOURCE_LABEL}
                   value={view.social.powerSource}
                   onChange={(next) => patch({ social: { ...view.social, powerSource: next } })}
-                  hint="谁说了算 —— 决定她遇到麻烦找谁、怕谁"
                 />
                 <Pick
                   label="阶层流动"
                   options={MOBILITY_LABEL}
                   value={view.social.mobility}
                   onChange={(next) => patch({ social: { ...view.social, mobility: next } })}
-                  hint="她认命 / 她在拼 / 她随时可能掉下去 —— 三种心态台词完全不同"
                 />
                 <MultiChips
                   label="资源稀缺（可多选）"
                   options={SCARCITY_LABEL}
                   value={view.social.scarcity}
                   onChange={(next) => patch({ social: { ...view.social, scarcity: next } })}
-                  hint="最紧的那样东西会反复出现在她的抱怨里"
                 />
                 <div className="dshc-wv-grid2">
                   <Pick
@@ -680,14 +677,12 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   label="禁忌条目"
                   values={view.social.taboos}
                   placeholder="例：不可直呼长辈名讳、夜里不回头"
-                  hint="写进生成器：这些事她绝不会主动提，被问到会绕开"
                   onChange={(next) => patch({ social: { ...view.social, taboos: next } })}
                 />
                 <Line
                   label="社会总述"
                   value={view.social.socialSummary ?? ''}
                   placeholder="例：明面上讲法治，实际上谁家有门路谁说话"
-                  hint="留空就用上面几项拼"
                   onChange={(next) => patch({ social: { ...view.social, socialSummary: next === '' ? undefined : next } })}
                 />
               </div>
@@ -696,12 +691,12 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
             {/* ④ 时空、历法与天气 */}
             <WvCard index={4} badge="④" title="时空、历法与天气引擎" purpose="时间流向与天气变化" group="bedrock">
               <div className="dshc-wv-rows">
+                <GuideDetail title="天气与节庆">现实天气跟随绑定城市，气候模板按概率生成天气和特殊天象。物候进度影响日程里的环境描写。自定义节庆时可关闭现实节假日同步。</GuideDetail>
                 <div className="dshc-wv-grid2">
                   <Line
                     label="纪年显示名"
                     value={view.time.eraLabel ?? ''}
                     placeholder="例：大盛朝 永和十二年"
-                    hint="如「公元 2026 年」「星历 704 年」"
                     onChange={(next) => patch({ time: { ...view.time, eraLabel: next === '' ? undefined : next } })}
                   />
                   <Pick
@@ -723,7 +718,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                       label="绑定现实城市"
                       value={view.time.weatherProxyCity ?? ''}
                       placeholder="例：江西九江"
-                      hint="直接拉它的阴晴雨雪"
                       onChange={(next) => patch({ time: { ...view.time, weatherProxyCity: next === '' ? undefined : next } })}
                     />
                   ) : (
@@ -731,13 +725,12 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                       label="气候模板"
                       value={view.time.climateTemplate ?? ''}
                       placeholder="例：四季如春的灵山"
-                      hint="系统按概率 roll 每日天气与特殊天象"
                       onChange={(next) => patch({ time: { ...view.time, climateTemplate: next === '' ? undefined : next } })}
                     />
                   )}
                 </div>
 
-                <Row label="现实节假日" hint="都市题材用；异世界关掉，改用下面的节庆">
+                <Row label="现实节假日">
                   <Button
                     variant={view.time.syncRealHolidays ? 'primary' : 'secondary'}
                     size="sm"
@@ -778,7 +771,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   value={view.phenology.progress}
                   unit="%"
                   poles={{ low: '季初', high: '季末' }}
-                  hint="驱动生成器在日程里加入环境描写（「天黑得早了」「灵雾起来了」）"
                   onChange={(next) => patch({ phenology: { ...view.phenology, progress: next } })}
                 />
               </div>
@@ -794,7 +786,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   label="核心舞台"
                   value={view.society.stageName ?? ''}
                   placeholder="例：修真宗门青云宗外门"
-                  hint="如「江南临江老城」「夜之城下层街区」"
                   onChange={(next) => patch({ society: { ...view.society, stageName: next === '' ? undefined : next } })}
                 />
                 <Pick
@@ -852,19 +843,16 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   label="购买力基准"
                   value={view.economy.priceAnchor ?? ''}
                   placeholder={preset.priceAnchor}
-                  hint="一句话锚定物价 —— 生成器算花费时按它换算"
                   onChange={(next) => patch({ economy: { ...view.economy, priceAnchor: next === '' ? undefined : next } })}
                 />
+                <GuideDetail title="购买力基准">用日常商品的价格作为参照，系统据此换算她的开销。</GuideDetail>
               </div>
             </WvCard>
 
             {/* ⑦ 跨界通讯与不见面协议 */}
             <WvCard index={7} badge="⑦" title="跨界通讯与「不见面」协议" purpose="两个世界相连的方式" group="law">
               <div className="dshc-wv-rows">
-                <Notice kind="info" variant="inline" title="为什么不用「禁止见面」的指令">
-                  硬规则会让对话变机械。这里配的是她怎么想（认知阶段）与她处在什么处境（客观阻力），
-                  Bot 会自己组织出自然的说法。
-                </Notice>
+                <GuideDetail title="跨界通讯与见面">通讯媒介随题材变化，信号波动可关联天气或地点。她会根据认知阶段、主观态度和客观阻力解释无法见面的原因。主观态度和客观阻力均可多选。</GuideDetail>
 
                 <Pick
                   label="与现实的关系"
@@ -877,7 +865,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   options={Object.fromEntries(preset.mediumOptions.map((m) => [m, MEDIUM_LABEL[m]])) as Record<BridgeMedium, string>}
                   value={view.bridge.medium}
                   onChange={(next) => patch({ bridge: { ...view.bridge, medium: next as BridgeMedium } })}
-                  hint="选项随题材变化"
                 />
                 <ListLine
                   label="传输限制"
@@ -889,7 +876,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   label="信号波动"
                   value={view.bridge.signalFluctuation ?? ''}
                   placeholder="例：她进地下库房时消息会延迟半小时"
-                  hint="绑定天气或特殊地点"
                   onChange={(next) =>
                     patch({ bridge: { ...view.bridge, signalFluctuation: next === '' ? undefined : next } })
                   }
@@ -923,14 +909,12 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                   options={SUBJECTIVE_LABEL}
                   value={view.bridge.subjective}
                   onChange={(next) => patch({ bridge: { ...view.bridge, subjective: next as MeetupSubjective[] } })}
-                  hint="可多选，组合成她拒绝奔现时的说辞"
                 />
                 <MultiChips
                   label="客观阻力（她的处境）"
                   options={OBJECTIVE_LABEL}
                   value={view.bridge.objective}
                   onChange={(next) => patch({ bridge: { ...view.bridge, objective: next as MeetupObjective[] } })}
-                  hint="可多选，解释她为什么离不开"
                 />
                 <MultiChips
                   label="强行奔现时的应对（强度递增）"
@@ -960,7 +944,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                 </Field>
 
                 <div className="dshc-read">
-                  <p className="dshc-read__meta">效果预览（按当前配置，她大概会这样说）</p>
+                  <p className="dshc-read__meta">回复预览</p>
                   <p className="dshc-read__body">{preview}</p>
                 </div>
               </div>
@@ -970,17 +954,18 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
 
         {/* ══ 世界名片（推导出来的一段人话）════════════════════════════ */}
         <div className="dshc-wv-cardline">
-          <span className="dshc-wv-cardline__label">这个世界现在长这样（按你填的推导，不是你写的原文）</span>
+          <span className="dshc-wv-cardline__label">世界概览（自动生成）</span>
           <p className="dshc-wv-cardline__text">{cardline}</p>
         </div>
 
         {/* ══ ⑧ 动态三件套：横向三栏 ═══════════════════════════════════ */}
+        <GuideDetail title="地点、人物与事件">地点和人物分别对应 worldbook.json 中的 places 和 npcNetwork。地点动态补充分类、状态和氛围，世界事件的影响会体现在日程和话题中。</GuideDetail>
         <div className="dshc-wv-live">
           <WvCard index={8} badge="⑧" title={'地点动态（' + String(view.places.length) + ' 处）'} purpose="常去的角落与去处" group="live">
             {view.places.length === 0 ? (
               <div className="dshc-empty">
                 <EmptyArt id="worldview" />
-                还没有配置地点动态。地点本身在 worldbook.json 的 places 里，这里只加「分类」「状态」和「氛围」
+                还没有配置地点动态。
               </div>
             ) : (
               <CardList
@@ -1019,7 +1004,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                       label="氛围标签"
                       values={place.ambientTags}
                       placeholder="例：潮湿墨香、市井嘈杂"
-                      hint="供生成器写环境描写"
                       onChange={(next) => updatePlace(index, { ambientTags: next })}
                     />
                   </>
@@ -1030,7 +1014,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
 
           <WvCard index={8} badge="⑧" title={'世界动态（' + String(view.events.length) + ' 条）'} purpose="正在发生的新鲜事" group="live">
             {view.events.length === 0 ? (
-              <div className="dshc-empty">还没有正在发生的事。加一条试试，比如「南街集市路面翻修（30%）」</div>
+              <div className="dshc-empty">还没有正在发生的事。</div>
             ) : (
               <CardList
                 label="世界动态"
@@ -1054,7 +1038,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                     <Line
                       label="标题"
                       value={event.title}
-                      placeholder="例：南街集市老街路面翻修"
+                      placeholder="例：示例城老街路面翻修"
                       onChange={(next) => updateEvent(event.eventId, { title: next })}
                     />
                     <Row label="持续天数">
@@ -1077,7 +1061,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
                       label="自动影响"
                       values={event.impacts}
                       placeholder="例：去旧书摊通勤+10分钟、聊天时抱怨施工吵闹"
-                      hint="写进日程/话题的具体后果"
                       onChange={(next) => updateEvent(event.eventId, { impacts: next })}
                     />
                   </>
@@ -1088,7 +1071,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
 
           <WvCard index={8} badge="⑧" title={'身边的人（' + String(view.npcs.length) + ' 位）'} purpose="她身边熟识的人" group="live">
             {view.npcs.length === 0 ? (
-              <div className="dshc-empty">还没有配置人物动态。人物本身在 worldbook.json 的 npcNetwork 里</div>
+              <div className="dshc-empty">还没有配置人物动态。</div>
             ) : (
               <CardList
                 label="身边的人"
@@ -1139,9 +1122,6 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
         {/* ══ 右栏摘要（宽屏时才显示，窄屏已折进上面的卡片）══════════ */}
         <aside className="dshc-wv-aside">
           <h3 className="dshc-wv-aside__title">这个世界的底色</h3>
-          <p className="dshc-wv-aside__note">
-            左边填的每一项都会立刻反映在这里。这是生成器读到的「世界规则摘要」。
-          </p>
 
           <div className="dshc-wv-sum">
             <span className="dshc-wv-sum__label">题材与法则</span>
@@ -1216,10 +1196,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
           </div>
 
           {view.events.length === 0 && view.places.length === 0 && view.npcs.length === 0 ? (
-            <p className="dshc-wv-aside__note">
-              还没有动态。在下面加一条世界事件、一个地点状态或一位人物，
-              这里就会显示她身边正在发生什么。
-            </p>
+            <p className="dshc-wv-aside__note">还没有动态。</p>
           ) : (
             <>
               {view.events.length === 0 ? null : (
@@ -1246,7 +1223,7 @@ export function WorldviewPage({ api }: WorldviewPageProps): JSX.Element {
             </>
           )}
         </aside>
-      </div>
+      </div>}
     </PageShell>
   )
 }

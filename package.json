@@ -1,6 +1,6 @@
 {
   "name": "dsh-companion",
-  "version": "0.1.0-m155",
+  "version": "0.1.0-m185",
   "private": true,
   "description": "DSH 陪伴底座：单一 Bot 身份、生活账本、记忆服务、通道适配与统一管理面板（M0 契约骨架）",
   "keywords": [
@@ -26,7 +26,23 @@
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "lib/silk.wasm",
+    "lib/silk-codec.mjs",
+    "licenses/silk-wasm.txt",
+    "scripts/dsh-models.zip",
+    "scripts/voice-lab.zip",
+    "scripts/web-art-desktop.zip",
+    "assets/maps/desktop.webp",
+    "assets/maps/nook.webp",
+    "assets/maps/neighborhood.webp",
+    "persona/packs/whale-default/character.json",
+    "persona/packs/whale-default/creative-plan.json",
+    "persona/packs/whale-default/manifest.json",
+    "persona/packs/whale-default/relationships.json",
+    "persona/packs/whale-default/week-schedule.json",
+    "persona/packs/whale-default/worldbook.json",
+    "persona/packs/whale-default/materials/start.md"
   ],
   "engines": {
     "node": ">=24.0.0",
@@ -113,6 +129,8 @@
     "@playwright/test": "^1.64.1",
     "@types/node": "^24.0.0",
     "esbuild": "^0.28.2",
+    "playwright": "1.64.1",
+    "silk-wasm": "3.7.1",
     "unpdf": "2.2.3",
     "typescript": "^5.9.0",
     "yaml": "^2.9.1"

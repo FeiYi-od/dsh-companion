@@ -42,7 +42,7 @@ function SparkChart({
   maxOverride,
 }: {
   readonly title: string
-  readonly subtitle: string
+  readonly subtitle?: string
   readonly unit: string
   readonly series: readonly { readonly label: string; readonly values: readonly number[]; readonly tone: 'primary' | 'secondary' }[]
   readonly maxOverride?: number
@@ -79,7 +79,7 @@ function SparkChart({
       <div className="dshc-res-chart__head">
         <div>
           <strong>{title}</strong>
-          <span className="dshc-read__meta">{subtitle}</span>
+          {subtitle ? <span className="dshc-read__meta">{subtitle}</span> : null}
         </div>
         <div className="dshc-res-chart__legend">
           {series.map((s) => {
@@ -269,7 +269,6 @@ export function ResourceMonitorPage({ api, transport }: ResourceMonitorPageProps
               />
               <SparkChart
                 title="内存占用趋势（近 5 分钟）"
-                subtitle="Node RSS 常驻集与 V8 Heap 对比"
                 unit=" MiB"
                 series={[
                   { label: '进程 RSS', values: rssMbSeries, tone: 'primary' },
@@ -279,7 +278,7 @@ export function ResourceMonitorPage({ api, transport }: ResourceMonitorPageProps
             </div>
 
             <div className="dshc-res-specs">
-              <Panel icon={<Icon name="overview" />} title="进程与数据库明细" variant="read" subtitle={`PID ${current.process.pid}`}>
+              <Panel icon={<Icon name="overview" />} title="进程与数据库明细" variant="read">
                 <table className="dshc-table">
                   <tbody>
                     <tr><td>进程 PID / 连续运行时长</td><td>{current.process.pid} · {fmtUptime(current.process.uptimeSec)}</td></tr>

@@ -2,6 +2,7 @@ import type { PlatformInbound } from './deferred-delivery.ts'
 
 /** A draft is replaceable up to (but never during) its first typing delay. */
 export interface ReplyDraft {
+  readonly voice?:import('./chat-voice.ts').VoicePacket['plan']
   beginTyping(): Promise<boolean>
   beginFallback(): boolean
   finish(): void

@@ -184,7 +184,7 @@ export function PersonaSwitchPanel(): JSX.Element {
       {phase === 'exported' && exported !== undefined ? (
         <div className="dshc-switch__confirm">
           <p className="dshc-switch__ask">
-            <strong>导出好了。</strong>现在可以初始化 —— 或者先去看看导出的文件。
+            <strong>导出完成。</strong>
           </p>
           <p className="dshc-switch__path">{exported.dir}</p>
           <div className="dshc-toolbar">

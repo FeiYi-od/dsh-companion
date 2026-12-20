@@ -63,7 +63,7 @@ export function OrbitMap({topics,topic,onTopic,onSelect,category,selected,motion
       {items.map((item,i)=>(
         <button type="button" key={item.id} className="dshc-orbit__body" onClick={()=>pick(item)}
           aria-pressed={selected===item.id} aria-label={name(item,i)}>
-          <small>{'items' in item?item.items.length+' 条':'点击查看'}</small>
+          <small>{'items' in item?item.items.length+' 条':'查看'}</small>
         </button>
       ))}
     </div>
@@ -72,7 +72,7 @@ export function OrbitMap({topics,topic,onTopic,onSelect,category,selected,motion
       {!topic&&<button type="button" onClick={()=>setSeed(librarySeed(true))}>换一批贴图</button>}
       {reducedMotion?<span>已按系统偏好暂停</span>:<button type="button" onClick={onMotion}>{motion?'暂停运动':'恢复运动'}</button>}
       </div>
-      {topic?<button type="button" onClick={()=>{onTopic();onSelect()}}>← 返回恒星系</button>:<span>点行星看话题，点卫星读记忆</span>}
+      {topic?<button type="button" onClick={()=>{onTopic();onSelect()}}>← 返回恒星系</button>:null}
       {pages>1?<div><button type="button" disabled={current===0} onClick={()=> (topic?setSatellitePage:setPage)(current-1)}>上一组</button>
         <span>{current+1} / {pages}</span>
         <button type="button" disabled={current+1>=pages} onClick={()=> (topic?setSatellitePage:setPage)(current+1)}>下一组</button></div>:null}

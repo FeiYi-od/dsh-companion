@@ -156,6 +156,7 @@ ame` 在
   }
 
   export interface InputHTMLAttributes<T = globalThis.HTMLInputElement> extends HTMLAttributes<T> {
+    readonly maxLength?: number
     readonly value?: string | number | readonly string[]
     readonly placeholder?: string
     readonly disabled?: boolean
@@ -210,11 +211,14 @@ ame` 在
 
   export function useId(): string
 
-  export function useContext<T>(context: unknown): T
+  export function useContext<T>(context: Context<T>): T
 
   /* ── 其它 ─────────────────────────────────────────────────────────────── */
 
-  export function createContext<T>(defaultValue: T): unknown
+  export interface Context<T> {
+    Provider: (props: { value: T; children?: ReactNode }) => ReactElement
+  }
+  export function createContext<T>(defaultValue: T): Context<T>
 
   export function memo<T>(component: T): T
 

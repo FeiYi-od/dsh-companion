@@ -10,8 +10,10 @@
 import type { WorkspaceFileCategory } from '../../../src/host/dsh/workspace-file-types.ts'
 import type { WorkspaceOverviewFile } from '../../api/storage.ts'
 
-/** 六类与中文名：顺序、id、标签都跟服务端 `WORKSPACE_FILE_CATEGORIES` 对齐。 */
+/** 归档目录放在最前面，方便直接翻找作品和日记。 */
 export const STORAGE_CATEGORIES = [
+  { id: 'creations', label: '自主创作', icon: '创', accent: 7 },
+  { id: 'diaries', label: '日记', icon: '记', accent: 8 },
   { id: 'documents', label: '文档', icon: '文', accent: 1 },
   { id: 'novels', label: '小说', icon: '说', accent: 2 },
   { id: 'images', label: '图片', icon: '图', accent: 3 },
@@ -149,13 +151,28 @@ export function filterByQuery(files: readonly WorkspaceOverviewFile[], query: st
 /** 预览形态。`none` 表示不支持内嵌预览（仍可下载）。 */
 export type PreviewKind = 'text' | 'image' | 'audio' | 'video' | 'none'
 
-/**
- * 决定怎么渲染预览。
- *
- * 服务端的 `previewable` 是唯一权威 —— 比如 `.svg` 被归为图片类但 `previewable: 'none'`
- * （服务端按附件发，内嵌会变成 XSS 面），前端**不能**按后缀自己猜成 `<img>`。
- */
-export function previewKindOf(file: Pick<WorkspaceOverviewFile, 'previewable'>): PreviewKind {
+export function isArchiveCategory(category: string | undefined): category is 'creations' | 'diaries' {
+  return category === 'creations' || category === 'diaries'
+}
+
+/** 托管范围跟守卫一致，按根和首段判断，不能只看类别或扩展名。 */
+export function archiveFolder(file: Pick<WorkspaceOverviewFile, 'root' | 'relativePath'>) {
+  if (file.root !== 'work') return undefined
+  const folder = file.relativePath.split('/', 1)[0]?.toLowerCase()
+  return isArchiveCategory(folder) ? folder : undefined
+}
+
+type PreviewFile = Pick<WorkspaceOverviewFile, 'root' | 'category' | 'relativePath' | 'ext' | 'previewable'>
+
+/** 仅工作区的游戏和脚本可通过 workspace/read 读取源码，raw 仍按附件发。 */
+export function isCreationSource(file: PreviewFile): boolean {
+  return file.category === 'creations' && archiveFolder(file) === 'creations' &&
+    ['.html', '.htm', '.js', '.mjs'].includes(file.ext.toLowerCase())
+}
+
+/** 媒体预览只信服务端的 previewable，绝不按后缀推断可内嵌。 */
+export function previewKindOf(file: PreviewFile): PreviewKind {
+  if (isCreationSource(file)) return 'text'
   switch (file.previewable) {
     case 'text':
     case 'image':

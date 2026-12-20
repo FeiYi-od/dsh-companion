@@ -8,7 +8,9 @@
  */
 
 import { call, type AnyTransport } from './transport.ts'
+import type { WorldviewBase } from '../design-system/worldview/worldview-schema.ts'
 import { routeUrl } from './routes.ts'
+import { PLATFORMS,type PlatformId } from './platforms.ts'
 
 export type Depth = 'serious' | 'steady' | 'lifelong'
 export type SharingPolicy = 'never' | 'by-topic' | 'active'
@@ -235,6 +237,7 @@ export interface PersonaDocument {
    * NPC、事业线、规则这些列表型字段。后端 `persona/detail` 同时给 `worldbook` 和 `entries`。
    */
   readonly worldbookFull: Record<string, unknown> | undefined
+  readonly worldviewVersion?: string
   /** 认得但没做控件的字段：只读展示，不占版面。 */
   /**
    * 动态状态（结算出来的"此刻的她"）。
@@ -418,6 +421,7 @@ export function normalizePersonaDetail(raw: unknown): PersonaDocument {
      * 数组形状说明这是老后端，那时没有完整结构可给 → `undefined`，编辑器自行降级。
      */
     worldbookFull: isWorldbookList ? undefined : worldbookRaw,
+    worldviewVersion: optStr(root.worldviewVersion),
     /*
      * v2 基座：后端已经过一遍 normalize*，形状可信 —— 但**老后端不返回这个键**，
      * 所以这里要给一份空壳，否则新面板在旧后端上会崩在 `document.v2.bigFive`。
@@ -698,7 +702,7 @@ export function validatePersona(identity: IdentityDraft, interests: readonly Int
   // 硬要 `YYYY-MM-DD` 只有两条路：编一个 2000 年（往配置里注入一条未设定年份），
   // 或者永远显示空白（让用户以为数据丢了）。所以两种格式都收。
   if (identity.birthday !== undefined && identity.birthday.length > 0 && !/^(\d{2}-\d{2}|\d{4}-\d{2}-\d{2})$/.test(identity.birthday)) {
-    errors.push({ field: 'identity.birthday', message: '生日写成 MM-DD 或 YYYY-MM-DD（例如 01-01 或 1990-01-01）' })
+    errors.push({ field: 'identity.birthday', message: '生日写成 11-19 或 1998-11-19' })
   }
   if (identity.residencePlaceId.length > 0 && !places.some((place) => place.id === identity.residencePlaceId)) {
     errors.push({ field: 'identity.residencePlaceId', message: '这个地点不在世界书里' })
@@ -710,7 +714,7 @@ export function validatePersona(identity: IdentityDraft, interests: readonly Int
     if (name.length === 0) errors.push({ field: `interest.${index}.name`, message: '兴趣名称不能为空' })
     else if (seen.has(name)) errors.push({ field: `interest.${index}.name`, message: '同名兴趣已存在' })
     else seen.add(name)
-    if (interest.practice.trim().length === 0) errors.push({ field: `interest.${index}.practice`, message: '写一句怎么做（例如"每周安排三次练习"）' })
+    if (interest.practice.trim().length === 0) errors.push({ field: `interest.${index}.practice`, message: '写一句怎么做（例如"每周三个晚上练补纸"）' })
   })
 
   const count = errors.length
@@ -873,7 +877,7 @@ export interface PersonaAvatarState {
 }
 
 export interface PersonaPlatformProfile {
-  readonly platform: 'qq' | 'bilibili'
+  readonly platform: PlatformId
   readonly nickname?: string
   readonly avatarUrl?: string
   readonly status: string
@@ -911,7 +915,8 @@ function platformAvatarUrl(value: unknown): string | undefined {
   if (/^\/dsh-companion\/[A-Za-z0-9/_-]+(?:\?[^\s#]*)?$/u.test(address)) return address
   try {
     const url = new URL(address)
-    const domains = ['qq.com', 'qlogo.cn', 'qpic.cn', 'bilibili.com', 'hdslb.com', 'biliimg.com']
+    const domains = ['qq.com', 'qlogo.cn', 'qpic.cn', 'bilibili.com', 'hdslb.com', 'biliimg.com',
+      'zhimg.com','heybox.cn','xiaoheihe.cn','bdstatic.com','douyinpic.com','byteimg.com','douyincdn.com']
     if (url.protocol === 'https:' && url.username === '' && url.password === '' && url.port === '' &&
       domains.some((domain) => url.hostname === domain || url.hostname.endsWith(`.${domain}`))) return url.href
   } catch { /* 无法识别的来源使用默认头像。 */ }
@@ -923,12 +928,14 @@ function avatarProfileOf(value: unknown): PersonaAvatarProfile {
     ...avatarStateOf(value),
     automation:asRecord(value).automation as ProfileAutomation|undefined,
     platforms: asArray(asRecord(value).platforms).flatMap((entry): readonly PersonaPlatformProfile[] => {
-      const { platform, nickname: rawNickname, avatarUrl: rawAvatar, status } = asRecord(entry)
-      if (platform !== 'qq' && platform !== 'bilibili') return []
+      const { platform:rawId, nickname: rawNickname, avatarUrl: rawAvatar, status } = asRecord(entry)
+      const platform=PLATFORMS.find(item=>item.id===rawId)?.id
+      if (!platform) return []
       const nickname = optStr(rawNickname)
-      const avatarUrl = platformAvatarUrl(rawAvatar)
+      const avatarUrl = (platform==='wechat'||platform==='douyin')&&typeof rawAvatar==='string'&&rawAvatar.length<=131100&&
+        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(rawAvatar)?rawAvatar:platformAvatarUrl(rawAvatar)
       return [{
-        platform, status: optStr(status) ?? '资料暂不可用',
+        platform, status: status==='已同步'&&!avatarUrl?'已连接 · 暂无头像':optStr(status) ?? '资料暂不可用',
         ...(nickname === undefined ? {} : { nickname }),
         ...(avatarUrl === undefined ? {} : { avatarUrl }),
       }]
@@ -938,7 +945,7 @@ function avatarProfileOf(value: unknown): PersonaAvatarProfile {
 
 export interface PersonaApi {
   readonly detail: () => Promise<PersonaDocument>
-  readonly save: (payload: Record<string, unknown>) => Promise<{ readonly revision?: number }>
+  readonly save: (payload: Record<string, unknown>) => Promise<{ readonly revision?: number; readonly worldviewVersion?: string }>
   readonly revisions: () => Promise<readonly { readonly revision?: number; readonly savedAt?: string; readonly actor?: string }[]>
   readonly rollback: (revision: number) => Promise<unknown>
   readonly updateProfilePolicy?:(body:Record<string,unknown>)=>Promise<{ok:boolean;reason?:string;preview?:string;settings?:ProfileAutomation}>
@@ -949,10 +956,17 @@ export interface PersonaApi {
   readonly previewSchedule: (patch?: unknown) => Promise<SchedulePreview | undefined>
 }
 
+/** 页面不回传世界书原文。成功须拿到服务端读回复验后的版本。 */
+export async function saveWorldviewDraft(api: PersonaApi, worldview: WorldviewBase, worldviewVersion: string): Promise<string> {
+  const saved = await api.save({ worldview, worldviewVersion })
+  if (!saved?.worldviewVersion) throw new Error('未收到世界观保存回执，请刷新后核对')
+  return saved.worldviewVersion
+}
+
 export function createPersonaApi(transport: AnyTransport): PersonaApi {
   return {
     detail: async () => normalizePersonaDetail(await call(transport, 'personaDetail')),
-    save: async (payload) => (await call(transport, 'personaSave', payload)) as { revision?: number },
+    save: (payload) => call(transport, 'personaSave', payload),
     revisions: async () => {
       const raw = await call(transport, 'personaRevisions')
       const record = asRecord(raw)

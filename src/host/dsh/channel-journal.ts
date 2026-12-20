@@ -4,6 +4,9 @@ import { join } from 'node:path'
 import type { RuntimeLogCategory, RuntimeLogEntry, RuntimeLogPage, RuntimeLogQuery } from './runtime-logs.ts'
 
 const stages = {
+  photo:['models','主人私聊照片'],
+  transcribe:['models','私聊语音识别'], synthesis:['models','回复语音合成'], voice:['channels','语音消息'],
+  social:['channels','动态与互动'],
   profile:['channels','自主更新平台资料'],
   quote:['channels','解析 QQ 引用'], merged:['agent','合并未答来信'], processing:['agent','开始处理'],
   superseded:['agent','收到补充，旧草稿未发出'], typing:['agent','开始打字'], proactive:['agent','主动分享'],
@@ -112,7 +115,7 @@ export function createChannelJournal(options: { directory?: string; now?: () => 
     records.push({ id:next++,time:new Date(at).toISOString(),stage,trace:key,route,component,
       level:stage==='error'||stage==='failed'?'error':stage==='offline'||stage==='uncertain'?'warn':'info',
       code:'DM_'+stage.toUpperCase(),category,message:label+(detail?' · '+privatePreview(detail, true).slice(0,180):''),
-      ...(body && ['inbound','quote','draft','sending','sent','failed','uncertain'].includes(stage) ? {body:privatePreview(body)} : {}) })
+      ...(body && ['inbound','transcribe','quote','draft','sending','sent','failed','uncertain'].includes(stage) ? {body:privatePreview(body)} : {}) })
     prune()
     if(file&&!pending){pending=setTimeout(flush,600);pending.unref()}
     return key

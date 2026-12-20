@@ -160,12 +160,12 @@ export function packFingerprint(packId: string): string | undefined {
  * ③ 职业与爱好     occupation.title + interests[].name → 关键词匹配 domain
  * ```
  *
- * ③ 是**必须的**：部分角色的 `character.json` 没有显式 `loreTags` 字段，
- * 但职业与爱好字段已包含足够领域信息（例如某职业名与对应手艺爱好）。
- * 只靠 ② 的话这些关键领域信号就会被忽略。
+ * ③ 是**必须的**：真实数据里 `character.json` 没有 `loreTags` 字段，
+ * 而她的职业写着「助理修复师」、爱好写着「古籍修补」—— 那两条比任何标签
+ * 都更能说明她该懂古法造纸。只靠 ② 的话这个关键信息就白扔了。
  *
  * （第一版只靠 ①②，导致某些世界仅挂载了基础常识包，
- * 角色职业对应的专业知识未能自动挂载。）
+ * 「明矾有什么用」直接 no-signal —— 她的专业厚度一点没进来。）
  */
 export function planPacks(input: {
   readonly genre?: unknown

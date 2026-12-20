@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { AvatarArt } from '../../design-system/components/EmptyArt.tsx'
 import { Button, Icon, Notice, Panel } from '../../design-system/components/index.ts'
 import { PageShell } from '../PageShell.tsx'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import type { ContactListModel, PanelApi, PlatformBinding } from '../../api/companion.ts'
 import { avatarUrl, platformLabel } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
@@ -14,12 +15,12 @@ const contactsIsEmpty = (contacts: readonly ContactListModel[]): string | undefi
   contacts.length === 0 ? '还没有任何联系人：没有任何平台消息进来过' : undefined
 
 const BINDABLE_PLATFORMS = [
-  { id: 'bilibili', label: 'B 站（数字 UID）', placeholder: '例如 100000003', hint: '请输入 B 站数字 UID（mid）；绑定后即使改名也能精确认出主人并互通私聊记忆。' },
-  { id: 'wechat', label: '微信（微信号）', placeholder: '例如 your_wechat_id（非 wxid_）', hint: '请输入真实微信号（alias，非 wxid_）；如暂未拿到真实微信号，可在下方填入 wxid_ 作为待核验备选。' },
-  { id: 'qq', label: 'QQ（QQ 号）', placeholder: '例如 123456789', hint: '请输入 5~16 位纯数字 QQ 号。' },
+  { id: 'bilibili', label: 'B 站（数字 UID）', placeholder: '例如 1000000003', hint: '绑定 UID 后，改名不影响主人识别和私聊记忆共享。' },
+  { id: 'wechat', label: '微信（微信号）', placeholder: '例如 your_wechat_id（非 wxid_）', hint: '优先使用微信号，wxid_ 仅作待核验备选。' },
+  { id: 'qq', label: 'QQ（QQ 号）', placeholder: '例如 123456789', hint: 'QQ 号限 5–16 位数字。' },
   { id: 'zhihu', label: '知乎（账号标识）', placeholder: '例如知乎主页 URL token', hint: '由知乎通道确认的账号 URL token。' },
   { id: 'xiaoheihe', label: '小黑盒（heybox_id）', placeholder: '例如数字 ID', hint: '由小黑盒通道确认的用户 heybox_id。' },
-  { id: 'douyin', label: '抖音（账号标识）', placeholder: '私信发送方的数字 UID', hint: '填写给 Agent 发私信的账号 UID，个人主页展示的抖音号可能与它不同。' },
+  { id: 'douyin', label: '抖音（账号标识）', placeholder: '私信发送方的数字 UID', hint: '私信发送方的 UID 可能与主页抖音号不同。' },
   { id: 'xiaohongshu', label: '小红书（账号标识）', placeholder: '输入小红书账号标识', hint: '绑定后将在对应通道接入后直接识别为主人。' },
   { id: 'tieba', label: '贴吧（账号标识）', placeholder: '输入贴吧账号标识', hint: '绑定后将在对应通道接入后直接识别为主人。' },
 ] as const
@@ -216,7 +217,7 @@ export function IdentitiesPage({ api }: IdentitiesPageProps) {
             icon={<Icon name="identities" />}
             title="绑定主人跨平台身份"
             variant="read"
-            subtitle="即时生效并持久化 · 与 B 站 / 微信 / QQ 等通道插件协同识别"
+            subtitle="绑定立即生效并持久保存，主人私聊记忆跨平台共享"
           >
             {state.kind==='ready' && <div className="dshc-row" style={{flexWrap:'wrap',marginBottom:'var(--dshc-s-3)'}}>
               {state.data.filter(c=>c.isOwner).flatMap(c=>bindingsOf(c)).map(b=>
@@ -326,7 +327,6 @@ export function IdentitiesPage({ api }: IdentitiesPageProps) {
               icon={<Icon name="identities" />}
               title={`联系人（${state.data.length} 个）`}
               variant="read"
-              subtitle="8 平台绑定状态 · 头像取自平台本人"
             >
               <div className="dshc-stack">
                 {state.data.map((contact) => {
@@ -378,10 +378,7 @@ export function IdentitiesPage({ api }: IdentitiesPageProps) {
                 已绑定 {state.data.reduce((sum, contact) => sum + bindingsOf(contact).length, 0)} 个平台账号 · 未绑定{' '}
                 {state.data.reduce((sum, contact) => sum + contact.unbound.length, 0)} 项
               </p>
-              <p className="dshc-read__meta">
-                头像：QQ 走 qlogo、B站走官方资料接口，抓到就存到本地（7 天后重抓）；微信与未接入平台拿不到头像，
-                显示中性占位 —— 那不是她的脸，也不冒充。
-              </p>
+              <GuideDetail title="头像来源">QQ 头像取自 qlogo，B 站头像取自官方资料接口，保存在本地，7 天后重新获取。微信和未接入的平台显示占位图。</GuideDetail>
             </Panel>
 
             <Panel icon={<Icon name="security" />} title="识别规则" variant="read" subtitle="确认身份后再授予对应权限">

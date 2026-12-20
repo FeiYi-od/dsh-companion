@@ -396,7 +396,7 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
         })
         setRunNotice({
           kind: 'info',
-          text: `《${job.projectTitle}》正在后台运行（${job.mode === 'continue' ? '继续打磨当前稿' : '创作新一期'}，单次上限 ${tokenFmt.format(job.tokenLimit)} Token）。切走页面也会持续运行，随时可切回查看进度。`,
+          text: `《${job.projectTitle}》正在后台运行（${job.mode === 'continue' ? '继续打磨当前稿' : '创作新一期'}，单次上限 ${tokenFmt.format(job.tokenLimit)} Token）。`,
         })
         void silentRefresh(true)
       } else if (outcome.ok && outcome.work) {
@@ -534,7 +534,7 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
                 <span className="dshc-hub-kpi__label">最近作品与修订</span>
                 <strong className="dshc-hub-kpi__value">{data.items.length} 件</strong>
                 <span className="dshc-hub-kpi__sub">
-                  {data.items[0] ? `最新：${data.items[0].title}` : '完成首次创作后会陈列在下方'}
+                  {data.items[0] ? `最新：${data.items[0].title}` : '暂无作品'}
                 </span>
               </div>
               <div className="dshc-hub-kpi">
@@ -610,16 +610,12 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
             ) : null}
 
             {data.items.length === 0 ? (
-              <Panel icon={<Icon name="projects" />} title="作品陈列架" variant="read" subtitle="尚无已保存作品">
+              <Panel icon={<Icon name="projects" />} title="作品陈列架" variant="read">
                 <div className="dshc-empty">
                   <EmptyArt id="life-calendar" />
                   <div>
                     <strong>还没有完成的作品</strong>
-                    <p className="dshc-read__meta" style={{ margin: '6px 0 0' }}>
-                      {nextCreativeAt
-                        ? `下一次计划创作时间在 ${fmtTime(nextCreativeAt)}；你也可以直接点击「立即创作一期」马上验收效果。`
-                        : '当日程进入创作时段或手动点击「立即创作一期」后，成品会直接展示在这里。'}
-                    </p>
+                    {nextCreativeAt ? <p className="dshc-read__meta" style={{ margin: '6px 0 0' }}>下次创作 · {fmtTime(nextCreativeAt)}</p> : null}
                   </div>
                 </div>
               </Panel>
@@ -659,7 +655,6 @@ export function CreativeWorksPage({ api }: CreativeWorksPageProps) {
                 icon={<Icon name="logs" />}
                 title={`最近创作任务记录（${recentJobs.length}）`}
                 variant="read"
-                subtitle="持久化状态追踪 · 含阶段、耗时、Token 消耗与具体失败原因"
               >
                 <div className="dshc-share-list">
                   {oldCount>0?<Button size="sm" variant="ghost" aria-expanded={showHistory} onClick={()=>setShowHistory(v=>!v)}>

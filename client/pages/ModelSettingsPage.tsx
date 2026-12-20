@@ -36,6 +36,7 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 
 import { PageShell } from './PageShell.tsx'
+import { GuideDetail } from '../components/PageGuide.tsx'
 import { Button, Field, Input, Notice, Panel } from '../design-system/components/index.ts'
 import { call } from '../api/transport.ts'
 import type { ModelTask } from '../../src/host/dsh/model-routing.ts'
@@ -92,37 +93,37 @@ const TASKS: readonly {
   {
     id: 'chat',
     name: '聊天回复',
-    purpose: '创建或恢复聊天会话时使用所选模型。',
+    purpose: '新建或恢复会话时生效。',
   },
   {
     id: 'memory',
     name: '记忆提取',
-    purpose: '从已验证会话中提取值得记住的原文。',
+    purpose: '从已验证会话中提取原文。',
   },
   {
     id: 'writing',
     name: '独立写作',
-    purpose: '用于手动和自动生成日记。保存后从下一次写作开始使用。',
+    purpose: '适用于手动和自动日记，下次写作生效。',
   },
   {
     id: 'proactive',
     name: '主动分享',
-    purpose: '润色主动消息。未单独选择时沿用聊天配置。',
+    purpose: '润色主动消息，留空沿用聊天配置。',
   },
   {
     id: 'vision',
     name: '图片识别',
-    purpose: '用于日常聊天图片。请选择支持图片输入的模型。',
+    purpose: '需支持图片输入。',
   },
   {
     id: 'visionDetail',
     name: '精细识图',
-    purpose: '用于小字、表格、扫描件和逐行转录。未配置时沿用图片识别模型。',
+    purpose: '用于小字、表格、扫描件和逐行转录。',
   },
   {
     id: 'video',
     name: '视频理解',
-    purpose: '看抖音和 B 站公开视频时，OpenCode Go 的 MiMo 或支持 video_url 的自定义端点可接收连续的画面和音轨。按片段计费。无法连续播放时只分析可用的字幕或画面，留空沿用文字和识图设置。',
+    purpose: '用于抖音和 B 站公开视频，按片段计费。无法连续播放时只分析可用的字幕或画面，留空沿用文字和识图设置。',
   },
 ]
 
@@ -348,6 +349,7 @@ export function ModelSettingsPage(): JSX.Element {
         </Field>
       </div>
 
+      <GuideDetail title="识图与视频模型">聊天图片使用图片识别模型。精细识图留空时沿用该模型。连续分析视频画面和音轨可选 OpenCode Go 的 MiMo，或支持 video_url 的自定义端点。</GuideDetail>
       {TASKS.map((task) => {
         const policy = routes[task.id]
         const attempts = policy?.maxAttempts ?? DEFAULT_ATTEMPTS
@@ -395,7 +397,7 @@ export function ModelSettingsPage(): JSX.Element {
             ) : null}
             {isCustom && supportsCustom ? (
               <div className="dshc-pv2__stack">
-                <span className="dshc-pv2__section-label">自定义端点（宿主目录里没有的）</span>
+                <span className="dshc-pv2__section-label">自定义端点</span>
                 <div className="dshc-form-grid dshc-field--bounded">
                   <Field label="端点地址" hint="OpenAI 兼容的根地址，不要带 /v1/chat/completions。">
                     {({ inputId }) => (
@@ -408,7 +410,7 @@ export function ModelSettingsPage(): JSX.Element {
                   </Field>
                   <Field label="模型名" hint={isVision
                     ? '填写支持 image_url 图片输入的模型标识。'
-                    : '端点那边的模型标识，例如 qwen2.5:7b。'}>
+                    : '端点使用的模型标识，如 qwen2.5:7b。'}>
                     {({ inputId }) => (
                       <Input
                         id={inputId}
@@ -435,7 +437,7 @@ export function ModelSettingsPage(): JSX.Element {
                     </Button>
                   ) : null}
                   <div style={{ maxInlineSize: '10rem' }}>
-                    <Field label="测试连接" hint={probeHint[task.id] ?? (isVision ? '检查模型目录的连通性。识图请用聊天图片试一次。' : '')}>
+                    <Field label="测试连接" hint={probeHint[task.id] ?? (isVision ? '仅检查模型目录连通性。' : '')}>
                       {() => (
                         <Button
                           variant="secondary"
@@ -506,7 +508,7 @@ export function ModelSettingsPage(): JSX.Element {
                   />
                 )}
               </Field>
-              <Field label="请求超时" hint="单次请求的等待上限。超时算一次失败。">
+              <Field label="请求超时" hint="超时计为一次失败。">
                 {({ inputId }) => (
                   <Input
                     id={inputId}

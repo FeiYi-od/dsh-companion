@@ -1,0 +1,184 @@
+.dshc-root .dshc-selfie {
+  container-type:inline-size;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:16px;
+  min-width:0;
+  color:var(--dshc-fg-1);
+  overflow-wrap:anywhere;
+}
+.dshc-root .dshc-selfie-layout {
+  display:grid;
+  align-items:start;
+  grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);
+  gap:16px;
+}
+.dshc-root .dshc-selfie-card {
+  min-width:0;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:14px;
+  padding:clamp(14px,2cqi,24px);
+  border:1px solid var(--lg-border);
+  border-radius:var(--dshc-r-xl);
+  background:var(--lg-surface-2);
+  box-shadow:var(--lg-shadow-card);
+}
+.dshc-root .dshc-selfie-card :is(h2,p,ol) {margin:0}
+.dshc-root .dshc-selfie-card h2 {font-size:1.12rem}
+.dshc-root .dshc-selfie-card :is(strong,label) {font-size:.95rem;font-weight:600}
+.dshc-root .dshc-selfie-card :is(small,p,[role=status]) {font-size:.84rem;line-height:1.6;color:var(--dshc-fg-2);font-weight:400}
+.dshc-root .dshc-selfie-card [role=status]:empty {display:none}
+.dshc-root .dshc-selfie-card [role=alert] {color:var(--dshc-st-danger-fg)}
+.dshc-root .dshc-selfie-line,
+.dshc-root .dshc-selfie-actions,
+.dshc-root .dshc-selfie-move {
+  display:flex;
+  gap:8px;
+  flex-wrap:wrap;
+  align-items:center;
+}
+.dshc-root .dshc-selfie-line {justify-content:space-between}
+.dshc-root .dshc-selfie-editor {
+  display:grid;
+  min-inline-size:0;
+  grid-template-columns:minmax(0,1fr);
+  gap:16px;
+  padding:0;
+  border:0;
+  margin:0;
+}
+.dshc-root .dshc-selfie-editor .dshc-seg {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  min-width:0;
+  max-width:100%;
+  box-sizing:border-box;
+}
+.dshc-root .dshc-selfie-editor .dshc-seg__item {
+  min-width:0;
+  justify-content:center;
+  padding:6px clamp(4px,1cqi,14px);
+  text-align:center;
+  line-height:1.4;
+  white-space:normal;
+}
+.dshc-root .dshc-selfie-editor > .dshc-seg .dshc-seg__item {font-size:.94rem;min-height:40px}
+.dshc-root .dshc-selfie-prompt,
+.dshc-root .dshc-selfie-refs {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.dshc-root .dshc-selfie-prompt textarea.dshc-input {
+  width:100%;
+  min-width:0;
+  box-sizing:border-box;
+  min-height:8rem;
+  padding:12px 14px;
+  border-radius:var(--dshc-r-lg);
+  font-size:.94rem;
+  line-height:1.65;
+}
+.dshc-root .dshc-selfie-refs {
+  padding-top:14px;
+  border-top:1px solid var(--dshc-bd-1);
+}
+.dshc-root .dshc-selfie-refs input[hidden] {display:none}
+.dshc-root .dshc-selfie-refs ol {display:grid;gap:8px;padding:0;list-style:none}
+.dshc-root .dshc-selfie-refs li {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  padding:6px;
+  border-radius:var(--dshc-r-lg);
+  background:var(--dshc-bg-sunken);
+}
+.dshc-root .dshc-selfie-refs li:first-child {background:var(--dshc-st-info-bg)}
+.dshc-root .dshc-selfie-refs img {object-fit:contain;border-radius:var(--dshc-r-md)}
+.dshc-root .dshc-selfie-refs li > span {display:grid;font-size:.85rem;font-weight:600}
+.dshc-root .dshc-selfie-move {gap:4px;margin-inline-start:auto}
+.dshc-root .dshc-selfie-move .dshc-btn {padding-inline:10px;min-height:34px}
+.dshc-root .dshc-selfie-frame {
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  border-radius:var(--dshc-r-lg);
+  aspect-ratio:1;
+  width:100%;
+  justify-self:center;
+  max-width:65vh;
+  background:linear-gradient(145deg,var(--dshc-st-info-bg),var(--dshc-bg-sunken));
+}
+.dshc-root .dshc-selfie-frame[data-size="1024x1536"] {aspect-ratio:2/3;max-width:44vh}
+.dshc-root .dshc-selfie-frame[data-size="1536x1024"] {aspect-ratio:3/2;max-width:98vh}
+.dshc-root .dshc-selfie-frame img {display:block;width:100%;height:100%;min-height:0;min-width:0;object-fit:contain}
+.dshc-root .dshc-selfie-viewfinder {
+  display:grid;
+  gap:14px;
+  justify-items:center;
+  font-size:.87rem;
+  color:var(--dshc-fg-2);
+}
+.dshc-root .dshc-selfie-viewfinder svg {color:var(--dshc-fg-link)}
+.dshc-root .dshc-selfie-album,
+.dshc-root .dshc-selfie-draft {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:10px;
+  border-top:1px solid var(--dshc-bd-1);
+  padding-top:12px;
+}
+.dshc-root .dshc-selfie-saved,
+.dshc-root .dshc-selfie-switches,
+.dshc-root .dshc-selfie-tools {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  justify-content:flex-start;
+  gap:6px;
+}
+.dshc-root .dshc-selfie-saved img {
+  object-fit:contain;
+  border-radius:var(--dshc-r-md);
+  background:var(--dshc-bg-sunken);
+}
+.dshc-root .dshc-selfie-saved img:first-child {outline:2px solid var(--dshc-fg-link);outline-offset:1px}
+.dshc-root .dshc-selfie-saved small {flex:1 1 9rem}
+.dshc-root .dshc-selfie-tools .dshc-btn {padding-inline:10px;min-height:34px}
+.dshc-root .dshc-selfie-switches label {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  min-height:36px;
+  padding-inline:10px;
+  font-size:.88rem;
+  border-radius:var(--dshc-r-md);
+  background:var(--dshc-bg-sunken);
+  cursor:pointer;
+}
+.dshc-root .dshc-selfie-switches input {width:17px;height:17px;margin:0;accent-color:var(--dshc-fg-link)}
+.dshc-root .dshc-selfie-switches label:has(input:checked) {background:var(--dshc-st-info-bg)}
+.dshc-root .dshc-selfie-switches label:has(input:disabled) {cursor:default;color:var(--dshc-fg-2)}
+.dshc-root .dshc-selfie-card .dshc-selfie-warning {color:var(--dshc-st-danger-fg)}
+.dshc-root .dshc-selfie-draft .dshc-input {min-height:5rem}
+.dshc-root .dshc-selfie-post {
+  display:grid;
+  gap:10px;
+  min-width:0;
+  padding:12px;
+  margin:0;
+  border:1px solid var(--lg-border);
+  border-radius:var(--dshc-r-lg);
+  background:var(--lg-surface-2);
+}
+.dshc-root .dshc-selfie-post figcaption {white-space:pre-wrap;line-height:1.65;max-height:14rem;overflow:auto}
+.dshc-root .dshc-selfie-post img {width:100%;max-height:42vh;object-fit:contain;border-radius:var(--dshc-r-md)}
+@container (max-width:780px) {
+  .dshc-root .dshc-selfie-layout {grid-template-columns:minmax(0,1fr)}
+  .dshc-root .dshc-selfie-frame:has(.dshc-selfie-viewfinder) {max-height:200px}
+}
+@container (max-width:420px) {
+  .dshc-root .dshc-selfie-card {padding:12px}
+  .dshc-root .dshc-selfie-editor .dshc-seg {width:100%}
+  .dshc-root .dshc-selfie-editor > .dshc-seg .dshc-seg__item {font-size:.86rem}
+  .dshc-root .dshc-selfie-prompt textarea.dshc-input {font-size:1rem}
+  .dshc-root .dshc-selfie-actions .dshc-btn {flex:1;padding-inline:10px}
+}

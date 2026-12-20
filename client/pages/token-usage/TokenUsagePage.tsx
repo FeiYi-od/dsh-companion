@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { readTokenUsage, type PriceSource, type TokenUsageDays, type TokenUsageModel, type TokenUsageSnapshot } from '../../api/token-usage.ts'
 import { PanelApiError, type AnyTransport } from '../../api/transport.ts'
 import { Button, Notice, Panel } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 
 const COST_SOURCE: Readonly<Record<PriceSource, string>> = {
   'mistral-list': '厂商标价',
@@ -107,6 +108,7 @@ export function TokenUsagePage({ transport }: { readonly transport: AnyTransport
   return (
     <section aria-label="模型用量" className="dshc-token-usage dshc-stack">
       <Panel title="用量概览" variant="read">
+        <GuideDetail title="模型用量如何统计">识图和视频标签表示当前配置。同一模型的各项用途合并统计，备用模型按实际调用计入。</GuideDetail>
         <div className="dshc-token-usage__filters">
           <label>
             <span className="dshc-read__meta">统计范围</span>{' '}
@@ -163,7 +165,7 @@ export function TokenUsagePage({ transport }: { readonly transport: AnyTransport
               <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
             ))}</dl>
           </li>)}</ul>
-          <p className="dshc-token-usage__note dshc-read__meta">识图和视频标签表示当前配置。同一模型的各项用途合并统计，备用模型按实际调用计入。金额和缓存命中率只使用服务商已上报的数据。</p>
+          <p className="dshc-token-usage__note dshc-read__meta">金额和缓存命中率只使用服务商已上报的数据。</p>
           <PriceList models={models} />
         </>}
       </Panel>}

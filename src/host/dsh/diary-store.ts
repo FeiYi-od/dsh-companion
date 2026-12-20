@@ -100,7 +100,11 @@ export interface DiaryStore {
  *
  * 换人设 → 换目录 → 旧日记完整保留、互不干扰；换回去 → 一切照旧。
  */
-export function createDiaryStore(dataDir: string, personaId?: string): DiaryStore {
+export function createDiaryStore(
+  dataDir: string,
+  personaId?: string,
+  onSaved?: (date: string, text: string) => void,
+): DiaryStore {
   /*
    * `personaId` 省略时退回旧的平铺结构 —— 兼容已有数据和测试。
    * 正常装配一定会传（`index.ts` 传当前角色 id）。
@@ -193,10 +197,16 @@ export function createDiaryStore(dataDir: string, personaId?: string): DiaryStor
         body: truncateDiary(entry.body),
       }
 
-      await writeFile(join(dir, `${bounded.date}.txt`), renderDiary(bounded), {
-        encoding: 'utf8',
+      const bytes = Buffer.from(renderDiary(bounded), 'utf8')
+      await writeFile(join(dir, `${bounded.date}.txt`), bytes, {
         flag: options?.exclusive ? 'wx' : 'w',
       })
+      if (onSaved !== undefined) {
+        try {
+          // 按 read 的方式解码，硬截断切开代理对时也与 txt 一致。
+          void Promise.resolve(onSaved(bounded.date, bytes.toString('utf8'))).catch(() => {})
+        } catch { /* 副本同步失败不影响已写入的日记和后续索引更新。 */ }
+      }
 
       /* 索引里只存推不出来的东西；天数和天气也能从 txt parse，这里顺手记一份 */
       const index = await readIndex()

@@ -1,0 +1,32 @@
+.dshc-root .dshc-personal-voice {
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+.dshc-root .dshc-personal-notice,
+.dshc-root .dshc-personal-delete {
+  padding: 10px 13px;
+  border-radius: var(--dshc-r-md);
+  background: var(--dshc-st-info-bg);
+}
+.dshc-root .dshc-personal-notice p { color: var(--dshc-fg-1) }
+.dshc-root .dshc-personal-notice p[role=status] { color: var(--dshc-st-warn-fg) }
+.dshc-root .dshc-personal-delete { background: var(--dshc-st-danger-bg) }
+.dshc-root .dshc-personal-voice .dshc-voice-player {
+  align-content: start;
+  min-width: 0;
+  font-size: .91rem;
+}
+.dshc-root .dshc-personal-consent {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  align-items: flex-start;
+  cursor: pointer;
+  font-size: .9rem;
+  line-height: 1.6;
+}
+.dshc-root .dshc-personal-consent input {
+  flex: none;
+  margin: .25em 0 0;
+  accent-color: var(--dshc-fg-link);
+}

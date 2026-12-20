@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Icon, Notice, Sidebar, Toolbar } from './design-system/components/index.ts'
 import { injectDesignSystemStyles } from './design-system/index.ts'
 import { applyModeAttributes, createPerfGuard, lowerTier, readDeviceCapability, readSystemPreferences, resolveInitialMode, watchSystemPreferences } from './design-system/accessibility/preferences.ts'
+import { GuideScope, PageGuide } from './components/PageGuide.tsx'
 import { VersionCheck } from './pages/overview/VersionCheck.tsx'
 import { OverviewPage } from './pages/overview/OverviewPage.tsx'
 import { PersonaPageV2 } from './pages/persona/v2/PersonaPageV2.tsx'
@@ -28,6 +29,12 @@ import { FileStoragePage } from './pages/storage/FileStoragePage.tsx'
 import { LifeCalendarPage } from './pages/life-calendar/LifeCalendarPage.tsx'
 import { LifeProjectsPage } from './pages/life-projects/LifeProjectsPage.tsx'
 import { CreativeWorksPage } from './pages/life-creative/CreativeWorksPage.tsx'
+import { ExtensionsPage } from './pages/extensions/ExtensionsPage.tsx'
+import { LifeMapPage } from './pages/extensions/LifeMapPage.tsx'
+import { SelfiePage } from './pages/extensions/SelfiePage.tsx'
+import { VoicePage } from './pages/extensions/VoicePage.tsx'
+import type { ExtensionId, ExtensionReply, ExtensionState } from '../src/contracts/extensions.ts'
+import { call as callExtension } from './api/transport.ts'
 import { SharingHistoryPage } from './pages/sharing-history/SharingHistoryPage.tsx'
 import { IntegrationsPage } from './pages/integrations/IntegrationsPage.tsx'
 import { PlatformsPage } from './pages/platforms/PlatformsPage.tsx'
@@ -46,6 +53,7 @@ import { MemoryGraphPage } from './pages/memory-graph/MemoryGraphPage.tsx'
 import type { MemoryPanelViewer } from '../src/contracts/providers/memory-panel.ts'
 import type { KnowledgeFilterKey } from './components/memory-stats-model.ts'
 import { ModelSettingsPage } from './pages/ModelSettingsPage.tsx'
+import { VpnSettingsPage } from './pages/VpnSettingsPage.tsx'
 import { createMemoryApi } from './api/memory.ts'
 import { createPanelApi } from './api/companion.ts'
 import { createKnowledgeApi } from './api/knowledge.ts'
@@ -69,7 +77,6 @@ const NAV_GROUPS = [
   { key: 'life', label: '生活', icon: 'calendar', pages: [
     { key: 'life-calendar', label: '生活日程' },
     { key: 'life-projects', label: '生活项目' },
-    { key: 'life-creative', label: '自主创作' },
     { key: 'diary', label: '日记' },
     { key: 'sharing-history', label: '分享记录' },
   ] },
@@ -82,11 +89,17 @@ const NAV_GROUPS = [
   { key: 'connections', label: '连接', icon: 'integrations', pages: [
     { key: 'platforms', label: '平台' },
     { key: 'identities', label: '平台身份' },
-    { key: 'integrations', label: '扩展' },
+    { key: 'integrations', label: '外部服务' },
   ] },
+  { key:'creative',label:'创作',icon:'projects',pages:[{key:'life-creative',label:'自主创作'}] },
+  { key:'map',label:'地图',icon:'worldview',pages:[{key:'life-map',label:'生活地图'}] },
+  { key:'selfie',label:'自拍',icon:'camera',pages:[{key:'life-selfie',label:'自拍与穿搭'}] },
+  { key:'voice',label:'语音',icon:'voice',pages:[{key:'life-voice',label:'语音工作室'}] },
   { key: 'settings', label: '设置', icon: 'appearance', pages: [
     { key: 'capabilities', label: '通用能力' },
+    { key: 'extensions', label: '扩展' },
     { key: 'models', label: '模型选择' },
+    { key: 'vpn', label: 'VPN 与代理' },
     { key: 'token-usage', label: '模型用量' },
     { key: 'resource-monitor', label: '资源占用' },
     { key: 'appearance', label: '外观' },
@@ -204,11 +217,18 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
     }
   }, [css, onCleanupReport])
 
-  const [active, setActive] = useState('overview')
+  const [requestedPage, setActive] = useState('overview')
+  const [extensionState,setExtensionState] = useState<ExtensionState|undefined>(undefined)
+  const [extensionNotice,setExtensionNotice] = useState('')
+  const [extensionBusy,setExtensionBusy] = useState(false)
+  const visible=(group:{key:string})=>group.key==='creative'||group.key==='map'||group.key==='selfie'||group.key==='voice'
+    ?extensionState?.[group.key]==='on':true
+  const accessible=(key:string)=>visible(pagesByKey.get(key)??{key})
+  const active=accessible(requestedPage)?requestedPage:'extensions'
   const activeGroup = pagesByKey.get(active) ?? NAV_GROUPS[0]
   const activePage = activeGroup.pages.find((page) => page.key === active) ?? activeGroup.pages[0]
   const navigate = (key: string) => {
-    if (pagesByKey.has(key)) setActive(key)
+    if (pagesByKey.has(key)) setActive(accessible(key)?key:'extensions')
   }
   const selectGroup = (key: string) => {
     const group = NAV_GROUPS.find((group) => group.key === key)
@@ -221,6 +241,26 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
   // CSRF 双提交的 cookie 那一半必须真读（服务端下发 `dsh_panel_csrf`）。
   const csrfToken = () => readCookie('dsh_panel_csrf')
   const appearanceTransport = useMemo(() => ({ kind: 'http' as const, csrfToken }), [])
+  const extensionInFlight=useRef(false)
+  const requestExtensions=async(action:string,id?:ExtensionId)=>{
+    if(extensionInFlight.current)return
+    extensionInFlight.current=true
+    setExtensionBusy(true)
+    try{
+      const result=await callExtension<ExtensionReply>(appearanceTransport,'extensions',
+        {action,id,revision:extensionState?.revision,confirm:action==='uninstall'})
+      if(!result.ok){setExtensionNotice(result.reason);return}
+      setExtensionState(result.state)
+      setExtensionNotice('')
+    }catch{setExtensionNotice('无法读取扩展，请使用已验证的主人会话并刷新。')}
+    finally{extensionInFlight.current=false;setExtensionBusy(false)}
+  }
+  useEffect(()=>{
+    void requestExtensions('view')
+    const focus=()=>{void requestExtensions('view')}
+    window.addEventListener('focus',focus)
+    return ()=>window.removeEventListener('focus',focus)
+  },[appearanceTransport])
   const { settings: appearanceSettings, update: persistAppearance } = useAppearanceSettings(appearanceTransport)
   const appearance: AppearanceState = appearanceSettings?.state ?? DEFAULT_APPEARANCE
   const [preferences, setPreferences] = useState(readSystemPreferences)
@@ -365,22 +405,24 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
   return (
     <div
       className="dshc-root dshc-shell"
+      data-dshc-map={active==='life-map'?'active':undefined}
       ref={rootRef}
     >
       <div className="dshc-ambient" aria-hidden="true">
         <span className="dshc-ambient__blob dshc-ambient__blob--1" />
         <span className="dshc-ambient__blob dshc-ambient__blob--2" />
       </div>
-      <InteractiveWhaleBackdrop />
+      {/* 地图已有独立动效层，进入后释放背景鲸的 WebGL 资源和布局观察器。 */}
+      {active !== 'life-map' ? <InteractiveWhaleBackdrop /> : null}
       <div className="dshc-content">
         <div className="dshc-shell__frame">
-          <Sidebar label="陪伴底座导航" items={sidebarItems} activeKey={activeGroup.key} onSelect={selectGroup}
+          <Sidebar label="陪伴底座导航" items={sidebarItems.filter(visible)} activeKey={activeGroup.key} onSelect={selectGroup}
             brand={<div className="dshc-brand"><WhaleBrooch /><strong>陪伴空间</strong></div>} />
           <nav className="dshc-shell__mobile-nav" aria-label="陪伴底座导航">
             <span className="dshc-brand"><WhaleBrooch /><strong>陪伴空间</strong></span>
             <select aria-label="切换页面" className="dshc-input" value={active} onChange={(event) => navigate(event.currentTarget.value)}>
               <option value="overview">总览</option>
-              {NAV_GROUPS.slice(1).map((group) => (
+              {NAV_GROUPS.slice(1).filter(visible).map((group) => (
                 <optgroup key={group.key} label={group.label}>
                   {group.pages.map((page) => <option key={page.key} value={page.key}>{page.label}</option>)}
                 </optgroup>
@@ -388,10 +430,12 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
             </select>
           </nav>
           <div className="dshc-grow dshc-stack dshc-shell__body" ref={contentRef}>
+            <GuideScope>
             <header className={active === 'overview' ? 'dshc-shell__header dshc-overview-header' : 'dshc-shell__header'}>
               <h1>{active === 'overview' ? '今日概览' : activePage.label}</h1>
               {panelApi.versionStatus && panelApi.versionApply ?
                 <VersionCheck visible={active === 'overview'} read={panelApi.versionStatus} apply={panelApi.versionApply} /> : null}
+              <PageGuide key={active} page={active} title={active === 'overview' ? '今日概览' : activePage.label} />
               {active !== 'appearance' ? <Toolbar label="玻璃强度">
                 <Button variant="ghost" size="sm" disabled={appearanceSettings === undefined} aria-pressed={appearance.glass === 'full'} onClick={() => updateAppearance({ glass: 'full' })}>
                   完整玻璃
@@ -418,20 +462,25 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
               {active !== 'appearance' && appearanceSettings?.warning !== undefined ? (
                 <Notice kind="warn" variant="inline" title="外观">{appearanceSettings.warning}</Notice>
               ) : null}
-              {active === 'overview' ? <OverviewPage api={memoryApi} transport={appearanceTransport} onNavigate={navigate} /> : null}
+              {active === 'overview' ? <OverviewPage api={memoryApi} transport={appearanceTransport} onNavigate={navigate} mapEnabled={extensionState?.map==='on'}/> : null}
               {active === 'persona' ? <PersonaPageV2 api={personaApi} /> : null}
               {active === 'worldview' ? <WorldviewPage api={personaApi} /> : null}
               {active === 'identities' ? <IdentitiesPage api={panelApi} /> : null}
               {active === 'relation' ? <RelationPage /> : null}
               {active === 'stickers' ? <StickersPage transport={appearanceTransport} /> : null}
               {active === 'life-calendar' ? <LifeCalendarPage api={panelApi} engineState={engineState} /> : null}
-              {active === 'life-projects' ? <LifeProjectsPage api={panelApi} onOpenCreative={() => navigate('life-creative')} /> : null}
+              {active === 'extensions' ? <ExtensionsPage state={extensionState} notice={extensionNotice} busy={extensionBusy} send={requestExtensions} open={navigate}/> : null}
+              {active === 'life-map' ? <LifeMapPage transport={appearanceTransport} revision={extensionState?.revision??0} open={navigate}/> : null}
+              {active === 'life-selfie' ? <SelfiePage transport={appearanceTransport} revision={extensionState!.revision}/> : null}
+              {active === 'life-voice' ? <VoicePage transport={appearanceTransport} revision={extensionState!.revision}/> : null}
+              {active === 'life-projects' ? <LifeProjectsPage api={panelApi} {...(extensionState?.creative==='on'?{onOpenCreative:()=>navigate('life-creative')}:{})} /> : null}
               {active === 'life-creative' ? <CreativeWorksPage api={panelApi} /> : null}
               {active === 'sharing-history' ? <SharingHistoryPage api={panelApi} /> : null}
               {active === 'platforms' ? <PlatformsPage transport={appearanceTransport} /> : null}
               {active === 'integrations' ? <IntegrationsPage transport={appearanceTransport} /> : null}
               {active === 'capabilities' ? <CapabilitiesPage api={panelApi} onNavigate={navigate} /> : null}
               {active === 'models' ? <ModelSettingsPage /> : null}
+              {active === 'vpn' ? <VpnSettingsPage transport={appearanceTransport} /> : null}
               {active === 'token-usage' ? <TokenUsagePage transport={appearanceTransport} /> : null}
               {active === 'resource-monitor' ? <ResourceMonitorPage api={panelApi} /> : null}
               {active === 'memory-list' ? <MemoryListPage api={memoryApi} selection={memorySelection} onOpenDiagnostics={() => navigate('security-diagnostics')} knowledgeApi={knowledgeApi} onOpenKnowledge={openKnowledge} /> : null}
@@ -489,6 +538,7 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
               {/* 文件存储（m114）：存储路径 + 配额可视化 + 带内嵌预览的文件浏览器 */}
               {active === 'storage' ? <FileStoragePage transport={appearanceTransport} /> : null}
             </div>
+            </GuideScope>
             <div id="dshc-portal-root" ref={portalRef} className="dshc-root" aria-hidden="true" />
           </div>
         </div>

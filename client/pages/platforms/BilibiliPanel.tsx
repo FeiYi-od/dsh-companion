@@ -36,6 +36,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import { Button, Notice } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { callBilibili, type BilibiliRequest } from '../../api/bilibili.ts'
 import type { AnyTransport } from '../../api/transport.ts'
 
@@ -754,6 +755,7 @@ export function BilibiliPanel({
           ) : null
         }
       >
+        <GuideDetail title="B 站 Cookie 登录">在浏览器登录自己的 B 站账号，打开开发者工具的网络面板，复制 B 站请求中的 Cookie。需包含 SESSDATA、bili_jct 和 DedeUserID。</GuideDetail>
         {connected ? (
           <div className="dshc-bili-account">
             <div className="dshc-bili-account__row">
@@ -827,12 +829,7 @@ export function BilibiliPanel({
             </div>
 
             <div className="dshc-bili-login__paste">
-              <span className="dshc-bili-login__paste-title">或者粘贴 Cookie</span>
-              <p className="dshc-bili-login__paste-hint">
-                浏览器登录 B 站 → F12 → Network → 任一请求的 Cookie 头，整行贴进来。
-                <br />
-                需要包含 <code>SESSDATA</code>、<code>bili_jct</code>、<code>DedeUserID</code> 三个。
-              </p>
+              <span className="dshc-bili-login__paste-title">粘贴 Cookie</span>
               <textarea
                 className="dshc-bili-login__textarea"
                 value={cookieDraft}
@@ -873,14 +870,13 @@ export function BilibiliPanel({
       </Section>
 
       {/* ── 私信 ───────────────────────────────────────────────── */}
-      <Section title="私信" hint="轮询间隔决定她多久看一次收件箱；太短容易被风控">
+      <Section title="私信" hint="轮询间隔过短可能触发风控">
         {config === null ? (
           <span className="dshc-bili-empty">读不到配置</span>
         ) : (
           <div className="dshc-bili-grid">
             <Toggle
               label="监听私信"
-              hint="关掉之后不再收新私信"
               checked={config.dmEnabled}
               onChange={(next) => {
                 void patchConfig({ dmEnabled: next })
@@ -947,7 +943,7 @@ export function BilibiliPanel({
       {/* ── 直播弹幕 ───────────────────────────────────────────── */}
       <Section
         title="直播弹幕"
-        hint="弹幕不需要登录也能收；发弹幕需要登录"
+        hint="未登录时只能接收弹幕"
         actions={
           <StatusDot
             tone={danmakuLive ? 'ok' : state?.danmaku.socketOpen === true ? 'warn' : 'idle'}
@@ -966,7 +962,7 @@ export function BilibiliPanel({
             <input
               className="dshc-bili-input"
               value={roomDraft}
-              placeholder="直播间号"
+              placeholder="直播间号（如 1000000001）"
               onChange={(event) => {
                 setRoomDraft(event.target.value)
               }}
@@ -1058,7 +1054,7 @@ export function BilibiliPanel({
       </Section>
 
       {/* ── 风控 ───────────────────────────────────────────────── */}
-      <Section title="风控" hint="撞到限流就停手，不重试 —— 重试是风控的加速器">
+      <Section title="风控" hint="触发限流后请勿重试">
         {config === null ? (
           <span className="dshc-bili-empty">读不到配置</span>
         ) : (
@@ -1214,13 +1210,13 @@ export function BilibiliPanel({
           <span className="dshc-bili-empty">加载中…</span>
         ) : watch.enabled === false ? (
           <span className="dshc-bili-empty">
-            观看记录采集已关闭。在设置里打开「观看历史」就会开始记录。
+            观看记录采集已关闭。
           </span>
         ) : watch.items.length === 0 ? (
           <span className="dshc-bili-empty">
             {watch.lastSync?.error !== undefined
               ? `还没有记录 —— ${watch.lastSync.error}`
-              : '还没有记录。她刷 B 站之后，看过的视频会出现在这里。'}
+              : '暂无观看记录。'}
           </span>
         ) : (
           <>

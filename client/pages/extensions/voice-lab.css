@@ -1,0 +1,44 @@
+.dshc-root .dshc-lab,
+.dshc-root .dshc-lab-stack,
+.dshc-root .dshc-lab-song {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 14px;
+  min-width: 0;
+}
+.dshc-root .dshc-lab [hidden] {display: none}
+.dshc-root .dshc-lab-song {
+  border-top: 1px solid var(--lg-border);
+  padding-block-start: 12px;
+}
+.dshc-root .dshc-lab-options {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr));
+  align-items: center;
+}
+.dshc-root .dshc-lab :is(input[type="text"],select) {
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font: inherit;
+  border-radius: var(--dshc-r-md);
+  border: 1px solid var(--lg-border);
+  background: var(--lg-surface-2);
+  color: var(--dshc-fg-1);
+  padding: 9px 12px;
+}
+.dshc-root .dshc-lab .dshc-voice-card > label:has(input[type="checkbox"]) {display: block;line-height: 1.65}
+.dshc-root .dshc-lab input[type="checkbox"] {accent-color: var(--dshc-accent);vertical-align: middle}
+.dshc-root .dshc-voice-guide { margin-block: 1.5rem; overflow-wrap: anywhere; }
+.dshc-root .dshc-voice-guide details {
+  background: var(--lg-surface-2);
+  margin-block: .55rem;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-r-md);
+  padding-inline: 1rem;
+}
+.dshc-root .dshc-voice-guide summary {cursor:pointer; font-weight: 600; padding-block: .8rem}
+.dshc-root .dshc-voice-guide dl {margin: 0}
+.dshc-root .dshc-voice-guide a {color: var(--dshc-fg-link);text-decoration:underline}
+.dshc-root .dshc-lab :is(.dshc-voice-bar,.dshc-voice-row) > * {min-width: 0;max-width: 100%}

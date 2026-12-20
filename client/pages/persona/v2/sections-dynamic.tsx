@@ -9,6 +9,7 @@
 import { type JSX } from 'react'
 
 import { Button, CardList, Input, Progress, Slider } from '../../../design-system/components/index.ts'
+import { GuideDetail } from '../../../components/PageGuide.tsx'
 import type { PersonaV2 } from '../../../api/persona.ts'
 import { AreaField, Group, LineField, NumberField, Pair, SelectField as Sel, TagEditor } from './fields.tsx'
 
@@ -47,7 +48,8 @@ export function InterestSection({
   }
 
   return (
-    <Group purpose="热度会衰减：不碰就往下掉，掉到 0 就变成「曾经喜欢过」的谈资。衰减率填 0 表示这个热爱不会降温。">
+    <Group>
+      <GuideDetail title="爱好热度与熟练度">热度越高，空闲时越常安排这项爱好。长期搁置会逐渐降温，降到 0 后成为过去的爱好。每天衰减设为 0 可保持热度。完成相关活动会提高熟练度，进而提升段位。</GuideDetail>
       <CardList
         label="爱好与技能"
         items={value.interests}
@@ -88,7 +90,7 @@ export function InterestSection({
               <LineField
                 label="名称"
                 value={slot.name}
-                placeholder="风景摄影"
+                placeholder="古籍修补"
                 disabled={disabled}
                 onChange={(next) => patchSlot(index, { name: next })}
               />
@@ -103,7 +105,7 @@ export function InterestSection({
             <LineField
               label="具体怎么玩"
               value={slot.practice}
-              placeholder="每天留两小时练习"
+              placeholder="每天两小时，只做补纸不出门"
               disabled={disabled}
               onChange={(next) => patchSlot(index, { practice: next })}
             />
@@ -113,7 +115,6 @@ export function InterestSection({
               value={slot.heat}
               unit="%"
               poles={{ low: '搁置了', high: '正上头' }}
-              hint="热度越高，空闲时段越常安排它"
               disabled={disabled}
               onChange={(next) => patchSlot(index, { heat: next })}
             />
@@ -122,7 +123,6 @@ export function InterestSection({
               value={slot.skill}
               unit="%"
               poles={{ low: '门外汉', high: '精通' }}
-              hint="按相关日程完成次数累加，段位由它派生"
               disabled={disabled}
               onChange={(next) => patchSlot(index, { skill: next })}
             />
@@ -134,7 +134,6 @@ export function InterestSection({
                 min={0}
                 max={20}
                 unit="%"
-                hint="填 0 表示不会降温"
                 disabled={disabled}
                 onChange={(next) => patchSlot(index, { decayPerDay: next ?? 0.5 })}
               />
@@ -207,7 +206,8 @@ export function ResourceSection({
   }
 
   return (
-    <Group purpose="决定她在日常消费上的行为边界：买得起什么、舍不得买什么、什么东西坏了会不会修。">
+    <Group>
+      <GuideDetail title="消费与持有物">收入、存款和消费观影响她会买什么、是否维修物品。日常事件也可能让她添置、损坏或遗失物品。</GuideDetail>
       <Pair>
         <NumberField
           label="月收入"
@@ -228,7 +228,6 @@ export function ResourceSection({
 
       <TagEditor
         label="消费观标签"
-        hint="决定她在哪些事上舍得、哪些事上抠"
         values={resource.spendingStyle}
         placeholder="例如：买工具舍得花钱"
         disabled={disabled}
@@ -241,9 +240,6 @@ export function ResourceSection({
         <span className="dshc-kv__key" style={{ fontSize: 'var(--dshc-fs-12)' }}>
           持有物
         </span>
-        <p className="dshc-read__meta" style={{ margin: 0, fontSize: 'var(--dshc-fs-11)' }}>
-          这些东西会随日常事件增加或损坏（买了新的、旧的不见了）。
-        </p>
         {resource.possessions.length === 0 ? (
           <p className="dshc-read__meta" style={{ margin: 0 }}>
             还没有记录。
@@ -343,7 +339,8 @@ export function StorySection({
   const update = (index: number, patch: Partial<BackstoryDraft>) =>
     onBackstoryChange(backstory.map((item, i) => i === index ? { ...item, ...patch } : item))
   return (
-    <Group purpose="过去决定她怕什么、在意什么；目标决定她今天要不要往前挪一点。进度满了会自动归档并立新目标。">
+    <Group>
+      <GuideDetail title="经历与目标">过往经历影响她在类似情境下的反应。目标会影响日常安排，进度满后自动归档并生成新目标。</GuideDetail>
       <div className="dshc-stack" style={{ gap: 6 }}>
         <span className="dshc-kv__key" style={{ fontSize: 'var(--dshc-fs-12)' }}>
           关键过往印记
@@ -428,7 +425,7 @@ export function StorySection({
         </span>
         {value.goals.length === 0 ? (
           <p className="dshc-read__meta" style={{ margin: 0 }}>
-            还没有目标。哪怕她说「没规划」，系统层面也需要小目标来驱动日常。
+            还没有目标。
           </p>
         ) : (
           value.goals.map((goal, index) => (
@@ -507,10 +504,10 @@ export function ExpressionSection({
   readonly onCatchphrasesChange: (next: readonly string[]) => void
 }): JSX.Element {
   return (
-    <Group purpose="说话的样子。知识边界决定她什么时候说「这个我不知道」而不是硬编。">
+    <Group>
+      <GuideDetail title="自述与口癖">自述会放在人设开头，适合用她自己的口吻写。口癖建议保留一两句，避免反复出现。</GuideDetail>
       <AreaField
         label="一句话自述"
-        hint="用她自己的口吻写，会被放进人设的最前面"
         value={selfDescription}
         rows={3}
         disabled={disabled}
@@ -548,7 +545,6 @@ export function ExpressionSection({
 
       <TagEditor
         label="口癖 / 常用语"
-        hint="一两句就好。太多会让她每句都带上，很假"
         values={catchphrases}
         placeholder="例如：先放着吧"
         disabled={disabled}

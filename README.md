@@ -2,6 +2,25 @@
 
 DeepSeek Harness 插件。提供单一 Bot 身份、可配置的人设和世界观、生活日程、忙碌期间延后收件、日记、记忆图谱、知识库、创作、QQ/微信原生表情包双端联动、Emoji 克制与自定义下载/工作区 GB 配额管理。支持 QQ OneBot v11（NapCat / SnowLuma）以及其他可配置的渠道适配器。
 
+## m185 更新
+
+### 语音和分享记忆
+
+1. 在「设置 → 拓展」启用语音，下载并启动[本地声线工坊](workshops/voice-lab/README.md)，按说明连接本机或局域网服务。检测成功后安装 CPU 中文组合。仅在同意个人非商业使用时勾选鱼鱼酱，程序会从上游下载并校验声线，首次配置首选 187，保留已有的手动选择。
+2. 在 QQ 和微信分别核对主人身份，按需选择语音识别或语音回复。新安装默认关闭，开启后只处理已验证的主人私聊。当前支持语音消息，不接听平台原生电话。
+3. 工坊安装可选的 WORLD 依赖后，可用 fishy 对有权使用的干声片段换声。首次使用会在工坊本地拟合并缓存轻量音色模型。无需提供自己的录音，也可改用自训声线。模型权重不会写入源码或上传到 GitHub。
+4. 在主人私聊追问近期收到的主动分享时，插件可按话题查找最近七天已确认发送的 QQ 分享及来源。只有当前身份和世界的记录会进入上下文。
+
+### 安装与兼容
+
+提供沙箱源码存档、作品管理、聊天语音与歌曲、本地生图及工坊集成。默认模板位于 `persona/packs/whale-default`，只用于初始化，不包含运行数据。请勿把个人设定、录音、真实账号或聊天记录放入源码树。
+
+- 先按文末说明安装依赖，执行 `npm run build` 和 `npm run build -- --check`。从源码生成三个下载助手还需 Python 3.12+，执行 `python scripts/build-helpers.py`。这些构建步骤无需登录或启动服务。
+- 公开包附带桌面群岛（`desktop.webp`）、小屋（`nook.webp`）和星海邻岛（`neighborhood.webp`）三张底图。角色动作图集、动态表情和模型权重不随包分发。
+- 声线和生图助手在 `workshops/voice-lab`、`workshops/dsh-models`，网页生图和拜访入口见 [电脑端说明](docs/web-art-desktop.md)。[形象工坊](workshops/appearance/使用与来源.md) 只提供源文件。未随附模型、音色、个人素材及许可待核的图像，部分内置贴图、小屋角色和地图效果不可用。
+- 通道插件仍从 `FeiYi-od/dsh-channel-plugins` 独立安装。由 m155 升级时，须先由管理员核对并更新宿主上的 `scripts/companion-update.py`。旧服务的九文件校验会拒绝 m185 包。请在备份后按下文说明配置。
+- 代码使用范围以原 [LICENSE](LICENSE) 为准。作者更新源码不授予第三方再分发权。第三方内容另见 [来源登记](THIRD_PARTY_NOTICES.md)。
+
 ## m155 更新
 
 - 分类星图新增本地贴图库，包含 12 张行星表面与 12 张卫星表面。星系随机抽选，每组内不重复。可点「换一批贴图」重新抽取，不会更改记忆内容。
@@ -208,7 +227,7 @@ ExecStart=/usr/bin/python3 -I -S /usr/local/lib/dsh-companion-update.py /srv/com
 TimeoutStartSec=270
 ```
 
-执行 systemctl daemon-reload 和 systemctl enable --now dsh-companion-update.path。更新服务以普通用户再次核对 GitHub 的正式版及安装包，校验依赖与文件清单，仅更新 lib 内三个运行文件及本地版本号。原插件存入 deploy-backups。启动检查失败时尝试恢复旧插件并重启，数据库不自动回滚。更新涉及依赖、配置、持久化格式或安装器变更时需按发布说明手动升级。
+执行 systemctl daemon-reload 和 systemctl enable --now dsh-companion-update.path。更新服务以普通用户再次核对 GitHub 的正式版及安装包，校验依赖与文件清单，更新运行文件、本地版本号和随包资源，保留用户已有的人设。原插件存入 deploy-backups。启动检查失败时尝试恢复旧插件并重启，数据库不自动回滚。更新涉及依赖、配置、持久化格式或安装器变更时需按发布说明手动升级。
 
 ## m131 更新
 
@@ -224,7 +243,7 @@ TimeoutStartSec=270
 
 ## 安装与验证
 
-使用 Node.js 24 和兼容的 DSH 宿主依赖。此分支提供源码及结构定义。运行前请自行配置人设、通道和模型，勿将私有配置提交至仓库。
+使用 Node.js 24 和兼容的 DSH 宿主依赖。此分支提供源码及结构定义。运行前请核对人设、通道和模型，勿将私有配置提交至仓库。
 
 ```bash
 pnpm install

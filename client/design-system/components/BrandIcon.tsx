@@ -100,12 +100,12 @@ export function BrandIcon({ brand, size = 28, color, className, title }: BrandIc
 
 /** 平台 → 主色（只用于"已连接"态的点缀，不单独承载信息）。 */
 export const BRAND_TINT: Readonly<Record<PlatformBrand, string>> = {
-  qq: '#6FB3E8',
-  bilibili: '#7EC8E3',
-  wechat: '#7BC47F',
-  xiaohongshu: '#F09A9A',
-  douyin: '#8B9FE8',
-  zhihu: '#6C8FE0',
-  xiaoheihe: '#7E7BE0',
-  tieba: '#E8B87A',
+  qq: 'var(--dshc-brand-qq)',
+  bilibili: 'var(--dshc-brand-bilibili)',
+  wechat: 'var(--dshc-brand-wechat)',
+  xiaohongshu: 'var(--dshc-brand-xiaohongshu)',
+  douyin: 'var(--dshc-brand-douyin)',
+  zhihu: 'var(--dshc-brand-zhihu)',
+  xiaoheihe: 'var(--dshc-brand-xiaoheihe)',
+  tieba: 'var(--dshc-brand-tieba)',
 }

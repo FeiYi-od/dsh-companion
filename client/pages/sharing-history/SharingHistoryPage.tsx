@@ -4,6 +4,7 @@
 import { useEffect, useState, type SyntheticEvent } from 'react'
 import { Button, Icon, Input, Notice, Panel } from '../../design-system/components/index.ts'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { PageShell } from '../PageShell.tsx'
 import {
   PanelApiError,
@@ -251,7 +252,7 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
       <div className="dshc-watch-card__head">
         <h3 className="dshc-watch-card__title">
           <Icon name="sharing" size={18} />
-          丢个链接给她看（支持直接拖拽）
+          丢个链接给她看
         </h3>
         {stats ? (
           <div className="dshc-watch-stats">
@@ -270,9 +271,7 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
-        <p className="dshc-watch-dropzone__hint">
-          支持 B 站、抖音、知乎及公开网页链接；入队后不会立刻打断她，她会按今天的日程空档或休息时段前往平台观看，看完归档知识库并自然找你聊感想。
-        </p>
+        <GuideDetail title="看完之后">她会把看过的内容归档到知识库，再和你聊感想。</GuideDetail>
 
         <form className="dshc-watch-form" onSubmit={handleFormSubmit}>
           <div className="dshc-watch-form__row">
@@ -280,7 +279,7 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
               aria-label="分享链接或口令"
               value={linkText}
               disabled={submitting}
-              placeholder="把 B 站链接 / 抖音分享口令 / 知乎 / 网页地址拖到这里或粘贴…"
+              placeholder="拖入或粘贴链接、抖音分享口令"
               onChange={(event) => {
                 setLinkText(event.currentTarget.value)
                 if (feedback) setFeedback(undefined)
@@ -290,7 +289,7 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
               aria-label="附言（可选）"
               value={noteText}
               disabled={submitting}
-              placeholder="附言（可选，如：晚上有空帮我看看这个）"
+              placeholder="附言（可选）"
               onChange={(event) => setNoteText(event.currentTarget.value)}
             />
             <Button
@@ -324,7 +323,7 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
 
         {!queueError && items.length === 0 ? (
           <p className="dshc-read__meta">
-            {queue?.reason ?? '清单还是空的，拖入或粘贴一条链接就可以先排进她的空闲时段。'}
+            {queue?.reason ?? '待看清单为空。'}
           </p>
         ) : null}
 
@@ -440,11 +439,8 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
         {state.kind === 'empty' ? (
           <>
             <WatchQueueSection api={api} refreshToken={revision} />
-            <Panel icon={<Icon name="sharing" />} title="今日分享" variant="read" subtitle="事件 → 投递 → 回应">
+            <Panel icon={<Icon name="sharing" />} title="今日分享" variant="read">
               <div className="dshc-empty"><EmptyArt id="sharing" />{state.reason}</div>
-              <p className="dshc-read__meta">
-                这条原因来自后端运行态：当她触发主动分享且满足冷却与作息窗口时，投递回执会实时记录在这里。
-              </p>
             </Panel>
           </>
         ) : null}
@@ -523,7 +519,6 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
             <section className="dshc-share-feed" aria-label="分享明细时间轴">
               <div className="dshc-hub-pulse__head">
                 <h3>分享明细（{filtered.length}）</h3>
-                <span className="dshc-read__meta">按发送时间倒序排列，最新主动消息在最上方</span>
               </div>
 
               {filtered.length === 0 ? (

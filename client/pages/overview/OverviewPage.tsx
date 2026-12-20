@@ -8,6 +8,7 @@ import { createPanelApi, type LifeBlock, type LifeCalendarModel, type SystemReso
 import { MiniStarGalaxy } from '../memory-graph/MiniStarGalaxy.tsx'
 
 export interface OverviewPageProps {
+  readonly mapEnabled?: boolean
   readonly api?: MemoryApi
   readonly transport?: AnyTransport
   readonly onNavigate?: (key: string) => void
@@ -120,7 +121,7 @@ function DetailRow({ label, value }: { readonly label: string; readonly value: s
   return <div className="dshc-overview__detail"><dt>{label}</dt><dd>{value}</dd></div>
 }
 
-export function OverviewPage({ api, transport, onNavigate }: OverviewPageProps) {
+export function OverviewPage({ api, transport, onNavigate, mapEnabled }: OverviewPageProps) {
   const panelApi = useMemo(() => transport === undefined ? undefined : createPanelApi(transport), [transport])
   const [life, setLife] = useState<LifeCalendarModel | undefined>(undefined)
   const [lifeFailed, setLifeFailed] = useState(false)
@@ -264,6 +265,7 @@ export function OverviewPage({ api, transport, onNavigate }: OverviewPageProps) 
           {onNavigate === undefined ? null : (
             <div className="dshc-overview__hero-actions">
               {link('life-calendar', '查看日程')}
+              {mapEnabled?link('life-map','生活地图'):null}
               {link('sharing-history', '分享记录')}
             </div>
           )}

@@ -1,0 +1,31 @@
+.dshc-root .dshc-visit-chat {
+  margin-block-start: var(--dshc-s-5);
+  border: 1px solid var(--dshc-bd-hairline);
+  border-radius: var(--dshc-r-lg);
+  background: var(--dshc-g1-fill);
+  box-shadow: var(--dshc-g1-highlight);
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+}
+.dshc-root .dshc-visit-chat summary {
+  padding: var(--dshc-s-5) var(--dshc-s-6);
+  color: var(--dshc-fg-link);
+  font-weight: var(--dshc-fw-semibold);
+  cursor: pointer;
+}
+.dshc-root .dshc-visit-body {display:grid; gap:var(--dshc-s-5); padding:0 var(--dshc-s-6) var(--dshc-s-6); grid-template-columns:minmax(0,1fr)}
+.dshc-root .dshc-visit-actions {display:flex; flex-wrap:wrap; align-items:center; gap:var(--dshc-s-4)}
+.dshc-root .dshc-visit-body :is(input,textarea) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  flex: 1 1 12rem;
+  resize: vertical;
+  font: inherit;
+  padding: var(--dshc-s-5);
+  color: var(--dshc-fg-1);
+  background: var(--dshc-input-fill);
+  border: 1px solid var(--dshc-bd-1);
+  border-radius: var(--dshc-r-md);
+}
+.dshc-root .dshc-visit-answer {max-block-size:16rem; overflow:auto; line-height:var(--dshc-lh-read)}
+.dshc-root .dshc-visit-answer p {white-space:pre-wrap; margin-block:var(--dshc-s-3) var(--dshc-s-5)}

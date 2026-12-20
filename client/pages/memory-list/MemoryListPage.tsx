@@ -298,7 +298,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
       />
 
       <div className="dshc-row">
-        <SearchField label="搜索记忆" value={text} onChange={setText} placeholder="搜索正文（服务端全文检索）…" loading={loading} empty={filtered.length === 0 && !loading} />
+        <SearchField label="搜索记忆" value={text} onChange={setText} placeholder="搜索正文…" loading={loading} empty={filtered.length === 0 && !loading} />
         <label className="dshc-read__meta">
           排序
           <select
@@ -334,7 +334,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
           {includeDeleted ? '只看墓碑（已开启）' : '含墓碑'}
         </Button>
         <span className="dshc-read__meta">
-          墓碑默认隐藏；开启后只列已删除（含墓碑记录）——只有选了查看范围才会出现私密层的墓碑。
+          开启后只显示已删除的记录。私密墓碑仅在选定查看范围后可见。
         </span>
       </div>
       <FilterBar
@@ -423,8 +423,7 @@ export function MemoryListPage({ api, selection, onOpenDiagnostics, knowledgeApi
         {!loading && filtered.length === 0 ? (
           <div className="dshc-empty dshc-empty--glass" role="status">
             <EmptyArt id="memory-jar" width={176} />
-            <p className="dshc-empty__title">这一栏暂时空着</p>
-            <p className="dshc-empty__desc">换个筛选条件，或清空筛选再看看。</p>
+            <p className="dshc-empty__title">当前筛选下暂无记忆</p>
             {hiddenPrivateCount > 0 ? (
               <p className="dshc-empty__privacy-pill">
                 另有 {String(hiddenPrivateCount)} 条私密对话记忆已为你收好，默认不在此列表公开显示

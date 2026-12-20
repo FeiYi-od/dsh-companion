@@ -16,7 +16,9 @@ import assert from 'node:assert/strict'
 
 import { ROUTES, routeUrl, apiBase } from '../../client/api/routes.ts'
 import { fetchWorkspaceOverview, workspaceRawUrl } from '../../client/api/storage.ts'
+import { BINARY_MIME, WORKSPACE_FILE_CATEGORIES, workspaceFileType } from '../../src/host/dsh/workspace-file-types.ts'
 import {
+  archiveFolder,
   STORAGE_CATEGORIES,
   CATEGORY_LABELS,
   buildQuotaSegments,
@@ -169,20 +171,23 @@ test('routeUrl 直接调用与 workspaceRawUrl 结果一致（同一编码路径
 
 /* ────────────────────────── 3. 类别表 ────────────────────────── */
 
-test('六类：id 顺序与服务端 WORKSPACE_FILE_CATEGORIES 对齐，中文名完整', () => {
+test('存储类别与服务端一致，创作和日记优先，其余六类保留原顺序', () => {
+  assert.deepEqual(new Set(STORAGE_CATEGORIES.map((c) => c.id)), new Set(WORKSPACE_FILE_CATEGORIES.map((c) => c.id)))
   assert.deepEqual(
     STORAGE_CATEGORIES.map((c) => c.id),
-    ['documents', 'novels', 'images', 'audio', 'video', 'files'],
+    ['creations', 'diaries', 'documents', 'novels', 'images', 'audio', 'video', 'files'],
   )
   assert.deepEqual(
     STORAGE_CATEGORIES.map((c) => c.label),
-    ['文档', '小说', '图片', '音频', '视频', '其他'],
+    ['自主创作', '日记', '文档', '小说', '图片', '音频', '视频', '其他'],
   )
   assert.equal(CATEGORY_LABELS.documents, '文档')
   assert.equal(CATEGORY_LABELS.files, '其他')
 })
 
-test('isWorkspaceCategory：只认自家的六个键，不吃原型链', () => {
+test('isWorkspaceCategory：只认已注册的键，不吃原型链', () => {
+  assert.equal(isWorkspaceCategory('creations'), true)
+  assert.equal(isWorkspaceCategory('diaries'), true)
   assert.equal(isWorkspaceCategory('images'), true)
   assert.equal(isWorkspaceCategory('files'), true)
   assert.equal(isWorkspaceCategory('all'), false)
@@ -323,7 +328,35 @@ test('filterByQuery：路径与文件名都参与、大小写不敏感、空串�
 
 /* ────────────────────────── 7. 预览形态 ────────────────────────── */
 
-test('previewKindOf：只信服务端的 previewable，不按后缀猜', () => {
+test('自动归档只认工作区首段，其他根、嵌套同名目录和相似前缀仍可管理', () => {
+  assert.equal(archiveFolder(file({ relativePath: 'creations/小雨/随笔/新作.txt' })), 'creations')
+  assert.equal(archiveFolder(file({ relativePath: 'Diaries/小雨/今天.md' })), 'diaries')
+  assert.equal(archiveFolder(file({ root: 'download', relativePath: 'diaries/小雨/今天.md' })), undefined)
+  for (const relativePath of ['notes/creations/a.txt', 'diaries-old/a.md', 'creations.txt']) {
+    assert.equal(archiveFolder(file({ relativePath })), undefined)
+  }
+})
+
+test('游戏和脚本只在工作区自主创作目录预览纯文本，普通后缀映射保持下载限制', () => {
+  for (const ext of ['.html', '.htm', '.js', '.mjs']) {
+    const type = workspaceFileType(ext)
+    assert.deepEqual(type, { category: 'files', mimeType: BINARY_MIME, previewable: 'none' })
+    const source = file({ ...type, category: 'creations', relativePath: 'creations/小雨/作品/测试' + ext, ext })
+    assert.equal(previewKindOf(source), 'text')
+    assert.equal(previewKindOf({ ...source, ext: ext.toUpperCase() }), 'text')
+    assert.equal(previewKindOf({ ...source, root: 'download' }), 'none')
+    assert.equal(previewKindOf({ ...source, relativePath: 'files/测试' + ext }), 'none')
+    assert.equal(previewKindOf({ ...source, category: 'diaries', relativePath: 'diaries/小雨/测试' + ext }), 'none')
+  }
+  for (const ext of ['.svg', '.xml', '.bin', '.txt', '.md', '.png']) {
+    const type = workspaceFileType(ext)
+    assert.equal(previewKindOf(file({
+      ...type, category: 'creations', relativePath: 'creations/小雨/作品/测试' + ext, ext,
+    })), type.previewable)
+  }
+})
+
+test('previewKindOf：普通文件沿用服务端的 previewable', () => {
   assert.equal(previewKindOf({ previewable: 'image' }), 'image')
   assert.equal(previewKindOf({ previewable: 'audio' }), 'audio')
   assert.equal(previewKindOf({ previewable: 'video' }), 'video')

@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -21,6 +22,69 @@ import urllib.request
 REPO = 'FeiYi-od/dsh-companion'
 LIB = ('lib/index.js', 'lib/client.js', 'lib/chat-pdf-worker.js')
 LIMIT = 48 * 1024 * 1024
+REQUIRED = frozenset(LIB) | {'package.json', 'README.md', 'LICENSE', 'licenses/unpdf-and-pdfjs.txt',
+                             'THIRD_PARTY_NOTICES.md', 'cordis.patch.yml'}
+# Deployment files and persona templates never replace local settings.
+DEPLOY = frozenset({
+    'docs/acceptance-report-m33.md', 'docs/install-guide.md', 'docs/portable-deploy.md',
+    'scripts/setup-portable.mjs', 'scripts/portable-doctor.mjs', 'scripts/_portable-common.mjs',
+    'scripts/panel-contract-check.mjs', 'scripts/connect-qq.mjs', 'scripts/sync-stickers.mjs',
+    'scripts/tag-stickers.mjs',
+})
+DISTRIBUTION = DEPLOY | {'persona/packs/original/' + name for name in (
+    'character.json', 'creative-plan.json', 'life-log.sample.json', 'manifest.json', 'relationships.json',
+    'study-plan.json', 'week-schedule.json', 'worldbook.json', 'growth/week-01.growth.json',
+    'materials/sample-paper-repair.md',
+)}
+MAPS = frozenset('assets/maps/' + key + '.webp' for key in (
+    'cottage', 'courtyard', 'desktop', 'gufeng', 'house', 'metro', 'nook', 'river-town', 'western', 'xianxia',
+))
+RESIDENT = frozenset('assets/resident/' + key + '.png' for key in ('source', 'a', 'b', 'c', 'd'))
+DEFAULT_PACK = 'persona/packs/whale-default'
+WHALE = frozenset(DEFAULT_PACK + '/' + name for name in (
+    'character.json', 'worldbook.json', 'week-schedule.json', 'manifest.json',
+    'relationships.json', 'creative-plan.json', 'materials/start.md',
+))
+EMOTE_IDS = tuple(f'{n:03d}' for n in range(1, 101))
+EMOTES = frozenset('assets/dafeiyu/' + name + '.gif' for name in EMOTE_IDS) | {
+    'assets/dafeiyu/NOTICE.txt', 'assets/dafeiyu/catalog.json',
+}
+NEIGHBORHOOD = 'assets/maps/neighborhood.webp'
+RUNTIME = MAPS | RESIDENT | EMOTES | {
+    NEIGHBORHOOD,
+    'assets/resident/desk.webp', 'assets/resident/seat.webp',
+    'lib/silk.wasm', 'lib/silk-codec.mjs', 'licenses/silk-wasm.txt', 'licenses/unpdf-and-pdfjs.txt',
+    'scripts/dsh-models.zip', 'scripts/web-art-desktop.zip', 'scripts/voice-lab.zip',
+}
+MODERN = REQUIRED | DEPLOY | WHALE | RUNTIME
+PUBLIC_M185 = frozenset({
+    'LICENSE',
+    'README.md',
+    'THIRD_PARTY_NOTICES.md',
+    'assets/maps/desktop.webp',
+    'assets/maps/neighborhood.webp',
+    'assets/maps/nook.webp',
+    'cordis.patch.yml',
+    'lib/chat-pdf-worker.js',
+    'lib/client.js',
+    'lib/index.js',
+    'lib/silk-codec.mjs',
+    'lib/silk.wasm',
+    'licenses/silk-wasm.txt',
+    'licenses/unpdf-and-pdfjs.txt',
+    'package.json',
+    'persona/packs/whale-default/character.json',
+    'persona/packs/whale-default/creative-plan.json',
+    'persona/packs/whale-default/manifest.json',
+    'persona/packs/whale-default/materials/start.md',
+    'persona/packs/whale-default/relationships.json',
+    'persona/packs/whale-default/week-schedule.json',
+    'persona/packs/whale-default/worldbook.json',
+    'scripts/dsh-models.zip',
+    'scripts/voice-lab.zip',
+    'scripts/web-art-desktop.zip',
+})
+STAGED = RUNTIME | WHALE | frozenset(LIB)
 
 
 def require(ok):
@@ -58,6 +122,21 @@ def latest():
         return json.loads(response.read(1024 * 1024))
 
 
+def verify_emotes(contents):
+    catalog = json.loads(contents['assets/dafeiyu/catalog.json'])
+    require(isinstance(catalog, dict) and catalog.get('source') == 'https://github.com/diwer/ai-biaoqingbao'
+            and catalog.get('revision') == 'f8419bba91dbb5e40a6dcb9416ffa7d25f15243c')
+    items = catalog.get('items')
+    require(isinstance(items, list) and len(items) == len(EMOTE_IDS))
+    pending = set(EMOTE_IDS)
+    for item in items:
+        require(isinstance(item, dict) and isinstance(item.get('id'), str) and item['id'] in pending)
+        pending.remove(item['id'])
+        require(all(isinstance(item.get(key), str) and item[key].strip() for key in ('title', 'meaning', 'category')))
+        data = contents['assets/dafeiyu/' + item['id'] + '.gif']
+        require(data[:6] in (b'GIF87a', b'GIF89a') and hashlib.sha256(data).hexdigest() == item.get('sha256'))
+
+
 def verified_files(folder, ticket, release):
     target = ticket['version']
     require(version(target) > version(ticket['from']))
@@ -71,18 +150,64 @@ def verified_files(folder, ticket, release):
     blob = path.read_bytes()
     require('sha256:' + hashlib.sha256(blob).hexdigest() == asset['digest'] == ticket['digest'])
     contents = {}
-    allowed = set(LIB) | {'package.json', 'README.md', 'LICENSE', 'licenses/unpdf-and-pdfjs.txt',
-                          'THIRD_PARTY_NOTICES.md', 'cordis.patch.yml'}
+    # The first two map releases predate the desktop map. No partial groups for newer packages.
+    maps = MAPS - {'assets/maps/desktop.webp'} if target in ('0.1.0-m159', '0.1.0-m160') else MAPS
+    modern = version(target) >= version('0.1.0-m176')
+    if modern:
+        allowed = MODERN if version(target) >= version('0.1.0-m182') else MODERN - {NEIGHBORHOOD}
+    else:
+        allowed = REQUIRED | DISTRIBUTION | maps | RESIDENT
     with tarfile.open(fileobj=io.BytesIO(blob), mode='r:gz') as tar:
         for member in tar:
             key = member.name.removeprefix('package/')
-            require(member.name.startswith('package/') and member.isfile() and key in allowed and key not in contents)
-            require(member.size <= LIMIT and member.offset_data + member.size <= 2 * LIMIT)
+            require(member.name.startswith('package/') and member.type in (tarfile.REGTYPE, tarfile.AREGTYPE)
+                    and not member.issparse() and key in allowed and key not in contents)
+            require(0 <= member.size <= LIMIT and member.offset_data + member.size <= 2 * LIMIT)
             contents[key] = tar.extractfile(member).read()
-    require(set(contents) == allowed)
+    members = set(contents)
+    if modern:
+        public = target == '0.1.0-m185' and members == PUBLIC_M185
+        require((public or members == allowed) and all(contents.values()))
+        if not public:
+            verify_emotes(contents)
+    else:
+        require(REQUIRED <= members)
+        require(members.isdisjoint(DISTRIBUTION) or DISTRIBUTION <= members)
+        assets = members & (MAPS | RESIDENT)
+        require(not assets or assets == maps or assets == MAPS | RESIDENT)
     package = json.loads(contents['package.json'])
     require(package['name'] == 'dsh-companion' and package['version'] == target)
     return contents
+
+
+def check_asset_paths(root, names):
+    # Check parents before descending. Reject links (including dangling ones) and junctions.
+    for name in names:
+        require(name in STAGED)
+        path = root / name
+        part = root
+        for component in ('.', *Path(name).parts):
+            part = part / component
+            try:
+                info = part.lstat()
+            except FileNotFoundError:
+                break
+            require(not getattr(info, 'st_reparse_tag', 0))
+            require(stat.S_ISREG(info.st_mode) if part == path else stat.S_ISDIR(info.st_mode))
+
+
+def stage_assets(stage, names, contents):
+    check_asset_paths(stage, names)
+    for name in names:
+        path = stage / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        data = contents[name]
+        if path.exists() and path.stat().st_size == len(data) and path.read_bytes() == data:
+            continue
+        # Replace only the named entry in the private stage, leaving sibling files untouched.
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp.write(data)
+        os.replace(temp.name, path)
 
 
 def prepare(home, folder, ticket):
@@ -101,14 +226,19 @@ def prepare(home, folder, ticket):
         if db.is_file():
             with sqlite3.connect(db.as_uri() + '?mode=ro', uri=True, timeout=2) as reader:
                 require(reader.execute(sql).fetchone()[0] == 0)
-    # The local persona, host patch and all deployment-specific files stay local.
+    # Only ship a missing template. An existing persona tree is never merged or patched.
+    assets = (MAPS | RESIDENT).intersection(contents)
+    if WHALE <= contents.keys():
+        assets = RUNTIME.intersection(contents)
+        check_asset_paths(plugin, WHALE)
+        if not (plugin / DEFAULT_PACK).exists():
+            assets = assets | WHALE
+    check_asset_paths(plugin, [*LIB, *assets])
     stage = Path(tempfile.mkdtemp(prefix='.update-', dir=home))
     try:
         shutil.copytree(plugin, stage, symlinks=True, dirs_exist_ok=True)
-        for name in LIB:
-            path = stage / name
-            require(not path.is_symlink() and path.is_file())
-            path.write_bytes(contents[name])
+        require(all((stage / name).is_file() for name in LIB))
+        stage_assets(stage, [*LIB, *sorted(assets)], contents)
         save(stage / 'package.json', {**manifest, 'version': ticket['version']})
         backup = home / 'deploy-backups'
         backup.mkdir(exist_ok=True, mode=0o700)

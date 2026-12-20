@@ -174,7 +174,7 @@ export function buildPlatformStatuses(
   wechatProbe?: WechatProbe,
   xiaoheiheProbe?: XiaoheiheProbe,
   tieba?: { channelOnline: boolean; loggedIn: boolean; uname?: string; uid?: string },
-  douyin?: { channelOnline: boolean; loggedIn: boolean },
+  douyin?: { channelOnline: boolean; loggedIn: boolean; uname?: string },
 ): readonly PlatformStatus[] {
   const qqLabel = PLATFORM_LABELS.qq
   const qq: PlatformStatus =
@@ -342,7 +342,7 @@ export function buildPlatformStatuses(
   return statuses.map<PlatformStatus>(item => {
     if (item.id === 'douyin' && douyin?.channelOnline) {
       return douyin.loggedIn
-        ? { id: 'douyin', label: '抖音', kind: 'connected', account: '抖音账号', qrcode: false }
+        ? { id: 'douyin', label: '抖音', kind: 'connected', account: douyin.uname?.trim() || '抖音账号', qrcode: false }
         : { id: 'douyin', label: '抖音', kind: 'disconnected', reason: '抖音通道已启用，等待登录', qrcode: true }
     }
     if (item.id !== 'tieba' || !tieba) return item

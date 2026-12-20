@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Button, Notice } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { createPlatformsApi, STATE_LABELS, type PlatformsLoad, type QrCodeTicket } from '../../api/platforms.ts'
 import type { AnyTransport } from '../../api/transport.ts'
 import { ChannelMetric, ChannelRow, ChannelSection, ChannelShell, ChannelStatus, type ChannelTone } from './ChannelPanelKit.tsx'
@@ -76,9 +77,7 @@ export function QqPanel({ transport }: { readonly transport?: AnyTransport }): J
       </ChannelSection>
 
       <ChannelSection title="QQ 登录">
-        <p className="dshc-bili-login__paste-hint">
-          在 NapCat 或 SnowLuma 的 WebUI 扫码。配置了二维码转发源时，也可以在这里获取二维码；登录进度以协议端为准。
-        </p>
+        <GuideDetail title="QQ 扫码登录">在 NapCat 或 SnowLuma 的 WebUI 扫码。配置二维码转发源后，也可在这里获取二维码。登录进度以协议端为准。</GuideDetail>
         <Button variant="secondary" size="sm" loading={requestingQr} disabled={api === undefined} onClick={() => void fetchQr()}>
           获取配置的二维码
         </Button>

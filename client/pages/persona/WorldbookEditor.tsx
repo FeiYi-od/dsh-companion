@@ -24,11 +24,6 @@
  * socialStructure   机构 / 规范 / 称呼习惯
  * ```
  *
- * ## 每一项都带三行标注
- *
- * 用户原话是「太不直观」。不直观的根子不是控件难看，是**不知道填了会发生什么**。
- * 所以每个分区都写清 `它是什么 / 驱动什么 / 留空会怎样`。
- *
  * ## 保存语义
  *
  * 世界观整体是一个 JSON 对象，`personaSave({ worldbook })` 直接整体提交
@@ -38,6 +33,7 @@
  */
 import { useMemo, useState } from 'react'
 import { Panel } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 
 /* ── 取值小工具（worldbook 是任意 JSON，防御性读取） ────────────────────── */
 
@@ -63,34 +59,6 @@ const toLines = (text: string): readonly string[] =>
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
-
-/* ── 三行标注 ───────────────────────────────────────────────────────────── */
-
-/**
- * 字段说明：`是什么 / 驱动什么 / 留空会怎样`。
- *
- * 三条都要写，因为缺任何一条都会让用户不敢填：
- * 只写"是什么" → 不知道值不值得填；只写"驱动什么" → 不知道该怎么填；
- * 不写"留空会怎样" → 怕填错把系统弄坏。
- */
-function Hint({ what, drives, empty }: { readonly what: string; readonly drives: string; readonly empty: string }) {
-  return (
-    <dl className="dshc-wb-hint">
-      <div>
-        <dt>是什么</dt>
-        <dd>{what}</dd>
-      </div>
-      <div>
-        <dt>驱动什么</dt>
-        <dd>{drives}</dd>
-      </div>
-      <div>
-        <dt>留空会怎样</dt>
-        <dd>{empty}</dd>
-      </div>
-    </dl>
-  )
-}
 
 /** 一行输入。 */
 function Row({
@@ -299,14 +267,10 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
   return (
     <div className="dshc-wb">
       {/* ── 1 这个世界的底色 ───────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">🌍</span>} title="这个世界的底色" subtitle="故事发生在什么年代、什么地方" variant="read">
-        <Hint
-          what="世界叫什么、跟现实什么关系、什么年代、用哪个时区"
-          drives="日程的时区换算（决定她几点起床）、她能用的工具、说话的年代感"
-          empty="默认按当下中国、America/Shanghai 时区处理"
-        />
+      <Panel icon={<span aria-hidden="true">🌍</span>} title="这个世界的底色" variant="read">
+        <GuideDetail title="时代与时区">时区用于换算日程时间，时代和科技水平影响她能使用的工具与说话方式。</GuideDetail>
         <div className="dshc-wb-grid">
-          <Row label="标题" value={str(meta['title'])} onChange={(next) => { setIn('meta', 'title', next) }} placeholder="示例世界" />
+          <Row label="标题" value={str(meta['title'])} onChange={(next) => { setIn('meta', 'title', next) }} placeholder="水乡旧城" />
           <Row label="地区" value={str(meta['locale'])} onChange={(next) => { setIn('meta', 'locale', next) }} placeholder="zh-CN" />
           <Row label="时区" value={str(meta['timezone'])} onChange={(next) => { setIn('meta', 'timezone', next) }} placeholder="Asia/Shanghai" mono />
           <Row label="忠实度" value={str(meta['fidelity'])} onChange={(next) => { setIn('meta', 'fidelity', next) }} placeholder="synthetic / realistic" mono />
@@ -320,16 +284,8 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
       </Panel>
 
       {/* ── 2 地点 ────────────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">📍</span>} title={`地点（${String(asArray(book['places']).length)} 个）`} subtitle="日程里所有「去哪儿」都指向这里" variant="plain">
-        <Hint
-          what="她生活里真实存在的地方，以及从家过去要多久"
-          drives="日程的地点分配、通勤块的长度、天气对室内外活动的影响"
-          empty="所有活动都挤在家，她不出门"
-        />
-        <p className="dshc-wb-tip">
-          每条需要的键：<code>placeId</code> <code>name</code> <code>category</code> <code>indoor</code>{' '}
-          <code>travelMinFromHome</code> <code>openingHours</code> <code>description</code>
-        </p>
+      <Panel icon={<span aria-hidden="true">📍</span>} title={`地点（${String(asArray(book['places']).length)} 个）`} variant="plain">
+        <GuideDetail title="地点与通勤">地点决定出行和通勤时间，室内外属性影响天气下的活动。没有地点时只安排居家活动。每条需包含 placeId、name、category、indoor、travelMinFromHome、openingHours 和 description。</GuideDetail>
         <ListEditor
           items={asArray(book['places'])}
           onChange={(next) => { setTop('places', next) }}
@@ -349,17 +305,8 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
       </Panel>
 
       {/* ── 3 NPC ─────────────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">👥</span>} title={`身边的人（${String(asArray(book['npcNetwork']).length)} 位）`} subtitle="没有他们，日程里一个人都没有" variant="plain">
-        <Hint
-          what="她身边的人，以及什么时间能在哪碰到"
-          drives="日程里会出现「和某某说会儿话」这类块；对这个人说话的语气"
-          empty="她每天上班，但从没遇到任何同事、师父、熟人"
-        />
-        <p className="dshc-wb-tip">
-          每条需要的键：<code>npcId</code> <code>name</code> <code>relation</code> <code>ageRange</code>{' '}
-          <code>placeRefs</code> <code>availability</code> <code>obligations</code>{' '}
-          <code>closeness</code> <code>tension</code>
-        </p>
+      <Panel icon={<span aria-hidden="true">👥</span>} title={`身边的人（${String(asArray(book['npcNetwork']).length)} 位）`} variant="plain">
+        <GuideDetail title="人物与相遇">地点和可用时段决定她会遇见谁，关系影响交谈语气。每条需包含 npcId、name、relation、ageRange、placeRefs、availability、obligations、closeness 和 tension。</GuideDetail>
         <ListEditor
           items={asArray(book['npcNetwork'])}
           onChange={(next) => { setTop('npcNetwork', next) }}
@@ -373,21 +320,13 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
       </Panel>
 
       {/* ── 4 事业线 ──────────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">📋</span>} title="事业线" subtitle="日程里「在赶什么活」的来源" variant="plain">
-        <Hint
-          what="她的职业路线，以及最近要交什么"
-          drives="期限 21 天内时，工作块标题会变成「赶「交付物名」」"
-          empty="工作块只有职位名，看不出她今天在忙什么"
-        />
+      <Panel icon={<span aria-hidden="true">📋</span>} title="事业线" variant="plain">
+        <GuideDetail title="事业里程碑">距期限 21 天内，工作日程会显示交付物名称。没有里程碑时只显示岗位。每条需包含 milestoneId、label、deliverable、dueAtMs 和 riskLevel。</GuideDetail>
         <div className="dshc-wb-grid">
-          <Row label="岗位" value={str(career['title'])} onChange={(next) => { setIn('careerTrack', 'title', next) }} placeholder="岗位名称" />
-          <Row label="单位" value={str(career['organization'])} onChange={(next) => { setIn('careerTrack', 'organization', next) }} placeholder="示例单位" />
-          <Row label="每周投入" value={str(career['weeklyCommitment'])} onChange={(next) => { setIn('careerTrack', 'weeklyCommitment', next) }} placeholder="每周投入三天" />
+          <Row label="岗位" value={str(career['title'])} onChange={(next) => { setIn('careerTrack', 'title', next) }} placeholder="修复室 助理修复师" />
+          <Row label="单位" value={str(career['organization'])} onChange={(next) => { setIn('careerTrack', 'organization', next) }} placeholder="水乡市博物馆" />
+          <Row label="每周投入" value={str(career['weeklyCommitment'])} onChange={(next) => { setIn('careerTrack', 'weeklyCommitment', next) }} placeholder="每周三天在修复室" />
         </div>
-        <p className="dshc-wb-tip">
-          里程碑需要的键：<code>milestoneId</code> <code>label</code> <code>deliverable</code>{' '}
-          <code>dueAtMs</code> <code>riskLevel</code>
-        </p>
         <ListEditor
           items={asArray(career['milestones'])}
           onChange={(next) => { setIn('careerTrack', 'milestones', next) }}
@@ -404,15 +343,8 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
       </Panel>
 
       {/* ── 5 世界规则 ────────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">⚖</span>} title={`世界规则（${String(asArray(book['rules']).length)} 条）`} subtitle="防止她乱说" variant="plain">
-        <Hint
-          what="这个世界不能让角色说什么、做什么"
-          drives="生成内容前的硬性检查（比如不许把合成素材说成真实经历）"
-          empty="她可能声称虚构的事真实发生过"
-        />
-        <p className="dshc-wb-tip">
-          每条需要的键：<code>ruleId</code> <code>statement</code> <code>appliesTo</code> <code>enforcement</code>
-        </p>
+      <Panel icon={<span aria-hidden="true">⚖</span>} title={`世界规则（${String(asArray(book['rules']).length)} 条）`} variant="plain">
+        <GuideDetail title="世界规则">生成内容前会检查这些限制，例如禁止把虚构内容当作真实经历。每条需包含 ruleId、statement、appliesTo 和 enforcement。</GuideDetail>
         <ListEditor
           items={asArray(book['rules'])}
           onChange={(next) => { setTop('rules', next) }}
@@ -425,15 +357,8 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
       </Panel>
 
       {/* ── 6 时间线 ──────────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">🗓</span>} title={`时间线（${String(asArray(book['timeline']).length)} 件）`} subtitle="已经发生的事，会改变后续日程密度" variant="plain">
-        <Hint
-          what="已经发生过的大事，以及它留下了什么影响"
-          drives="lastingEffect 会改变后续日程密度（「每周多出两天在档案室」）"
-          empty="世界是静止的，没有「上周发生的事」这回事"
-        />
-        <p className="dshc-wb-tip">
-          每条需要的键：<code>eventId</code> <code>date</code> <code>kind</code> <code>summary</code> <code>lastingEffect</code>
-        </p>
+      <Panel icon={<span aria-hidden="true">🗓</span>} title={`时间线（${String(asArray(book['timeline']).length)} 件）`} variant="plain">
+        <GuideDetail title="事件的持续影响">lastingEffect 会影响后续日程密度，例如每周多安排两天去档案室。每条需包含 eventId、date、kind、summary 和 lastingEffect。</GuideDetail>
         <ListEditor
           items={asArray(book['timeline'])}
           onChange={(next) => { setTop('timeline', next) }}
@@ -446,14 +371,10 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
       </Panel>
 
       {/* ── 7 居住空间 ────────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">🏠</span>} title="居住空间" subtitle="她家里什么样、有什么东西" variant="plain">
-        <Hint
-          what="她住的地方有哪些房间、屋里有什么、现在什么状态"
-          drives="在家做事的物质基础（有没有工作台决定能不能在家修东西）"
-          empty="家里的活动没有细节"
-        />
+      <Panel icon={<span aria-hidden="true">🏠</span>} title="居住空间" variant="plain">
+        <GuideDetail title="居家活动">房间和物品决定她能在家做什么，例如有工作台才能在家修东西。</GuideDetail>
         <div className="dshc-wb-grid">
-          <Row label="住址 ID" value={str(living['residencePlaceId'])} onChange={(next) => { setIn('livingSpace', 'residencePlaceId', next) }} placeholder="home-example" mono />
+          <Row label="住址 ID" value={str(living['residencePlaceId'])} onChange={(next) => { setIn('livingSpace', 'residencePlaceId', next) }} placeholder="home-home-example-2f" mono />
           <Row label="当前状态" value={str(living['environmentState'])} onChange={(next) => { setIn('livingSpace', 'environmentState', next) }} placeholder="整洁 / 乱 / 在修东西" />
         </div>
         <Area label="房间（一行一个）" value={linesOf(living['rooms'])} onChange={(next) => { setIn('livingSpace', 'rooms', toLines(next)) }} placeholder={'主卧\n小客厅\n阳台'} />
@@ -461,12 +382,8 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
       </Panel>
 
       {/* ── 8 资源与环境 ──────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">💰</span>} title="钱与天气" subtitle="她有多少钱、天气从哪来" variant="plain">
-        <Hint
-          what="她的预算、哪些东西会用完、天气数据从哪个源来"
-          drives="花钱类活动的可行性；missingFeeds 里的数据**不许编造**"
-          empty="按无预算限制处理；天气数据一律视为未接通"
-        />
+      <Panel icon={<span aria-hidden="true">💰</span>} title="钱与天气" variant="plain">
+        <GuideDetail title="预算与天气">预算限制需要花钱的活动，留空时不设限。未配置天气来源时，天气视为未接通。</GuideDetail>
         <div className="dshc-wb-grid">
           <Row label="预算" value={num(resource['budget'])} onChange={(next) => { setIn('resourceEnv', 'budget', next === '' ? undefined : Number(next)) }} placeholder="3000" mono />
           <Row label="预算周期（天）" value={num(resource['budgetWindowDays'])} onChange={(next) => { setIn('resourceEnv', 'budgetWindowDays', next === '' ? undefined : Number(next)) }} placeholder="30" mono />
@@ -474,19 +391,15 @@ export function WorldbookEditor({ value, onChange, readOnly }: WorldbookEditorPr
         </div>
         <Area label="季节规则（一行一条）" value={linesOf(environment['seasonRules'])} onChange={(next) => { setIn('environment', 'seasonRules', toLines(next)) }} placeholder={'梅雨季墙面返潮\n冬天手上裂口'} />
         <Area label="已接通的外部数据源（一行一条）" value={linesOf(environment['externalFeeds'])} onChange={(next) => { setIn('environment', 'externalFeeds', toLines(next)) }} placeholder="weather" />
-        <Area label="未接通的源（一行一条，**这些不许编造**）" value={linesOf(environment['missingFeeds'])} onChange={(next) => { setIn('environment', 'missingFeeds', toLines(next)) }} placeholder={'weather\nholiday\nhealth'} />
+        <Area label="未接通的源（一行一条，不得编造数据）" value={linesOf(environment['missingFeeds'])} onChange={(next) => { setIn('environment', 'missingFeeds', toLines(next)) }} placeholder={'weather\nholiday\nhealth'} />
       </Panel>
 
       {/* ── 9 社会结构 ────────────────────────────────────────────────── */}
-      <Panel icon={<span aria-hidden="true">🏛</span>} title="社会结构" subtitle="机构、规矩、怎么称呼人" variant="plain">
-        <Hint
-          what="这个世界有哪些机构、有什么不成文规矩、怎么称呼别人"
-          drives="她称呼你的方式；对陌生人的距离感"
-          empty="按默认中文称呼习惯处理"
-        />
-        <Area label="机构（一行一个）" value={linesOf(social['institutions'])} onChange={(next) => { setIn('socialStructure', 'institutions', toLines(next)) }} placeholder={'示例单位\n社区活动中心'} />
+      <Panel icon={<span aria-hidden="true">🏛</span>} title="社会结构" variant="plain">
+        <GuideDetail title="社会习惯">机构、规矩和称呼习惯会影响她如何称呼你、如何与陌生人相处。留空时使用默认中文称呼。</GuideDetail>
+        <Area label="机构（一行一个）" value={linesOf(social['institutions'])} onChange={(next) => { setIn('socialStructure', 'institutions', toLines(next)) }} placeholder={'水乡市博物馆\n市文物保护中心'} />
         <Area label="不成文规矩（一行一条）" value={linesOf(social['norms'])} onChange={(next) => { setIn('socialStructure', 'norms', toLines(next)) }} placeholder={'不打听同事家里的事'} />
-        <Area label="称呼习惯（一行一条）" value={linesOf(social['addressConventions'])} onChange={(next) => { setIn('socialStructure', 'addressConventions', toLines(next)) }} placeholder={'对同事叫「角色甲」'} />
+        <Area label="称呼习惯（一行一条）" value={linesOf(social['addressConventions'])} onChange={(next) => { setIn('socialStructure', 'addressConventions', toLines(next)) }} placeholder={'对师父叫「何老师」'} />
       </Panel>
     </div>
   )

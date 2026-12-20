@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { readRuntimeLogs, type LogCategory, type LogLevel, type LogQuery, type LogSnapshot, type RuntimeLog } from '../../api/runtime-logs.ts'
 import { PanelApiError, type AnyTransport } from '../../api/transport.ts'
 import { Button, Icon, Notice, Panel } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 
 const LEVEL_LABELS: Readonly<Record<LogLevel, string>> = { info: '信息', warn: '警告', error: '错误' }
 const CATEGORY_LABELS: Readonly<Record<LogCategory, string>> = {
@@ -414,9 +415,10 @@ export function RuntimeLogsPage({ transport, onNavigate }: {
           </Notice>
         )}
         <p className="dshc-runtime-logs__privacy dshc-read__meta">
-          {flow ? '点击编号查看本轮来信、引用、合并、模型与工具处理、草稿和平台回执。仅主人可见，保留最近 24 小时内最多 500 条事件。正文最多 1,200 字，隐藏常见敏感信息，复制日志时不带正文。' :
-            '此视图只显示脱敏的运行事件。收件、模型调用、工具执行和回发结果可在「消息与连接」中核对。'}
+          {flow ? '仅主人可见，保留最近 24 小时内最多 500 条事件。正文最多 1,200 字，隐藏常见敏感信息，复制日志时不带正文。' :
+            '此视图只显示脱敏的运行事件。'}
         </p>
+        <GuideDetail title="同一编号下有哪些记录">可按处理顺序核对来信、引用、消息合并、模型调用、工具执行、回复草稿和平台回执。</GuideDetail>
         <div className="dshc-runtime-logs__console">
           <div className="dshc-runtime-logs__console-bar">
             <span className="dshc-runtime-logs__console-title">

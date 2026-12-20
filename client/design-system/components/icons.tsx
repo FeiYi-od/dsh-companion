@@ -9,7 +9,7 @@
 
 import type { ReactElement } from 'react'
 
-export type NavIconName = 'persona' | 'identities' | 'calendar' | 'projects' | 'sharing' | 'graph' | 'memory' | 'security' | 'overview' | 'integrations' | 'knowledge' | 'appearance' | 'worldview' | 'logs'
+export type NavIconName = 'persona' | 'identities' | 'calendar' | 'projects' | 'sharing' | 'graph' | 'memory' | 'security' | 'overview' | 'integrations' | 'knowledge' | 'appearance' | 'worldview' | 'logs' | 'camera' | 'voice'
 
 const stroke = {
   fill: 'none',
@@ -20,6 +20,8 @@ const stroke = {
 }
 
 const PATHS: Record<NavIconName, ReactElement> = {
+  camera: (<><path d="M3 8a2 2 0 0 1 2-2h3l1.5-2h5L16 6h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="4"/></>),
+  voice: (<><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></>),
   logs: (
     <>
       <rect x="4" y="4" width="16" height="16" rx="2.5" />

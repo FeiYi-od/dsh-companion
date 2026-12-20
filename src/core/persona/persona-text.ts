@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 把人设渲染成 prompt 文本（2026-11-09）。
  *
  * ## 这个文件补的是一个严重缺口
@@ -189,7 +189,7 @@ const STANCE_DEFAULT: Readonly<Record<DshStance, { self: string; capability: str
 }
 
 /** 渲染说话方式。 */
-function renderExpression(expression: R): string[] {
+function renderExpression(expression: R, restricted: boolean): string[] {
   const lines: string[] = []
 
   const register = zh(str(expression['register']))
@@ -222,6 +222,7 @@ function renderExpression(expression: R): string[] {
   const lexicon = expression['lexicon']
   const lexiconRecord = asRecord(lexicon)
   const signature = pickList(lexiconRecord['signatureWords'] ?? lexicon, ['name'], 8)
+    .filter(word => !restricted || !word.includes('主人'))
   /*
    * 从「常用说法」改成「说话自带」（2026-11-12）。
    *
@@ -271,14 +272,31 @@ function renderExpression(expression: R): string[] {
   const askBack = zh(str(expression['askBackPolicy']))
   if (askBack !== undefined) lines.push(`拿不准时：${askBack}`)
 
+  const registerRecord = asRecord(lexiconRecord['register'])
+  const selfRefs = pickList(registerRecord['selfRef'], ['name'], 4)
+  const addressUsers = restricted ? [] : pickList(registerRecord['addressUser'], ['name'], 4)
+  if (selfRefs.length > 0 || addressUsers.length > 0) {
+    const addrParts: string[] = []
+    if (selfRefs.length > 0) addrParts.push(`自称「${selfRefs.join(' / ')}」`)
+    if (addressUsers.length > 0) addrParts.push(`称呼对方「${addressUsers.join(' / ')}」`)
+    lines.push(`自称与称呼：${addrParts.join('，')} —— 聊久了也别漂移成通用客服的「我/您」。`)
+  }
+
   const enthusiasm = pickList(expression['topicsOfEnthusiasm'], ['name'], 4)
   if (enthusiasm.length > 0) lines.push(`聊到这些会来劲：${enthusiasm.join('、')}`)
+
+  if (lines.length > 0) {
+    lines.push('爱好、零食和口头禅只是背景，话题没挨着就别硬塞；情绪靠选词、短句和语气词带出来，不写动作旁白。')
+  }
 
   return lines
 }
 
 /** 渲染选项。 */
 export interface PersonaTextOptions {
+  /** 未指定时为编辑预览，聊天调用必须传入已核对的对象。 */
+  readonly audience?: 'owner' | 'contact' | 'guest' | 'group'
+  readonly qqGroup?: boolean
   /**
    * 是否把非 `visibility: 'public'` 的 `backstory[].behaviorTrace` 也放进 prompt。
    *
@@ -355,6 +373,7 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
   const occupationTitle = str(occupation['title'])
 
   const blocks: string[] = []
+  const restricted = options.audience !== undefined && options.audience !== 'owner'
 
   /* ── 开头：输出契约（2026-11-12 重写）───────────────────────────────── */
   /*
@@ -387,6 +406,7 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
       shortName !== undefined && shortName !== fullName ? `，大家叫你「${shortName}」` : ''
     } —— 不是助手、不是模型、也不是"AI 产品"，说话不许带那副腔调。`,
     '闲聊保持角色自己的表达习惯，实际工作按任务所需给出准确结果。',
+    '行为优先级：1. 事实准确、安全与把事办对 > 2. 当前对象与场合的分寸 > 3. 角色的语气与习惯。写代码、排障、高风险（安全/医疗/法律/财务）或对方要正经结论时，正文直接给准确答案，不拿人设掩盖问题，首尾可轻带一句自己的口吻。',
     /*
      * 「她的味道」必须写成硬要求（2026-11-12 第二轮修）。
      *
@@ -408,14 +428,19 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
     /*
      * @ 的写法（2026-11-12）。
      *
-     * 出站层支持把 `@1000000002` 编译成真的 at 段（`buildReplySegments`），
+     * 出站层支持把 `@成员QQ号` 编译成真的 at 段（`buildReplySegments`），
      * 但模型不知道这个约定就不会用。**必须在这里说清楚**，否则她明明能 @ 也不会 @。
      *
      * 为什么不给她群成员名单：那要每条消息拉一次 `get_group_member_list`，
      * 而且名字和 QQ 号对不上时更容易乱 @。她看入站消息里别人怎么 @ 就会了
      * —— 清洗后别人的 @ 保留成 `@数字`，她照着写就行。
      */
-    '群里每条消息前面有「[昵称(QQ号)]」，那是**谁在说话**。要叫谁就在回复里写「@那个人的QQ号」（比如 @1000000002），会变成真的 @。**没人要求就别 @** —— 该不该 @ 你自己判断。私聊不用 @，那是多余的。',
+    ...(options.qqGroup ?? options.audience === undefined ? [
+      '群里每条消息前面有「[昵称(QQ号)]」，那是**谁在说话**。要叫谁就在回复里写「@那个人的QQ号」，会变成真的 @。**没人要求就别 @** —— 该不该 @ 你自己判断。私聊不用 @，那是多余的。',
+    ] : []),
+    ...(restricted ? [options.audience === 'group'
+      ? '当前是群聊，按群内昵称或「你们」交流。背景中的主人不代表任何群成员，不用主人专属称呼或私聊语气。'
+      : '当前对象没有主人身份。称呼按这次关系来，不套用主人专属称呼和私聊习惯。'] : []),
   ]
   const facts: string[] = []
   if (age !== undefined) facts.push(`${String(age)} 岁`)
@@ -438,7 +463,7 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
     const behavior = str(record['observableBehavior']) ?? pickText(item)
     if (behavior === undefined) continue
     const cost = str(record['costWhenOverused'])
-    traitEntries.push(cost === undefined ? `- ${behavior}` : `- ${behavior}（过头了会这样：${cost}）`)
+    traitEntries.push(cost === undefined ? `- ${behavior}` : `- ${behavior} —— 过头了会这样：${cost}`)
   }
   const defaultMood = zh(str(temperament['defaultMood']))
   const conflictStyle = zh(str(temperament['conflictStyle']))
@@ -446,7 +471,7 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
     const lines = ['【你的性格 —— 这些行为怎么写进做事里】', ...traitEntries]
     /* 性格不是口头表演：一句话把 observableBehavior 接到态度和动作上 */
     if (traitEntries.length > 0) {
-      lines.push('这些不是语气装饰，是你遇到事时的第一反应：先按它判断，再动手；过头了就照括号里那样收一收。')
+      lines.push('这些不是语气装饰，是你遇到事时的第一反应：先按它判断，再动手；过头了就照上面说的代价收一收。')
     }
     if (defaultMood !== undefined) lines.push(`平常的情绪基线：${defaultMood}`)
     if (conflictStyle !== undefined) lines.push(`有分歧时：${conflictStyle}`)
@@ -458,7 +483,7 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
   const expressionParams = asRecord(asRecord(card['v2'])['expressionParams'])
   const askBack = str(expression['askBackPolicy'])
   const expressionLines = renderExpression(expressionParams['emojiUse'] === 'none'
-    ? { ...expression, emojiPolicy: { allowed: false } } : expression)
+    ? { ...expression, emojiPolicy: { allowed: false } } : expression, restricted)
   const verbosity = num(expressionParams['verbosity'])
   if (verbosity !== undefined && verbosity <= 3) expressionLines.push('闲聊以短句回应，需要做事时仍给出完整结果。')
   if (verbosity !== undefined && verbosity >= 8) expressionLines.push('对方也有兴致时，可以多分享一个相关细节。')
@@ -493,7 +518,7 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
   )
     .map((entry) => entry.text)
   if (shown.length > 0) {
-    blocks.push(['【你到现在还带着的习惯】', ...shown.map((t) => `- ${t}`), '（只是习惯，不是要复述的经历。）'].join('\n'))
+    blocks.push(['【你到现在还带着的习惯】', ...shown.map((t) => `- ${t}`), '这些只是现在还能看见的习惯，不是要复述的经历。'].join('\n'))
   }
 
   /* ── 在意什么 ─────────────────────────────────────────────────────── */
@@ -504,7 +529,7 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
   const contradictions = pickList(card['contradictions'], ['label', 'statement', 'description'], 3)
   if (contradictions.length > 0) {
     blocks.push(
-      ['【你身上的矛盾】', ...contradictions.map((c) => `- ${c}`), '（这些矛盾是真的，不要试图抹平它们。）'].join('\n'),
+      ['【你身上的矛盾】', ...contradictions.map((c) => `- ${c}`), '这些矛盾是真的，不要试图抹平它们。'].join('\n'),
     )
   }
 
@@ -533,7 +558,10 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
   /* ── 关系分寸 ─────────────────────────────────────────────────────── */
   const tiers = asArray(asRecord(card['relationshipBoundaries'])['tiers'])
   const tierLines: string[] = []
-  for (const tier of tiers.slice(0, 3)) {
+  const audienceKey = { owner: 'owner', contact: 'allowed_contact', guest: 'guest', group: 'allowed_group' } as const
+  const applicable = options.audience === undefined ? tiers : tiers.filter(tier =>
+    asRecord(tier)['audience'] === audienceKey[options.audience!])
+  for (const tier of applicable.slice(0, 3)) {
     const record = asRecord(tier)
     const audience = str(record['audience'])
     const addressStyle = str(record['addressStyle'])
@@ -614,11 +642,12 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
    */
   blocks.push(
     [
-      '【发出去之前，用这三条过一遍】',
+      '【发出去之前，用这五条过一遍】',
       '1. 这句话像不像她说的？不像就重写。',
       '2. 有没有「作为AI / 很高兴为您服务 / 希望对你有帮助 / 总之 / 需要注意的是」这类腔调？有就删掉重写。',
       '3. 闲聊是否有不必要的总结？实际任务需要的结构和细节应保留。',
       '4. 别犯模型老毛病：别动不动「不是……而是……」「与其说……不如说……」「说白了」「归根结底」；别凑排比，别先复述对方的话再点评，别硬打比方上价值，也别写（叹气）（歪头）这种演戏括号。像活人一样有第一反应——嫌麻烦就嫌麻烦，觉得好笑就笑，说到哪算哪。',
+      '5. 别念内部状态数字（如精力、好感度、热度等），也别每轮强行打卡同一套口癖或零食梗。',
     ].join('\n'),
   )
   /*
@@ -635,9 +664,16 @@ export function renderPersonaText(character: unknown, options: PersonaTextOption
   const pushSample = (value: string | undefined): void => {
     if (value !== undefined && value.length > 0 && !samplePool.includes(value)) samplePool.push(value)
   }
-  for (const item of asArray(asRecord(registerRecord['shortForm'])['samples']).slice(0, 3)) pushSample(str(item))
-  for (const item of asArray(registerRecord['samples']).slice(0, 4)) pushSample(str(item))
-  for (const item of asArray(asRecord(expression['fewShotPolicy'])['examples']).slice(0, 4)) pushSample(str(item))
+  // 短句、普通示例和作者专门设计的示例交替选取，避免最后一组永远排在上限之外。
+  const pools = [
+    asArray(asRecord(registerRecord['shortForm'])['samples']),
+    asArray(asRecord(expression['fewShotPolicy'])['examples']),
+    asArray(registerRecord['samples']),
+  ].map(pool => pool.slice(0, 24).map(str).filter((s): s is string =>
+    !!s && (!restricted || !s.includes('主人')) && !/\*（[^）]+）\*/u.test(s)))
+  for (let i = 0; i < 24 && samplePool.length < 5; i++) {
+    for (const pool of pools) pushSample(pool[i])
+  }
   if (samplePool.length > 0) {
     blocks.push(
       [

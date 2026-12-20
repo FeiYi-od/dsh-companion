@@ -460,7 +460,7 @@ export function DiaryPage(): JSX.Element {
               label="搜索日记"
               value={query}
               onChange={setQuery}
-              placeholder="搜日期或天气…"
+              placeholder="日期、天气或第几天…"
               empty={query.trim().length > 0 && filteredDates.length === 0}
             />
           </div>
@@ -485,14 +485,14 @@ export function DiaryPage(): JSX.Element {
             {/* 空态插图（Gemini 3.8 Flash 生成）：一叠空白旧日记纸 */}
             <div className="dshc-diary__empty-art" role="img" aria-label="一叠空白的旧日记纸" />
             <Notice kind="info" variant="inline" title="还没有日记">
-              今天有生活记录时，也可以点「写今天的」生成一篇。
+              今天有生活记录时即可生成日记。
             </Notice>
           </div>
         ) : null}
 
         {!loading && model !== undefined && model.dates.length > 0 && filteredDates.length === 0 ? (
           <Notice kind="info" variant="inline">
-            没有匹配「{query}」的日记 —— 试试日期（2026-12）、天气（雨）或「第37天」。
+            没有匹配「{query}」的日记。
           </Notice>
         ) : null}
 
@@ -662,9 +662,7 @@ export function DiaryPage(): JSX.Element {
           {/* ── 右：抽出来的那一页 ─────────────────────────────────────────── */}
           <div className="dshc-diary__sheet">
             {selected === undefined || selectedParts === undefined ? (
-              <p className="dshc-diary__sheet-empty">
-                {displayMode === 'calendar' ? '点日历上的某一天来读' : '左边挑一篇'}
-              </p>
+              <p className="dshc-diary__sheet-empty">尚未选择日记</p>
             ) : (
               <div className="dshc-diary__sheet-in dshc-anim-lift" key={selected}>
                 {/* 抬头：完整日期 + 星期胶囊 + 右侧「第 N 天」纪念章 */}

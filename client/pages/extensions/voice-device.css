@@ -1,0 +1,75 @@
+.dshc-root .dshc-voice-device,
+.dshc-root .dshc-device-bundle,
+.dshc-root .dshc-device-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 10px;
+}
+.dshc-root .dshc-voice-device {
+  color: var(--dshc-fg-1);
+  padding: clamp(14px, 2.2cqi, 24px);
+  font-size: .91rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.dshc-root .dshc-voice-device h2 {
+  margin: 0;
+  font-size: 1.12rem;
+  line-height: 1.55;
+}
+.dshc-root .dshc-voice-card > .dshc-voice-device {
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--lg-border-strong);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.dshc-root .dshc-voice-card > .dshc-voice-device h2 {font-size: .96rem}
+.dshc-root .dshc-voice-device :is(small, p, dt, .dshc-device-bundle span) {
+  color: var(--dshc-fg-2);
+  font-size: .86rem;
+  line-height: 1.6;
+  margin: 0;
+}
+.dshc-root .dshc-voice-device [role=alert] {
+  color: color-mix(in srgb, var(--pv2-pg-danger-ink) 68%, var(--dshc-fg-1));
+}
+.dshc-root .dshc-device-actions,
+.dshc-root .dshc-device-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.dshc-root .dshc-device-row {justify-content: space-between}
+.dshc-root .dshc-voice-device .dshc-btn {
+  white-space: normal;
+  max-width: 100%;
+  min-width: 0;
+}
+.dshc-root .dshc-device-stats,
+.dshc-root .dshc-device-bundle {
+  background: var(--lg-surface-3);
+  box-shadow: var(--lg-specular);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-r-lg);
+  padding: 14px;
+}
+.dshc-root .dshc-device-stats {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 12px;
+}
+.dshc-root .dshc-device-stats dd {margin: 4px 0 0; font-weight: 600}
+.dshc-root .dshc-device-bundle strong {color: var(--dshc-fg-link)}
+.dshc-root .dshc-device-progress progress {
+  width: 100%;
+  height: 12px;
+  accent-color: var(--dshc-fg-link);
+}

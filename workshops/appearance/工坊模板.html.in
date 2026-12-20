@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Q 版大肥鱼 · 形象工坊</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;color:#182d53;background:radial-gradient(ellipse at top left,#d7efff,transparent 50%),radial-gradient(ellipse at bottom right,#dbe1ff,transparent 45%),#f4f7fe;min-height:100vh}main{max-width:1230px;margin:auto;padding:22px 30px 36px}
+header,.line,.tabs,.tools,.source,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,.line,.source{justify-content:space-between}header{padding:2px 0 23px}header strong{font-size:20px}header svg{vertical-align:middle;margin-right:12px}
+h1,h2,p{margin:0}h1{font-size:25px;letter-spacing:.02em}h2{font-size:17px}p,small,.source{font-size:13px;color:#54678b}a{color:#305aa6;text-decoration:none}a:hover{text-decoration:underline}
+.grid{display:grid;grid-template-columns:minmax(0,1.48fr) minmax(325px,1fr);gap:18px;align-items:start}
+article,section{padding:21px 23px;border:1px solid #fff;border-radius:24px;background:#ffffffdc;box-shadow:0 9px 30px #2843840c,0 1px 2px #35528213}section+section{margin-top:16px}
+button,select,input,textarea{font:inherit;color:inherit}button,select,.link{border:1px solid #d5e1f7;background:#fff;border-radius:12px;padding:8px 13px;font-size:14px;cursor:pointer;transition:background .14s}button:hover,.link:hover{background:#eef5ff;text-decoration:none}button:focus-visible,a:focus-visible{outline:3px solid #7eabef;outline-offset:2px}
+.solid,[aria-pressed=true]{color:white;background:#375dc0;border-color:#375dc0;box-shadow:0 4px 10px #2449a025}.solid:hover,[aria-pressed=true]:hover{background:#294d9e}
+.tools{margin-top:14px}.tabs{gap:5px;margin:14px 0}.tabs button{border:0;padding:6px 12px}.tabs button:not([aria-pressed=true]){background:transparent;color:#445b82}.tabs button:hover{box-shadow:inset 0 0 0 1px #739dea}
+.stage{position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;background:white;border:1px solid #e4ecfa;border-radius:18px;height:clamp(340px,51vh,584px);padding:15px}
+.stage img{object-fit:contain;max-width:100%;height:100%}.stage svg{width:100%;height:100%}.caption{display:flex;justify-content:space-between;gap:10px;align-items:center;color:#506387;font-size:13px;margin:10px 0}
+#cards{display:grid;gap:9px;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));max-height:238px;overflow:auto;padding:3px}
+.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:13px;padding:7px 3px;border-radius:14px}
+.tile[aria-pressed=true]{color:#214ba9;box-shadow:inset 0 0 0 1px #5377ce;background:#edf4ff}.tile img,.tile svg{width:100%;height:71px;object-fit:contain}
+.subtitle{margin-top:6px} #tray{display:flex;gap:8px;overflow:auto;margin:14px 0 5px;padding:2px}
+.ref{width:91px;flex:none;padding:6px;border-radius:12px;background:white;border:1px solid #d5e1f7;text-align:center;font-size:12px}.ref:first-child{background:#edf4ff;color:#2857b7;border-color:#7496eb}.ref img{display:block;width:100%;height:63px;object-fit:contain;cursor:pointer;border-radius:7px}.ref button{font-size:12px;padding:2px 6px;margin:4px 1px;border-radius:7px}
+textarea,input[type=text]{border:1px solid #d5e1f7;padding:10px 12px;border-radius:12px;display:block;background:#f8fbff;width:100%;font-size:14px;resize:vertical}label{display:block;font-weight:600;font-size:13px;color:#536991;margin:12px 0 5px}
+summary{font-size:14px;cursor:pointer;color:#305aa6}details{margin-top:12px}#prompt{margin-top:8px}footer{margin-top:20px;padding:0 4px}.source{gap:8px 18px}.source nav{gap:13px}
+#flash{position:fixed;z-index:9;bottom:18px;left:50%;transform:translateX(-50%);color:white;background:#122854ed;border-radius:12px;padding:10px 18px;max-width:88vw;width:max-content}
+button[disabled]{opacity:.5;cursor:default}.note{padding:10px 12px;font-size:12px;border-radius:11px;color:#465d89;margin-top:13px;background:#edf4fe}
+@media(max-width:860px){.grid{grid-template-columns:minmax(0,1fr)}main{padding:16px}article,section{padding:15px}header{gap:14px}.tabs{gap:2px}.tabs button{padding:6px 8px}.stage{height:380px}.caption{font-size:12px}#cards{grid-template-columns:repeat(4,minmax(0,1fr))}.line{gap:6px}h1{font-size:22px}nav{gap:5px}.tile img,.tile svg{height:58px}}
+.ref{width:102px}.ref button{line-height:1.45}.ref>button:not(:first-child){width:26px;padding:4px 0}aside{min-width:0}
+</style>
+<main>
+<header><strong><svg width="39" height="39" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="13" fill="#375dc0"/><path fill="white" d="M8 20q6-9 15-1 4 3 5-1-3-1-3-5 5 0 6 3 1-3 5-2-1 4-5 6Q27 30 17 28q-6-1-9-8"/><circle cx="14" cy="21" r="1.2" fill="#375dc0"/><path d="M17 15l-2-4m5 4 2-3" stroke="white" stroke-width="1.5" stroke-linecap="round"/></svg>形象工坊</strong>
+<nav><button id="load">导入方案</button><button id="export" class="solid">保存方案</button></nav>
+</header>
+<div class="grid">
+<article>
+<div class="line"><h1>Q 版大肥鱼</h1><a id="origin" target="_blank" rel="noreferrer">查看原站 ↗</a></div>
+<p>DeepSeek · 角色参考库</p>
+<div class="tabs" id="groups"></div>
+<div class="stage" id="stage"></div>
+<div class="caption"><span id="by"></span><a id="original" download>下载原图 ↓</a></div>
+<div id="cards"></div>
+<div class="tools"><button id="use" class="solid">设为主参考</button><button id="attach">加入参考</button><button id="reset">恢复原设</button></div>
+</article>
+<aside>
+<section>
+<div class="line"><h2>参考图</h2><button id="choose">＋ 导入图片</button></div>
+<p class="subtitle">第一张是主参考。可选 PNG、JPEG、WebP，最多 8 张。</p>
+<div id="tray"></div>
+<p>点击缩略图查看，使用箭头调整顺序。图片仅保留在本机，关闭前请保存方案。</p>
+</section>
+<section>
+<div class="line"><h2>生成角色素材</h2><select id="seed" aria-label="工作流种子"><option value="42">种子 42</option><option value="777">种子 777</option><option value="20260929">种子 20260929</option></select></div>
+<label for="action">动作与表情</label>
+<textarea id="action" rows="2" maxlength="2000">正面全身，自然站立，微笑挥手。完整保留头顶呆毛、鲸鳍和鲸尾，四周留白。</textarea>
+<details><summary>查看与调整形象描述</summary><textarea id="prompt" rows="6" maxlength="5500" aria-label="形象描述"></textarea></details>
+<div class="tools"><button class="solid" id="job">导出 ComfyUI 任务</button><button id="copy">复制生图提示词</button></div>
+<p class="note">原站 ComfyUI 任务只读取文字。使用支持多图的模型时，请复制提示词并按顺序附图，第一张优先。更换角色后请同步调整形象描述。</p>
+<details><summary>使用本机、局域网或网页生成</summary>
+<p class="subtitle">在已装好对应模型的 ComfyUI 中载入下载的 API 格式 JSON 后执行。生成结果可通过「导入图片」加回参考库。</p>
+<div class="tools"><a id="wf" class="link" target="_blank" rel="noreferrer">模型与节点清单 ↗</a><a class="link" target="_blank" rel="noreferrer" href="https://gemini.google.com/">Gemini ↗</a><a class="link" target="_blank" rel="noreferrer" href="https://chatgpt.com/">ChatGPT ↗</a></div>
+<p class="subtitle">网页模式由你在所选服务内粘贴提示词、附图并确认发送。工坊不会上传图片或读取账号。</p></details>
+</section></aside>
+</div>
+<footer class="source"><nav><a id="treap" target="_blank" rel="noreferrer">原设图 · TreapGoGo</a><a id="extras" target="_blank" rel="noreferrer">补充图 · AATINF</a><a id="work" target="_blank" rel="noreferrer">工作流 · hyq13886640</a><a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">原站提示词 · CC BY-SA 4.0</a></nav><small>本地参考 · 静态素材</small></footer>
+</main>
+<input id="files" hidden type="file" accept="image/jpeg,image/webp,image/png" multiple>
+<input id="config" hidden type="file" accept=".json">
+<div id="flash" hidden role="status"></div>
+<script>
+const {pack,images,workflows}=/*__RESOURCE__*/null
+const $=id=>document.getElementById(id)
+const node=(tag,label)=>{const n=document.createElement(tag); if(label!=null)n.textContent=label;return n}
+const btn=(label,onclick)=>{const b=node('button',label);b.type='button';b.onclick=onclick;return b}
+let timer
+function flash(msg){$('flash').textContent=msg;$('flash').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('flash').hidden=true,3700)}
+for(const [id,key] of Object.entries({origin:'site',treap:'source',extras:'extras',work:'workflow',wf:'workflow'}))$(id).href=pack.refs[key]
+let current=pack.sets[0],refs=[{asset:'sheet'}],group=pack.sets[0].group
+const src=item=>item.data||images[item.asset]
+function display(item){
+ const source=src(item)
+ if(item.rect){
+  const create=tag=>document.createElementNS('http://www.w3.org/2000/svg',tag)
+  const svg=create('svg'),img=create('image')
+  svg.setAttribute('viewBox',item.rect.join(' '));svg.setAttribute('overflow','hidden')
+  svg.setAttribute('role','img');svg.setAttribute('aria-label',item.name)
+  img.setAttribute('width',pack.sheetSize[0]);img.setAttribute('height',pack.sheetSize[1]);img.setAttribute('href',source)
+  const [x,y,w,h]=item.rect
+  const mask=create('svg')
+  for(const [key,v] of Object.entries({x,y,width:w,height:h,viewBox:item.rect.join(' '),overflow:'hidden'}))mask.setAttribute(key,v)
+  mask.append(img);svg.append(mask)
+  return svg
+ }
+ const img=node('img');img.src=source;img.alt=item.name||'参考图';return img
+}
+function select(item){
+ current=item
+ $('stage').replaceChildren(display(item))
+ $('by').textContent=(item.data?'本机导入':item.asset==='sheet'?'TreapGoGo 原图':'AATINF 社区补充')+' · '+item.name
+ $('original').href=src(item)
+ $('original').download=item.data?'我的参考.'+item.data.slice(11,item.data.indexOf(';')):pack.assets[item.asset].file.split('/').pop()
+ document.querySelectorAll('#cards button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===item.id)))
+}
+function tab(g){
+ group=g
+ const filtered=pack.sets.filter(item=>item.group===g)
+ $('groups').replaceChildren(...[...new Set(pack.sets.map(x=>x.group))].map(name=>{
+  const b=btn(name,()=>tab(name));b.setAttribute('aria-pressed',String(name===group));return b
+ }))
+ $('cards').replaceChildren(...filtered.map(item=>{
+  const b=btn(item.name,()=>select(item));b.className='tile';b.dataset.id=item.id;b.prepend(display(item));return b
+ }))
+ $('cards').scrollTop=0; select(filtered[0])
+}
+function tray(){
+ $('tray').replaceChildren(...refs.map((item,i)=>{
+  const box=node('div');box.className='ref'
+  const view=btn('',()=>item.asset==='sheet'?tab('主视图'):select({...item,name:item.name||'参考 '+(i+1)}))
+  view.setAttribute('aria-label','查看参考 '+(i+1));view.style.cssText='border:0;background:none;padding:0;width:100%'
+  view.append(display(item));box.append(view,node('div',i===0?'主参考':'参考 '+(i+1)))
+  function move(step){const j=i+step;[refs[i],refs[j]]=[refs[j],refs[i]];tray()}
+  for(const [label,fn,disabled,desc] of [['←',()=>move(-1),i===0,'前移'],['→',()=>move(1),i===refs.length-1,'后移'],['×',()=>{refs.splice(i,1);tray()},refs.length===1,'移除']]){
+   const b=btn(label,fn);b.disabled=disabled;b.setAttribute('aria-label',desc+'参考 '+(i+1));box.append(b)
+  }
+  return box
+ }))
+}
+function add(item,first){
+ const hit=refs.findIndex(x=>src(x)===src(item))
+ if(hit!==-1&&!first){flash('这张图已在参考列表中，顺序未变');return false}
+ if(hit===-1&&refs.length>=8){flash('已达到 8 张上限，请先移除一张');return false}
+ if(hit!==-1)refs.splice(hit,1)
+ const clean=item.data?{data:item.data,name:item.name}:{asset:item.asset}
+ if(first)refs.unshift(clean);else refs.push(clean)
+ tray();return true
+}
+$('use').onclick=()=>{if(add(current,true))flash(refs[0].asset==='sheet'?'已采用完整原设图，保留三视图和细节':'已设为第一张参考图')}
+$('attach').onclick=()=>add(current,false)
+$('reset').onclick=()=>{if(!add({asset:'sheet'},true))return;tab('主视图');$('prompt').value=workflows[42][4].inputs.prompt;flash('已恢复原设图和形象描述，其他参考图已保留')}
+$('choose').onclick=()=>$('files').click()
+const dataURL=f=>new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(r.result);r.onerror=reject;r.readAsDataURL(f)})
+async function safeImage(data){
+ if(typeof data!=='string'||data.length>12*1024*1024||!/^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(data))throw Error()
+ const img=new Image();img.src=data;await img.decode()
+ if(!img.width||img.width*img.height>24000000)throw Error()
+}
+$('files').onchange=async e=>{
+ const files=[...e.target.files];e.target.value=''
+ if(files.length+refs.length>8){flash('参考图总数不能超过 8 张');return}
+ try{
+ const next=[]
+ for(const f of files){
+  if(f.size>8*1024*1024)throw Error()
+  const data=await dataURL(f);await safeImage(data);next.push({name:f.name.slice(0,90),data})
+ }
+ for(const item of next)add(item,false)
+ if(next.length){select(next[0]);flash('已导入，可点「设为主参考」')}
+ }catch{flash('请使用可解码、每张不超过 8 MiB 的 PNG、JPEG 或 WebP')}
+}
+function save(file,data){
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+ const a=node('a');a.href=url;a.download=file;a.click();setTimeout(()=>URL.revokeObjectURL(url),5000)
+}
+$('export').onclick=()=>save('大肥鱼-形象方案.json',{schema:'companion.design.v1',seed:Number($('seed').value),refs,action:$('action').value,prompt:$('prompt').value})
+$('load').onclick=()=>$('config').click()
+$('config').onchange=async e=>{
+ const f=e.target.files[0];e.target.value='';if(!f)return
+ try{
+  if(f.size>96*1024*1024)throw Error()
+  const obj=JSON.parse(await f.text())
+  if(obj.schema!=='companion.design.v1'||![42,777,20260929].includes(obj.seed)||!Array.isArray(obj.refs)||!obj.refs.length||obj.refs.length>8||typeof obj.prompt!=='string'||typeof obj.action!=='string')throw Error()
+  const next=[]
+  for(const ref of obj.refs){
+   if(typeof ref.asset==='string'&&Object.hasOwn(images,ref.asset))next.push({asset:ref.asset})
+   else{await safeImage(ref.data);next.push({data:ref.data,name:String(ref.name||'导入参考').slice(0,90)})}
+  }
+  refs=next;$('prompt').value=obj.prompt.slice(0,5500);$('action').value=obj.action.slice(0,2000);$('seed').value=obj.seed
+  tray();if(refs[0].asset==='sheet')tab('主视图');else select({...refs[0],name:refs[0].name||'主参考'})
+  flash('方案已恢复')
+ }catch{flash('无法读取此文件，原方案已保留')}
+}
+const task=()=>[$('prompt').value.trim(),$('action').value.trim()].join('\n')
+$('copy').onclick=async()=>{
+ const text='以第一张参考图为主，优先保持角色五官、体型、发型和标志性服装细节。其余参考图只补充动作或神态。\n'+task()
+ try{await navigator.clipboard.writeText(text);flash('已复制，请按参考顺序附图')}catch{window.prompt('请手动复制提示词',text)}
+}
+$('job').onclick=()=>{
+ const seed=$('seed').value
+ const wf=JSON.parse(JSON.stringify(workflows[seed]))
+ wf[4].inputs.prompt=task();wf[9].inputs.filename_prefix='dafeiyu_chibi_'+seed
+ save('大肥鱼-ComfyUI-'+seed+'.json',wf)
+ flash('已导出文生图任务，未发送图片')
+}
+$('prompt').value=workflows[42][4].inputs.prompt;tab('主视图');tray()
+</script></html>

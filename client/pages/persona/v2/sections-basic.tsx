@@ -15,6 +15,7 @@
 import { type JSX } from 'react'
 
 import { Button, CardList, Input, Progress, Slider } from '../../../design-system/components/index.ts'
+import { GuideDetail } from '../../../components/PageGuide.tsx'
 import type { PersonaV2 } from '../../../api/persona.ts'
 import { Group, LineField, NumberField, Pair, SelectField as Sel, TagEditor, ChipRow } from './fields.tsx'
 import { BigFiveRadar } from './BigFiveRadar.tsx'
@@ -58,7 +59,8 @@ export function BiologySection({
   readonly onIdentityChange: (next: Partial<{ fullName: string; shortName: string; age: number | undefined; birthday: string; selfDescription: string }>) => void
 }): JSX.Element {
   return (
-    <Group purpose="这些是硬性事实：作息决定日程的时间框，体能上限决定多久必须休息，特殊限制是绝对不能违反的。">
+    <Group>
+      <GuideDetail title="档案与作息">别名影响她对不同称呼的反应，外貌特征会用于自述和第一印象。作息决定活跃时段，体能决定多久需要休息，日程必须遵守特殊限制。</GuideDetail>
       <Pair>
         <LineField
           label="姓名"
@@ -68,7 +70,6 @@ export function BiologySection({
         />
         <LineField
           label="简称"
-          hint="日常自称/别人当面叫她"
           value={identity.shortName}
           disabled={disabled}
           onChange={(next) => onIdentityChange({ shortName: next })}
@@ -78,7 +79,7 @@ export function BiologySection({
       <Pair>
         <NumberField
           label="年龄"
-          hint="填了完整生日就不用填这个"
+          hint="填写完整生日后可留空"
           value={identity.age}
           min={0}
           max={150}
@@ -90,7 +91,7 @@ export function BiologySection({
           label="生日"
           hint="MM-DD 或 YYYY-MM-DD"
           value={identity.birthday}
-          placeholder="1990-01-01"
+          placeholder="11-19"
           disabled={disabled}
           onChange={(next) => onIdentityChange({ birthday: next })}
         />
@@ -103,9 +104,6 @@ export function BiologySection({
         <span className="dshc-kv__key" style={{ fontSize: 'var(--dshc-fs-12)' }}>
           别名（谁这么叫她）
         </span>
-        <p className="dshc-read__meta" style={{ margin: 0, fontSize: 'var(--dshc-fs-11)' }}>
-          同一个她，同事叫法、家里人叫法、她自己签名都不一样。这些会影响她收到消息时的反应。
-        </p>
         {value.aliases.length === 0 ? (
           <p className="dshc-read__meta" style={{ margin: 0 }}>
             还没有别名。
@@ -185,7 +183,6 @@ export function BiologySection({
 
       <TagEditor
         label="外貌特征标签"
-        hint="会出现在她的自我描述和别人的第一印象里"
         values={value.appearance.tags}
         placeholder="例如：手上有细小的旧疤"
         disabled={disabled}
@@ -196,7 +193,6 @@ export function BiologySection({
 
       <Sel
         label="作息类型"
-        hint="日程生成器按它决定她的活跃时段"
         value={value.rhythm.chronotype}
         options={CHRONOTYPE_OPTIONS}
         disabled={disabled}
@@ -208,7 +204,6 @@ export function BiologySection({
         value={value.rhythm.stamina}
         unit="%"
         poles={{ low: '久一点就累', high: '很能扛' }}
-        hint="决定连续活动多久必须安排休息"
         disabled={disabled}
         onChange={(next) => onChange({ rhythm: { ...value.rhythm, stamina: next } })}
       />
@@ -405,7 +400,8 @@ export function PsychologySection({
   }
 
   return (
-    <Group purpose="这五项不是标签，是日程生成器的输入：开放性决定她愿不愿意去新地方，尽责性决定守不守时，外倾性决定空闲时找不找人，宜人性决定吵架时让不让，神经质决定天气对她的影响。">
+    <Group>
+      <GuideDetail title="性格与行为">MBTI 预设会联动五项数值，微调后会重新推算类型。开放性影响探索意愿，尽责性影响守时和计划，外倾性影响社交，宜人性影响共情，神经质影响情绪对环境变化的敏感度。网感影响她对网络用语的理解。</GuideDetail>
       {/*
         * MBTI 占整行（16 个 chip）。
         *
@@ -414,7 +410,7 @@ export function PsychologySection({
         */}
       <div className="dshc-stack" style={{ gap: 4 }}>
         <span className="dshc-kv__key" style={{ fontSize: 'var(--dshc-fs-12)' }}>
-          MBTI（点一下套用预设）
+          MBTI 预设
         </span>
         {/*
           * 显示的是**由滑杆推出来的型**，不是存的那个 —— 以滑杆为准。
@@ -437,8 +433,6 @@ export function PsychologySection({
         <p className="dshc-read__meta" style={{ margin: 0, fontSize: 'var(--dshc-fs-11)' }}>
           当前推算：<strong>{derivedMbti}</strong>
           {drifted ? `（已微调，偏离 ${String(drift)} 个点）` : ''}
-          {' · '}
-          改滑杆会改变推算结果
         </p>
       </div>
 
@@ -466,7 +460,6 @@ export function PsychologySection({
           value={value.expressionParams.internetSavviness}
           unit="%"
           poles={{ low: '不看网络', high: '什么梗都懂' }}
-          hint="决定她听得懂多少网络说法。低网感遇到新梗会真问，不会装懂"
           disabled={disabled}
           onChange={(next) =>
             onChange({ expressionParams: { ...value.expressionParams, internetSavviness: next } })
@@ -531,7 +524,6 @@ export function PsychologySection({
           */}
         <div className="dshc-pv2-bigfive__chart">
           <BigFiveRadar five={five} />
-          <p className="dshc-pv2-bigfive__caption">形状看倾向，右边的滑杆改数值</p>
         </div>
 
         <div className="dshc-stack" style={{ gap: 10 }}>
@@ -540,7 +532,6 @@ export function PsychologySection({
           value={five.openness}
           unit="%"
           poles={{ low: '守旧恋旧', high: '猎奇探索' }}
-          hint="决定她去新地点的概率"
           disabled={disabled}
           onChange={(next) => setFive({ openness: next })}
         />
@@ -549,7 +540,6 @@ export function PsychologySection({
           value={five.conscientiousness}
           unit="%"
           poles={{ low: '随性散漫', high: '严谨自律' }}
-          hint="决定日程的守时度与计划性"
           disabled={disabled}
           onChange={(next) => setFive({ conscientiousness: next })}
         />
@@ -558,7 +548,6 @@ export function PsychologySection({
           value={five.extraversion}
           unit="%"
           poles={{ low: '独处充能', high: '社交狂热' }}
-          hint="决定空闲时宅家还是找 NPC"
           disabled={disabled}
           onChange={(next) => setFive({ extraversion: next })}
         />
@@ -567,7 +556,6 @@ export function PsychologySection({
           value={five.agreeableness}
           unit="%"
           poles={{ low: '冷硬自我', high: '温和共情' }}
-          hint="决定聊天时的顺从度与安慰能力"
           disabled={disabled}
           onChange={(next) => setFive({ agreeableness: next })}
         />
@@ -576,7 +564,6 @@ export function PsychologySection({
           value={five.neuroticism}
           unit="%"
           poles={{ low: '情绪稳定', high: '敏感多思' }}
-          hint="决定受天气/环境影响产生情绪波动的概率"
           disabled={disabled}
           onChange={(next) => setFive({ neuroticism: next })}
         />
@@ -652,7 +639,8 @@ export function IdentitySection({
   }
 
   return (
-    <Group purpose="一个身份就是一条时间占用规则：日程生成器靠它知道哪些时段她一定在忙。熟练度会随着她真的上过班而涨。">
+    <Group>
+      <GuideDetail title="身份与日程">身份占用固定时段，熟练度随完成的班次增长。生命周期触发器可在指定日期或达到一定熟练度时升级或结束身份，例如到毕业日期后转为已毕业。</GuideDetail>
       <CardList
         label="身份与职业"
         items={value.identities}
@@ -692,7 +680,7 @@ export function IdentitySection({
               <LineField
                 label="头衔"
                 value={slot.title}
-                placeholder="软件工程师"
+                placeholder="纸质文物修复师"
                 disabled={disabled}
                 onChange={(next) => patchSlot(index, { title: next })}
               />
@@ -708,7 +696,7 @@ export function IdentitySection({
               <LineField
                 label="所属机构"
                 value={slot.organization}
-                placeholder="示例单位"
+                placeholder="水乡市博物馆"
                 disabled={disabled}
                 onChange={(next) => patchSlot(index, { organization: next })}
               />
@@ -746,7 +734,6 @@ export function IdentitySection({
               label="资历 / 熟练度"
               value={slot.seniority}
               tone="success"
-              note="随实际完成的班次增长"
             />
 
             <div className="dshc-pv2-sep" />
@@ -804,9 +791,6 @@ export function IdentitySection({
               <span className="dshc-kv__key" style={{ fontSize: 'var(--dshc-fs-12)' }}>
                 生命周期触发器
               </span>
-              <p className="dshc-read__meta" style={{ margin: 0, fontSize: 'var(--dshc-fs-11)' }}>
-                满足条件时自动升级或结束这个身份。例如「日期到 2027-06-30 → 变已毕业」。
-              </p>
               {slot.transitions.map((transition, tIndex) => (
                 <div key={`${slot.slotId}-t-${String(tIndex)}`} className="dshc-row" style={{ gap: 6 }}>
                   <select

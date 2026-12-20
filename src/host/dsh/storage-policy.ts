@@ -4,8 +4,8 @@
  * 管理自定义下载区（`downloadDir`）、Agent 自主工作区（`workDir`）、GB 级空间配额、
  * 表情包双端同步开关与 Emoji 克制策略档位。
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { EMOJI_POLICIES, type EmojiPolicy } from '../../contracts/native-sticker.ts'
 import type { WorkspaceStoragePolicy } from '../../contracts/workspace-storage.ts'
 
@@ -267,6 +267,20 @@ export function createStoragePolicyStore(dataDir: string): StoragePolicyStore {
       emojiPolicy: patch.emojiPolicy ?? current.emojiPolicy,
     }
 
+    // Validate the proposed roots before committing. A failed move must leave
+    // the working policy intact and must not expose the archive via download.
+    try {
+      for (const dir of [nextDownloadDir, nextWorkDir]) {
+        mkdirSync(dir, { recursive: true })
+        if (!lstatSync(dir).isDirectory()) return { ok: false, reason: '请选择普通目录' }
+        accessSync(dir, constants.R_OK | constants.W_OK | constants.X_OK)
+      }
+      const download = normalizeForCompare(realpathSync(nextDownloadDir)) + sep
+      const work = normalizeForCompare(realpathSync(nextWorkDir)) + sep
+      if (download.startsWith(work) || work.startsWith(download)) return { ok: false, reason: '下载区与工作区不能相互包含' }
+    } catch {
+      return { ok: false, reason: '目录无法创建或读写，原存储配置已保留' }
+    }
     writeJsonAtomic(policyPath, next)
     return { ok: true, policy: next }
   }

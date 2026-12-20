@@ -16,6 +16,7 @@ import {
 } from './star-galaxy.ts'
 import { MemoryViewerPicker, useMemoryViewer, type MemoryViewerSelection } from '../../components/MemoryViewerPicker.tsx'
 import { MemoryStatsBar, useMemoryStatsBarData } from '../../components/MemoryStatsBar.tsx'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { MEMORY_KIND_LABEL, MEMORY_STATUS_LABEL, memoryKindName, memoryStatusName } from '../../components/memory-labels.ts'
 import { RelatedKnowledge } from '../../components/RelatedKnowledge.tsx'
 
@@ -123,7 +124,7 @@ function StarDetails({ node, edgeCount, onClear, knowledgeApi, onOpenKnowledge, 
       onClick={e=>{if(e.target===e.currentTarget)onClear()}}>
     <Panel title="星体详情" variant="read">
       {node === undefined ? (
-        <p className="dshc-read__meta">点选星体或节点表中的记忆，查看来源和审核状态。</p>
+        <p className="dshc-read__meta">尚未选择记忆。</p>
       ) : (
         <div className="dshc-star-detail">
           <div className="dshc-star-detail__tags">
@@ -414,6 +415,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
           }}
           onClear={() => {setKind('');setStatus('');setSearch('');setOrbits(false);setTopicId(undefined)}}
         />
+        <GuideDetail title="星图读法与操作">颜色代表平台，浅紫表示多平台推断。星体越大，记忆越重要，亮度随置信度和距离变化。拖动旋转，双击回正，聚焦后用滚轮或双指捏合缩放。选择行星查看话题，选择卫星阅读记忆。</GuideDetail>
         {view==='star' && <div className="dshc-orbit-path">
           <button type="button" aria-pressed={!orbits} onClick={()=>{setOrbits(false);setKind('');setTopicId(undefined);setSelected(undefined)}}>银河系 · 当前范围</button>
           <span>›</span>
@@ -447,10 +449,6 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
                     aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight + - Home Escape"
                     onKeyDown={handleCanvasKey}
                   />
-                  <div className="dshc-starfield__guidance">
-                    <span className="dshc-starfield__desktop-help">拖动惯性旋转 · 双击回正 · 聚焦滚轮缩放 · 点击星体</span>
-                    <span className="dshc-starfield__touch-help">拖动惯性旋转 · 捏合缩放 · 轻点星体</span>
-                  </div>
                   <div className="dshc-starfield__styles" role="radiogroup" aria-label="星系样式">
                     {GALAXY_STYLES.map((item) => (
                       <button
@@ -469,7 +467,6 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
                   {hoverNode ? (
                     <div className="dshc-starfield__hud" aria-hidden="true">
                       <span className="dshc-starfield__hud-tag">{kindName(hoverNode.memoryKind)}</span>
-                      <span className="dshc-starfield__hud-label">点击查看详情</span>
                     </div>
                   ) : null}
                   <div className="dshc-starfield__controls" role="group" aria-label="星图视角">
@@ -532,8 +529,7 @@ export function MemoryGraphPage({ api, selection, knowledgeApi, onOpenKnowledge 
                 onOpenKnowledge={onOpenKnowledge}
               />:null}
               <details className="dshc-star-help">
-                <summary>星图与审核说明</summary>
-                <p>颜色标记平台，大小反映重要度，亮度受置信度与远近影响。多平台推断以浅紫显示。</p>
+                <summary>记忆审核与召回</summary>
                 <p>写入检查先拦截提示注入、提权和敏感信息。通过后，记忆按状态参与召回。</p>
                 <dl>
                   <dt>待审核</dt><dd>可参与召回，尚待确认。</dd>

@@ -1,0 +1,76 @@
+/* 在底图上方、昼夜光照和交互层下方。窗格自身裁切，不在住宅铺全屏遮罩。 */
+.dshc-root .dshc-map-weather {
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+}
+.dshc-root .dshc-weather-pane {
+  position:absolute;
+  overflow:hidden;
+  pointer-events:none;
+}
+.dshc-root .dshc-weather-pane::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:var(--weather-sky);
+  opacity:var(--weather-strength);
+}
+.dshc-root .dshc-map-weather[data-kind=sun] {
+  --weather-sky:radial-gradient(ellipse 78% 100% at 18% 0%,var(--atlas-wool),var(--atlas-sun) 22%,transparent 80%);
+  --weather-strength:.18;
+}
+.dshc-root .dshc-map-weather[data-kind=cloud] {
+  --weather-sky:linear-gradient(128deg,var(--atlas-label),var(--atlas-silver) 43%,var(--atlas-label) 77%,var(--atlas-silver));
+  --weather-strength:.17;
+}
+.dshc-root .dshc-map-weather[data-kind=fog] {
+  --weather-sky:radial-gradient(ellipse 85% 26% at 14% 48%,var(--atlas-white),transparent),
+    radial-gradient(ellipse 90% 29% at 88% 75%,var(--atlas-foam),transparent),
+    linear-gradient(var(--atlas-silver),transparent 80%);
+  --weather-strength:.39;
+}
+.dshc-root .dshc-map-weather[data-kind=rain] {
+  --weather-sky:linear-gradient(158deg,var(--atlas-eye),var(--atlas-label) 53%,var(--atlas-silver));
+  --weather-strength:.25;
+}
+.dshc-root .dshc-map-weather[data-kind=snow] {
+  --weather-sky:linear-gradient(175deg,var(--atlas-silver),var(--atlas-foam) 58%,var(--atlas-white));
+  --weather-strength:.17;
+}
+.dshc-root .dshc-map-weather[data-indoors=true] .dshc-weather-pane {
+  --weather-strength:.54;
+  border-radius:5%;
+}
+/* 一个纹理周期是底图的 180px，雨丝横移 36px。只平移已绘制的图层。 */
+.dshc-root .dshc-weather-pane > svg {
+  position:absolute;
+  left:0;
+  bottom:0;
+  width:calc(100% + 3.75cqi);
+  height:calc(100% + 18.75cqi);
+  pointer-events:none;
+  opacity:.74;
+}
+.dshc-root .dshc-map-weather[data-indoors=true] svg {opacity:.96}
+.dshc-root .dshc-map-weather[data-indoors=true][data-kind=snow] {
+  --weather-sky:linear-gradient(150deg,var(--atlas-label),var(--atlas-silver));
+}
+@media (prefers-reduced-motion:no-preference) {
+  .dshc-root .dshc-map-weather[data-active=true][data-kind=rain] svg {
+    animation:dshc-weather-rain .72s linear infinite;
+  }
+  .dshc-root .dshc-map-weather[data-active=true][data-kind=snow] svg {
+    animation:dshc-weather-snow 5.6s linear infinite;
+  }
+  .dshc-root .dshc-map-weather[data-active=true] .dshc-weather-pane:nth-child(even) > svg {animation-delay:-.38s}
+}
+@keyframes dshc-weather-rain {
+  to {transform:translate(-3.75cqi,18.75cqi)}
+}
+@keyframes dshc-weather-snow {
+  25% {transform:translate(-1.3cqi,4.6875cqi)}
+  50% {transform:translate(-1.8cqi,9.375cqi)}
+  75% {transform:translate(-.6cqi,14.0625cqi)}
+  to {transform:translateY(18.75cqi)}
+}

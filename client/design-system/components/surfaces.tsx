@@ -82,9 +82,9 @@ export function TopNav({ title, crumbs = [], actions, compact, glass = 2 }: TopN
             {crumbs.map((crumb, index) => (
               <span key={`${crumb.label}-${index}`}>
                 {crumb.onClick ? (
-                  <button type="button" className="dshc-btn--ghost dshc-btn--sm" onClick={crumb.onClick}>
+                  <Button variant="ghost" size="sm" onClick={crumb.onClick}>
                     {crumb.label}
-                  </button>
+                  </Button>
                 ) : (
                   crumb.label
                 )}

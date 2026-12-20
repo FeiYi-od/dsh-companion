@@ -16,6 +16,7 @@ import { compareVersions } from '../../../src/contracts/providers/version.ts'
 import { useEffect, useMemo, useState } from 'react'
 import { BilibiliPanel } from './BilibiliPanel.tsx'
 import { QqPanel } from './QqPanel.tsx'
+import { SocialPanel } from './SocialPanel.tsx'
 import { WechatPanel } from './WechatPanel.tsx'
 import { ChannelLogin, isScanPlatform, type ScanPlatform } from './ChannelLogin.tsx'
 import { TiebaPanel } from './TiebaPanel.tsx'
@@ -495,7 +496,7 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
          */
         <div className="dshc-empty dshc-empty--figure">
           <EmptyArt id="platforms" />
-          八个平台都还没接入：先点下面任意一张卡里的「扫码 / 连接」，接入成功后这里显示实时状态。
+          暂无已接入的平台。
         </div>
       ) : null}
       {login && transport ? <ChannelLogin platform={login} transport={transport}
@@ -654,6 +655,8 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
         */}
       {expanded !== null && PANEL_FOR.has(expanded) ? (
         <div className="dshc-bili-panel-host">
+          {transport&&(expanded==='qq'||expanded==='bilibili'||expanded==='wechat')?
+            <SocialPanel key={expanded} site={expanded} transport={transport}/>:null}
           {/*
             * 平台页可以同时挂着多个接入插件，但**一次只展开一个** ——
             * 两个面板同时挂着会让每个都在轮询自己的状态端点，
@@ -766,7 +769,7 @@ export function PlatformsPage({ transport }: PlatformsPageProps) {
                         {busy ? '安装中' : newer ? '有更新' : repair ? '待配置' : plugin.running ? '运行中' : plugin.installed ? '已安装' : '未接入'}
                       </span>
                     </div>
-                    <p className="dshc-plugin-card__desc">{plugin.description ?? '独立通道接入插件（遵循 DSH 通道协议 v1）。'}</p>
+                    {plugin.description ? <p className="dshc-plugin-card__desc">{plugin.description}</p> : null}
                     <div className="dshc-plugin-card__foot">
                       <span className="dshc-read__meta">
                         {plugin.version ? `v${plugin.version.replace(/^v/i, '')}` : '最新'}

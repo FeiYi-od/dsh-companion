@@ -58,18 +58,15 @@
 | S18–S19 | Apple HIG / Liquid Glass 文档 | 文档，不可复制 | 仅参考视觉层次与可访问性要求 |
 | S20 | `NattoCB/dsh-plugin-wechat-bridge` | 未知 | TODO(待核验)，只读过 `weixin-ids.js` 的 ID 分层 |
 
-## 3. 人设与素材资产
+## 3. 人设、工坊与素材
 
-**当前为空。** 首版人设必须是原创角色（§00.6），且以下分项尚未产生：
+`whale-default` 为社区二创的公开示例，具体来源见角色卡的 `provenance`。基础鲸鱼娘由上善无形创作，DeepSeek 女仆二次设计来自 ZipZipPipe，与官方无隶属或背书关系。第三方权利独立适用。
 
-| 资产类别 | 来源/作者 | 许可 | 状态 |
-|---|---|---|---|
-| 角色名称与人设文本 | 待定 | 待定 | TODO(待定)，M2 由人设负责人交付 |
-| 立绘 / 形象素材 | 待定 | 待定 | TODO(待定) |
-| 声音 / TTS 音色 | 待定 | 待定 | TODO(待定)，首版不做语音 |
-| 模型权重（若引入本地模型） | 待定 | 待定 | TODO(待定) |
-
-规则：外部角色卡导入必须走字段白名单与危险控制字段剥离（§07.6），不得导入工具授权或系统覆盖指令。
+- 形象工坊的来源和提示词署名见 [使用与来源](workshops/appearance/使用与来源.md)。网站代码的 MIT 声明不覆盖原设图或社区图。原图、派生动作图集、工作流及包含图像的生成物未随附。
+- [diwer/ai-biaoqingbao](https://github.com/diwer/ai-biaoqingbao) 由 ming 整理，声明可许可部分为 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)。两张参考网图权属待核，公开版未收录其 GIF 及去白底再编码版本。
+- 桌面群岛为项目绘制，另两张底图小屋和星海邻岛为本项目用 ImageGen 生成。其它未核清的图片、第三方梗索引、录音、模型权重与音色均不随包分发。请在下载、使用模型或合成声音前确认相应授权和用途。
+- 聊天语音解码使用 [silk-wasm 3.7.1](https://www.npmjs.com/package/silk-wasm)，请保留 [MIT 及底层 SILK SDK 声明](licenses/silk-wasm.txt)。FFmpeg 由本地环境提供。
+- 网页助手构建时随附 Playwright Core 的 LICENSE、NOTICE、第三方声明以及 React、React DOM 和 Scheduler 的许可证。模型助手的来源和许可见 [模型来源](workshops/dsh-models/模型来源.md)。
 
 ## 4. 协议端
 

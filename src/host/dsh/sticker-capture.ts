@@ -48,6 +48,8 @@
 
 import { createHash } from 'node:crypto'
 
+import { extractMedia } from '../../channels/onebot11/inbound.ts'
+import { detectImageMime, isSafePublicHttpUrl } from './sticker-downloader.ts'
 import type { StickerEmotion, StickerStore } from './sticker-store.ts'
 
 /** 收录结果。 */
@@ -57,23 +59,32 @@ export type CaptureOutcome =
 
 /** 从消息 raw 里抠出来的图片引用。 */
 export interface ImageRef {
-  /** 可下载的地址（`http(s)://` 或 NapCat 的本地路径）。 */
+  /** 仅从 HTTP(S) 地址下载，不读取消息里的本地路径。 */
   readonly url?: string
   readonly file?: string
   readonly sizeBytes?: number
+  readonly summary?: string
 }
 
 /**
- * 从 OneBot v11 的 `message` 数组里抠图片。
- *
- * 只认 `type === 'image'`；`mface`（商城表情）跳过 —— 那是腾讯的表情包，
- * 没有可下载的文件。
+ * 接受 OneBot 事件、段数组和 SnowLuma 的 CQ 字符串。mface 交给原生表情通道。
  */
 export function extractImages(raw: unknown): readonly ImageRef[] {
   if (typeof raw !== 'object' || raw === null) return []
   const record = raw as Record<string, unknown>
-  const message = record['message']
-  if (!Array.isArray(message)) return []
+  const message = Array.isArray(raw) ? raw : record['message']
+  if (!Array.isArray(message)) {
+    // CQ 文本可能由对话者拼出。复用入站解析器解码，只采纳 QQ 图片域名。
+    const images: ImageRef[] = []
+    for (const media of extractMedia({ message, raw_message: record['raw_message'] })) {
+      if (media.kind !== 'image' || !media.url) continue
+      const safe = isSafePublicHttpUrl(media.url)
+      if (safe.ok && !safe.url.port && /(?:^|\.)(?:qpic\.cn|qq\.com|gtimg\.cn)$/iu.test(safe.url.hostname)) {
+        images.push({ url: media.url })
+      }
+    }
+    return images
+  }
 
   const out: ImageRef[] = []
   for (const segment of message) {
@@ -84,16 +95,19 @@ export function extractImages(raw: unknown): readonly ImageRef[] {
     if (typeof data !== 'object' || data === null) continue
     const d = data as Record<string, unknown>
 
-    /* `url` 优先（能直接下），`file` 兜底（NapCat 有时给本地路径） */
-    const url = typeof d['url'] === 'string' && /^https?:\/\//.test(d['url']) ? d['url'] : undefined
+    const url = typeof d['url'] === 'string' && isSafePublicHttpUrl(d['url']).ok ? d['url'] : undefined
     const file = typeof d['file'] === 'string' ? d['file'] : undefined
-    const size = typeof d['file_size'] === 'number' ? d['file_size'] : undefined
+    const rawSize = d['file_size']
+    const size = typeof rawSize === 'number' ? rawSize :
+      typeof rawSize === 'string' && /^\d+$/u.test(rawSize) ? Number(rawSize) : undefined
+    const summary = typeof d['summary'] === 'string' ? d['summary'].trim().slice(0, 80) : ''
 
     if (url !== undefined || file !== undefined) {
       out.push({
         ...(url === undefined ? {} : { url }),
         ...(file === undefined ? {} : { file }),
         ...(size === undefined ? {} : { sizeBytes: size }),
+        ...(summary ? { summary } : {}),
       })
     }
   }
@@ -104,11 +118,11 @@ export function extractImages(raw: unknown): readonly ImageRef[] {
 const EMOTION_KEYWORDS: readonly (readonly [StickerEmotion, readonly string[]])[] = [
   ['love', ['爱你', '喜欢', '亲亲', '抱抱', '想你了', 'heart', 'love']],
   ['angry', ['生气', '气死', '烦', '滚', '讨厌', '怒', 'angry', 'mad']],
-  ['sad', ['难过', '哭', '呜呜', '伤心', '委屈', '泪', 'sad', 'cry']],
+  ['sad', ['不开心', '难过', '哭', '呜呜', '伤心', '委屈', '泪', 'sad', 'cry']],
   ['shy', ['害羞', '不好意思', '脸红', '羞', 'shy', 'blush']],
+  ['confused', ['困惑', '疑惑', '不懂', '什么鬼', 'confused', 'huh']],
   ['tired', ['累', '困', '睡', '躺', '疲', 'tired', 'sleepy']],
   ['surprised', ['惊', '居然', '竟然', '卧槽', '天啊', 'surprised', 'wow']],
-  ['confused', ['疑惑', '不懂', '什么鬼', 'confused', 'huh']],
   ['smug', ['得意', '嚣张', '哼', 'smug', 'hehe']],
   ['think', ['想想', '思考', '嗯…', 'think', 'hmm']],
   ['happy', ['哈哈', '笑死', '开心', '好耶', '嘻', 'happy', 'lol', 'hhh']],
@@ -123,6 +137,7 @@ const EMOTION_KEYWORDS: readonly (readonly [StickerEmotion, readonly string[]])[
 export function guessEmotion(text: string): { emotion: StickerEmotion; matched: string } | undefined {
   const lowered = text.toLowerCase()
   for (const [emotion, keywords] of EMOTION_KEYWORDS) {
+    if (emotion === 'love' && /(?:不|不想|不要|(?<!特)别|拒绝)(?:爱你|喜欢|亲亲|抱抱|想你)/u.test(lowered)) continue
     for (const keyword of keywords) {
       if (lowered.includes(keyword.toLowerCase())) {
         return { emotion, matched: keyword }
@@ -215,7 +230,9 @@ export async function captureImage(
   }
 
   /* 判情绪：判不出就不收 */
-  const guess = guessEmotion(input.contextText)
+  const textGuess = guessEmotion(input.contextText)
+  const context = textGuess ? input.contextText : input.image.summary ?? ''
+  const guess = textGuess ?? guessEmotion(context)
   if (guess === undefined) {
     return { kind: 'skipped', reason: '看不出这张图什么情绪' }
   }
@@ -229,20 +246,25 @@ export async function captureImage(
   if (data === undefined) return { kind: 'skipped', reason: '下载失败' }
   if (data.byteLength > MAX_STICKER_BYTES) return { kind: 'skipped', reason: '下载后超过 2MB' }
   if (data.byteLength < MIN_STICKER_BYTES) return { kind: 'skipped', reason: '下载后太小' }
+  const detected = detectImageMime(data)
+  if (!detected) return { kind: 'skipped', reason: '无法识别图片格式' }
+  // 并发下载完成时额度可能已经被其他消息用掉。
+  if (state.count >= DAILY_CAPTURE_LIMIT) return { kind: 'skipped', reason: '今天收录已达上限' }
 
   /* 去重：按内容 hash */
   const hash = createHash('sha1').update(data).digest('hex')
   if (state.hashes.has(hash)) return { kind: 'skipped', reason: '已经收过这张了' }
 
-  const tags = guessTags(input.contextText, guess.matched)
+  const tags = guessTags(context, guess.matched)
   try {
     const record = deps.store.add({
       data,
+      ext: detected.ext,
       emotion: guess.emotion,
       tags,
       source: 'bot',
       addedBy: 'bot',
-      note: `在「${input.contextText.slice(0, 30)}」的时候收的`,
+      note: `在「${context.slice(0, 30)}」的时候收的`,
     })
     state.hashes.add(hash)
     state.count += 1

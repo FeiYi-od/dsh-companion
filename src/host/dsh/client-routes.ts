@@ -42,6 +42,7 @@ import { proxyToTieba } from './tieba-proxy.ts'
 import { proxyToXiaoheiheChannel } from './xiaoheihe-proxy.ts'
 import type { MemoryQueryService } from '../../contracts/providers/memory-panel.ts'
 import { panelMemoryViewer, parseMemoryViewer } from './panel-memory-viewer.ts'
+import { worldviewVersion } from '../../infrastructure/worldview-save.ts'
 import type { MemoryQuery } from '../../contracts/providers/memory-panel.ts'
 import type { PageRequest, Result } from '../../contracts/common.ts'
 import { isKnowledgeScopeKey, parseKnowledgeScopeRule, type KnowledgeScopeRule } from './knowledge-scopes.ts'
@@ -178,6 +179,7 @@ const POST_READ_PATHS: ReadonlySet<string> = new Set([
 /**
  * 路径 → 是否写操作（GET 一律只读，路径本身也不该是写端点）。 */
 function isOwnerSettingsWrite(path: string): boolean {
+  if(path===PANEL_ROUTES.social||path===PANEL_ROUTES.extensions)return true
   return path === PANEL_ROUTES.douyinProxy || path === PANEL_ROUTES.tiebaProxy || path === PANEL_ROUTES.versionApply || path === PANEL_ROUTES.languageChange || path === PANEL_ROUTES.identityOwnerBind || path === PANEL_ROUTES.identityOwnerUnbind ||
     path === PANEL_ROUTES.platformsPluginsInstall || path === PANEL_ROUTES.platformsPluginsSource
 }
@@ -765,6 +767,7 @@ export interface PanelApi {
       readonly byEmotion: Readonly<Record<string, number>>
       readonly byAddedBy: Readonly<Record<string, number>>
       readonly items: readonly unknown[]
+      readonly bundled?: readonly unknown[]
     }>
     remove(input: { readonly stickerId: string }): Promise<{ readonly removed: boolean }>
 
@@ -1081,6 +1084,10 @@ export interface PanelApi {
     creativeSettings?: (perRunTokenLimit: number) => unknown
   }
   readonly profileAutomation?: (body:unknown)=>Promise<unknown>
+  readonly social?: (body:unknown)=>Promise<unknown>
+  readonly extensions?: (body:unknown)=>Promise<unknown>
+  readonly mapArt?: (key:string)=>Promise<{readonly bytes:Uint8Array;readonly mime:string}|undefined>
+  readonly creativeEnabled?: ()=>boolean
   readonly personaAvatar?: {
     read(): Promise<unknown>
     image(): Promise<{ readonly bytes: Uint8Array; readonly mime: string } | undefined>
@@ -1195,6 +1202,8 @@ const DEFAULT_MAX_BODY_BYTES = 256 * 1024
  * 而单次 32 MB 的解析在 NAS 上是毫秒级的事。等真的撞到 32 MB 再说。
  */
 const PATH_BODY_LIMITS: Readonly<Record<string, number>> = {
+  // 仅主人可访问。8 MiB 语音经 base64 编码并带上少量 JSON 元数据。
+  '/dsh-companion/extensions': 11 * 1024 * 1024,
   '/dsh-companion/knowledge/mount': 32 * 1024 * 1024,
   '/dsh-companion/persona/avatar/save': 3 * 1024 * 1024,
   '/dsh-companion/stickers/upload': 6 * 1024 * 1024,
@@ -1480,6 +1489,9 @@ export const PANEL_ROUTES = {
   lifeCreativeSettings: '/dsh-companion/life/creative/settings',
   lifeCreativeRun: '/dsh-companion/life/creative/run',
   profileAutomation: '/dsh-companion/persona/profile/automation',
+  social: '/dsh-companion/platforms/social',
+  extensions: '/dsh-companion/extensions',
+  mapArt: '/dsh-companion/extensions/art',
   personaAvatar: '/dsh-companion/persona/avatar',
   personaAvatarImage: '/dsh-companion/persona/avatar/image',
   personaAvatarSave: '/dsh-companion/persona/avatar/save',
@@ -1685,11 +1697,13 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
   const capabilityControl = request.path === PANEL_ROUTES.quickCapabilities || request.path === PANEL_ROUTES.saveQuickCapability ||
     request.path === PANEL_ROUTES.inspectRuntime || request.path === PANEL_ROUTES.repairRuntime
   const ownerManagement = request.path === PANEL_ROUTES.relationSetTier
+  const worldviewWrite = request.path === PANEL_ROUTES.personaSave && request.channel === 'http' &&
+    Object.hasOwn(request.body ?? {}, 'worldview')
   const privateChannelLogin = (request.path === PANEL_ROUTES.zhihuProxy || request.path === PANEL_ROUTES.wechatProxy ||
     request.path === PANEL_ROUTES.xiaoheiheProxy || request.path === PANEL_ROUTES.bilibiliProxy) &&
     String((request.body as { path?: unknown } | undefined)?.path ?? '').startsWith('/login/')
   const activitySite = request.path === PANEL_ROUTES.zhihuProxy ? 'zhihu' : request.path === PANEL_ROUTES.douyinProxy ? 'douyin' : undefined
-  const ownerOnly = (logsContent && query.flow === '1') || !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
+  const ownerOnly = request.path === PANEL_ROUTES.mapArt || (logsContent && query.flow === '1') || !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
     (request.path === PANEL_ROUTES.sharingWatchQueueAdd && ((request.body as { retryId?: unknown } | undefined)?.retryId !== undefined ||
       (request.body as {nextId?:unknown}|undefined)?.nextId!==undefined)) ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||
@@ -1721,13 +1735,14 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
     request.path === PANEL_ROUTES.searchSave || request.path === PANEL_ROUTES.searchProbe
   if (request.path === PANEL_ROUTES.memoryViewers || graphOverview || requestedViewer !== undefined ||
     knowledgeContent || logsContent || usageContent || networkSettings || privateDiary || privateCreativeWorks || personaAvatar ||
-    scheduleSettings || capabilityControl || ownerManagement || privateWorkspace) {
+    scheduleSettings || capabilityControl || ownerManagement || privateWorkspace || worldviewWrite) {
     const trustedOwner = (authz.role === 'owner' || authz.role === 'panel_admin') && (
       request.sessionSource === 'host-verified' ||
       (request.sessionSource === 'session-cookie' && request.sessionId !== undefined &&
         deps.auth.isExplicitOwnerSession?.(request.sessionId) === true)
     )
     if (!trustedOwner) {
+      if (worldviewWrite) return finish(errorBody(403, 'FORBIDDEN_SCOPE', '请通过已验证的宿主会话保存世界观'))
       const content = privateWorkspace ? '工作区文件内容' : ownerManagement ? '主人绑定与关系设置' : capabilityControl ? '通用能力和运行自检' : scheduleSettings ? '日程生成设置' : privateDiary ? '私密日记' : networkSettings ? '联网设置' : usageContent ? '模型用量' :
         logsContent ? '运行日志' : knowledgeContent ? '知识库内容' : '私有记忆'
       return finish(errorBody(403, 'FORBIDDEN_SCOPE', `请通过已验证的宿主会话查看${content}`))
@@ -1904,7 +1919,10 @@ async function dispatchPanelRequest(
         if (deps.api.persona?.detail === undefined) {
           return errorBody(501, 'UNSUPPORTED_CAPABILITY', '人设编辑未装配')
         }
-        const result = (deps.api.persona.detail() as Result<unknown>)
+        const result = deps.api.persona.detail() as Result<Record<string, unknown>>
+        if (result.ok && result.value?.['worldbook']) {
+          return fromResult({ ok: true, value: { ...result.value, worldviewVersion: worldviewVersion(result.value['worldbook']) } })
+        }
         return fromResult(result)
       }
       case PANEL_ROUTES.personaRevisions: {
@@ -2101,6 +2119,19 @@ async function dispatchPanelRequest(
           return errorBody(501, 'UNSUPPORTED_CAPABILITY', '人设编辑未装配')
         }
         const body = (request.body ?? {}) as Record<string, unknown>
+        if (Object.hasOwn(body, 'worldview') || Object.hasOwn(body, 'worldviewVersion')) {
+          if (request.method.toUpperCase() !== 'POST') return errorBody(405, 'METHOD_NOT_ALLOWED', '世界观保存只接受 POST')
+          if (Object.keys(body).some((key) => key !== 'worldview' && key !== 'worldviewVersion') ||
+              !Object.hasOwn(body, 'worldview') || !Object.hasOwn(body, 'worldviewVersion')) {
+            return errorBody(400, 'INVALID_ARGUMENT', '请单独提交世界观及其读取版本')
+          }
+          return fromResult(deps.api.persona.save({
+            worldview: body['worldview'], worldviewVersion: body['worldviewVersion'],
+          }) as Result<unknown>)
+        }
+        if (body['worldbook'] !== undefined && !Array.isArray(body['worldbook'])) {
+          return errorBody(400, 'INVALID_ARGUMENT', 'worldbook 只接受地点操作数组，请刷新面板后重试')
+        }
         // 白名单：只把**允许的补丁字段**传下去（`revision`/`characterId` 这类系统字段一律忽略）。
         const patch: Record<string, unknown> = {}
         for (const key of [
@@ -2120,9 +2151,9 @@ async function dispatchPanelRequest(
           'expression',
           'worldbook',
           'note',
-      'v2',
+          'v2',
         ]) {
-          if (body[key] !== undefined) patch[key] = body[key]
+          if (Object.hasOwn(body, key) && body[key] !== undefined) patch[key] = body[key]
         }
         if (Object.keys(patch).length === 0) {
           return errorBody(400, 'INVALID_ARGUMENT', '没有要修改的字段')
@@ -2485,8 +2516,13 @@ async function dispatchPanelRequest(
         }
         return { status: 200, body: { data: deps.api.life.projects() } }
       }
+      case PANEL_ROUTES.extensions: {
+        if(!deps.api.extensions)return errorBody(501,'UNSUPPORTED_CAPABILITY','扩展服务未启动')
+        return {status:200,body:{data:await deps.api.extensions(request.body)},headers:{'cache-control':'no-store'}}
+      }
       case PANEL_ROUTES.lifeCreativeWorks:
       case PANEL_ROUTES.lifeCreativeWorksV2: {
+        if(deps.api.creativeEnabled?.()===false)return errorBody(403,'FORBIDDEN','创作扩展已停用')
         if (query.view === 'jobs' && deps.api.life?.creativeJobs) {
           return { status: 200, body: { data: deps.api.life.creativeJobs() } }
         }
@@ -2498,6 +2534,7 @@ async function dispatchPanelRequest(
         return { status: 200, body: { data: deps.api.life?.creativeWorks?.(limit) ?? { items: [] } } }
       }
       case PANEL_ROUTES.lifeCreativeRun: {
+        if(deps.api.creativeEnabled?.()===false)return errorBody(403,'FORBIDDEN','创作扩展已停用')
         if (deps.api.life?.creativeRun === undefined) {
           return errorBody(501, 'UNSUPPORTED_CAPABILITY', '自主创作服务未装配')
         }
@@ -2524,6 +2561,7 @@ async function dispatchPanelRequest(
         return { status: 200, body: { data } }
       }
       case PANEL_ROUTES.lifeCreativeSettings: {
+        if(deps.api.creativeEnabled?.()===false)return errorBody(403,'FORBIDDEN','创作扩展已停用')
         if (deps.api.life?.creativeSettings === undefined) {
           return errorBody(501, 'UNSUPPORTED_CAPABILITY', '自主创作服务未装配')
         }
@@ -2533,6 +2571,10 @@ async function dispatchPanelRequest(
         }
         return { status: 200, body: { data: deps.api.life.creativeSettings(perRunTokenLimit) } }
       }
+      case PANEL_ROUTES.social: {
+        if(!deps.api.social)return errorBody(501,'UNSUPPORTED_CAPABILITY','动态服务未启用')
+        return {status:200,body:{data:await deps.api.social(request.body)},headers:{'cache-control':'no-store'}}
+      }
       case PANEL_ROUTES.profileAutomation: {
         if (!deps.api.profileAutomation) return errorBody(501,'UNSUPPORTED_CAPABILITY','平台资料服务未启用')
         return {status:200,body:{data:await deps.api.profileAutomation(request.body)},headers:{'cache-control':'no-store'}}
@@ -2540,7 +2582,12 @@ async function dispatchPanelRequest(
       case PANEL_ROUTES.personaAvatar: {
         const avatar = deps.api.personaAvatar
         return avatar === undefined ? errorBody(501, 'UNSUPPORTED_CAPABILITY', '人设头像未启用')
-          : { status: 200, body: { data: await avatar.read() } }
+          : { status: 200, body: { data: await avatar.read() }, headers: { 'cache-control':'private, no-store' } }
+      }
+      case PANEL_ROUTES.mapArt: {
+        const art = typeof query.name==='string' ? await deps.api.mapArt?.(query.name) : undefined
+        return art ? {status:200,body:null,raw:art,headers:{'cache-control':'private, max-age=3600'}}
+          : errorBody(404,'NOT_FOUND','地图素材不可用')
       }
       case PANEL_ROUTES.personaAvatarImage: {
         const image = await deps.api.personaAvatar?.image()

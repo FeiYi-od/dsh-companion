@@ -261,7 +261,11 @@
   border-block-start: 1px solid var(--dshc-bd-hairline);
 }
 
-.dshc-root .dshc-pv2-profile__accounts .dshc-avatar-art {
+.dshc-root .dshc-pv2-profile__accounts li>div {
+  min-width:0;
+  overflow-wrap:anywhere;
+}
+.dshc-root .dshc-pv2-profile__accounts li>:is(img,svg,.dshc-avatar-art) {
   flex: none;
 }
 

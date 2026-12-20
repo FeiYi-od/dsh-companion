@@ -127,7 +127,7 @@ export function createOneBotTransport(options: OneBotTransportOptions): OneBotTr
             code: 'invalid-action',
             message: accountMismatch
               ? 'OneBot 登录账号与配置的 Bot QQ 号不一致'
-              : '会话键无法解析成发送目标（期望形如 ep-x:group:10000101）',
+              : '会话键无法解析成发送目标（期望形如 ep-x:group:81001122）',
           },
         };
       }

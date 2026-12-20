@@ -378,3 +378,38 @@
   --lg-orbit-e9ce86: #e9ce86;
   --lg-orbit-a7cdff: #a7cdff;
 }
+
+/* Life map illustration palette, independent of panel contrast. */
+.dshc-root .dshc-atlas-world {
+  --atlas-ink: #182f45;
+  --atlas-foam: #e7ffff;
+  --atlas-sun: #ffcd62;
+  --atlas-petal: #ffbdd6;
+  --atlas-bloom: #ffeced;
+  --atlas-leaf: #9abe39;
+  --atlas-moss: #3c762f;
+  --atlas-pine: #236748;
+  --atlas-red: #e96242;
+  --atlas-azure: #207ec3;
+  --atlas-silver: #b9d2e1;
+  --atlas-oak: #593925;
+  --atlas-cane: #dfb376;
+  --atlas-wool: #fff8dc;
+  --atlas-sage: #d2cd9e;
+  --atlas-planned: #a65a14;
+  --atlas-visited: #3271bf;
+  --atlas-whale: #538cda;
+  --atlas-outline: #235792;
+  --atlas-belly: #d5f3ff;
+  --atlas-eye: #183569;
+  --atlas-label: #26445b;
+  --atlas-paper: #fffffff0;
+  --atlas-shadow: #26384a22;
+  --atlas-highlight: #244f8e;
+  --atlas-white: #fff;
+  --atlas-pin: #f2fbff;
+  --atlas-ring: #3675c6;
+  --atlas-halo: #225e8c66;
+  --atlas-replay: #ca7930;
+  --atlas-amber-shadow: #5f40164d;
+}

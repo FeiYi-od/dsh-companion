@@ -33,6 +33,8 @@ export interface ExpressionGuideInput {
   readonly includePositive?: boolean
   /** 负向清单里挑几条（默认 3）。 */
   readonly tellCount?: number
+  /** 聊天优先提醒复读与状态播报，同时保持检测器原有规则顺序。 */
+  readonly chatPriority?: boolean
   /** Emoji 克制策略档位（默认 restrained）。 */
   readonly emojiPolicy?: EmojiPolicy
   /** 目标平台是否支持原生表情包（用于选择“发原生表情包”或“用口语”引导）。 */
@@ -85,7 +87,7 @@ export function compileExpressionGuide(input: ExpressionGuideInput = {}): string
     lines.push(sceneLine(STYLE_RULES[scenes[0] as ExpressionScene]))
   }
 
-  const tells = TELL_RULES.filter((rule) => rule.kind !== 'length').slice(0, tellCount)
+  const tells = promptTells(input, tellCount)
   const tellsLine =
     tells.length === 0 ? undefined : `不要：${tells.map((rule) => TELL_LABEL[rule.id] ?? rule.id).join('/')}`
   const positivesLine =
@@ -115,6 +117,15 @@ export function compileExpressionGuide(input: ExpressionGuideInput = {}): string
   return [lines[0] as string, ...lines.slice(1)].join('\n')
 }
 
+function promptTells(input: ExpressionGuideInput, limit: number) {
+  const rules = TELL_RULES.filter(rule => rule.kind !== 'length')
+  if (input.chatPriority) {
+    const focus = new Set(['echo-parrot', 'status-narration'])
+    rules.sort((a, b) => Number(focus.has(b.id)) - Number(focus.has(a.id)))
+  }
+  return rules.slice(0, limit)
+}
+
 /** 负向规则在提示词里的简写（比 id 好读，比正则省字）。 */
 const TELL_LABEL: Readonly<Record<string, string>> = {
   'summary-opener': '总结句',
@@ -131,6 +142,8 @@ const TELL_LABEL: Readonly<Record<string, string>> = {
   'deepseek-dialectic': '不是…而是…/说白了这类辩证说教',
   'stage-direction': '括号动作戏与旁白',
   'forced-metaphor': '硬拗比喻与套路神态',
+  'echo-parrot': '先复述再点评的捧读腔',
+  'status-narration': '直接报精力/热度等内部数值',
 }
 
 /** 编译结果（带可断言的元数据）。 */
@@ -146,7 +159,7 @@ export interface CompiledGuide {
 export function compileExpressionGuideChecked(input: ExpressionGuideInput = {}): CompiledGuide {
   const text = compileExpressionGuide(input)
   const scenes = input.scene === undefined ? (Object.keys(STYLE_RULES) as ExpressionScene[]) : [input.scene]
-  const tells = TELL_RULES.filter((rule) => rule.kind !== 'length').slice(0, Math.max(0, Math.min(5, input.tellCount ?? 3)))
+  const tells = promptTells(input, Math.max(0, Math.min(5, input.tellCount ?? 3)))
   const positiveExamples = input.includePositive === false ? [] : tells.flatMap((rule) => rule.instead.slice(0, 1))
   const chars = charCount(text)
   return { text, chars, scenes, positiveExamples, withinBudget: chars <= EXPRESSION_GUIDE_MAX_CHARS }

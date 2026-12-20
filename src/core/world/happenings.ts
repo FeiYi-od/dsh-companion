@@ -156,7 +156,7 @@ const INCIDENTS: readonly {
   { title: '下起雨来', minutes: 1, effect: { target: 'schedule', detail: '外面突然下雨，原本要出门的事改到明天' }, shareable: true },
   { title: '走神想起别的事', minutes: 6, effect: { target: 'mood', delta: -1, detail: '手上有活，脑子里在想父亲那通没回的电话' }, shareable: true },
   { title: '裁纸刀钝了', minutes: 4, effect: { target: 'material', detail: '裁纸刀切到第三张就拉不开了，得换刀片' }, shareable: false },
-  { title: '路上遇到熟人', minutes: 10, effect: { target: 'mood', delta: 1, detail: '在楼下遇到做装裱的邻居，聊了两句' }, shareable: true },
+  { title: '路上遇到熟人', minutes: 10, effect: { target: 'mood', delta: 1, detail: '在楼下遇到做装裱的小镇，聊了两句' }, shareable: true },
 ]
 
 /** 值得说：一天最多一两条，且七天不重复（由调用方传入已用集合）。 */

@@ -4,9 +4,9 @@ import { extname } from 'node:path'
 import type { InboundMedia } from '../../channels/onebot11/inbound.ts'
 import { decodeChatText } from '../../core/format/chat-document.ts'
 import type { WorkspaceFsGuard } from './workspace-fs-guard.ts'
-import { workspaceFileType, type WorkspaceFileCategory } from './workspace-file-types.ts'
+import { workspaceFileType, type WorkspaceAttachmentCategory } from './workspace-file-types.ts'
 
-export type InboundSavedFolder = WorkspaceFileCategory
+export type InboundSavedFolder = WorkspaceAttachmentCategory
 
 type SavedAttachment =
   | { readonly ok: true; readonly relativePath: string; readonly fullPath: string }

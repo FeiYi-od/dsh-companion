@@ -361,6 +361,7 @@ async function searchExa(query: string, config: SearchConfig): Promise<readonly 
     },
     config.timeoutMs,
   )
+  if (response.status === 403) throw new SearchError('Exa 返回 403，搜索服务拒绝了本次请求。可在设置中检查搜索渠道。指定公开链接和 GitHub 仓库可单独读取。')
   if (!response.ok) throw new SearchError(`Exa 返回 ${String(response.status)}`)
   const payload = (await response.json()) as unknown
   const results =

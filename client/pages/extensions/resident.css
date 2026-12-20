@@ -1,0 +1,239 @@
+.dshc-root .dshc-atlas-world > .dshc-home-resident {
+  z-index:2;
+  --resident-size:max(54px,14.3cqi);
+  width:var(--resident-size);
+  aspect-ratio:1;
+  left:clamp(var(--resident-size) * .5,var(--resident-x),100% - var(--resident-size) * .5);
+  top:clamp(var(--resident-size) * .9 + 1px,var(--resident-y),100% - var(--resident-size) * .1);
+  transform:translate(-50%,-90%);
+  overflow:visible;
+  pointer-events:none;
+  touch-action:pan-y pinch-zoom;
+  transition:none;
+}
+.dshc-root .dshc-home-resident > canvas {
+  display:block;
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  pointer-events:none;
+}
+/* 同一画幅按百分比缩放。命中范围独立于图像，手机上仍能轻点。 */
+.dshc-root .dshc-atlas-world[data-art=nook] > .dshc-home-resident:is([data-pose=code],[data-pose=eat],[data-pose=sleep],[data-pose=idle]) {
+  --resident-size:14.3cqi;
+}
+/* 仅在落座后显出椅背横梁、椅档与桌沿，过道仍由 walkClip 单独处理。 */
+.dshc-root [data-art=nook] .dshc-home-resident[data-pose=code] canvas[data-sheet=desk] {
+  clip-path:polygon(evenodd,
+    0 0,100% 0,100% 100%,0 100%,0 0,
+    24% 44%,26% 43%,36% 46%,47% 47%,58% 46%,68% 43%,70% 44%,70% 49%,67% 52%,63% 71%,61% 76%,54% 79%,39% 79%,31% 76%,29% 70%,26% 52%,24% 49%,24% 44%,
+    31% 54%,35% 70%,40% 72%,38% 55%,31% 54%,24% 44%,
+    43% 56%,44% 73%,50% 73%,51% 56%,43% 56%,24% 44%,
+    56% 55%,54% 72%,59% 70%,63% 53%,56% 55%,24% 44%,0 0);
+}
+.dshc-root [data-art=nook] .dshc-home-resident[data-pose=eat] canvas[data-sheet=a] {
+  clip-path:polygon(0 0,100% 0,100% 34%,82% 35%,72% 40%,64% 49%,59% 59%,58% 68%,60% 79%,66% 89%,76% 96%,86% 100%,0 100%);
+}
+.dshc-root [data-art=nook] .dshc-home-resident[data-pose=sleep][data-seated=false] canvas[data-sheet=c] {
+  clip-path:polygon(0 0,100% 0,100% 77%,90% 76%,82% 79%,70% 82%,53% 85%,46% 84%,30% 80%,24% 80%,15% 83%,0 87%);
+}
+/* 合成动画在离屏、节能和关闭动效时暂停。 */
+@media (prefers-reduced-motion:no-preference) {
+  .dshc-root .dshc-home-resident[data-moving=true][data-pose=idle] canvas:is([data-sheet=source],[data-sheet=seat]) {
+    animation:dshc-resident-breathe 4.8s ease-in-out infinite;
+  }
+  .dshc-root .dshc-home-resident[data-moving=true][data-pose=idle] canvas[data-idle=doze] {
+    transform-origin:50% 90%;
+    animation:dshc-resident-nod 1.85s ease-in-out;
+  }
+}
+@keyframes dshc-resident-nod {
+  0%,100% {transform:none}
+  48%,68% {transform:translateY(1.2%) rotate(-3deg)}
+  86% {transform:rotate(.6deg)}
+}
+@keyframes dshc-resident-breathe {
+  0%,100% {transform:translateY(0)}
+  50% {transform:translateY(-1%)}
+}
+.dshc-root .dshc-home-resident {
+  user-select:none;
+  -webkit-touch-callout:none;
+}
+/* 主体和尾鳍分别命中，另一侧的透明区域留给家具。横划交互不阻止纵向滚动。 */
+.dshc-root .dshc-home-resident::before,
+.dshc-root .dshc-home-resident::after {
+  content:"";
+  position:absolute;
+  border-radius:48%;
+  pointer-events:auto;
+  touch-action:pan-y pinch-zoom;
+}
+.dshc-root .dshc-home-resident::after {
+  inset:9% 20% 7%;
+}
+.dshc-root .dshc-home-resident::before {
+  inset:55% 8% 12% 65%;
+}
+.dshc-root .dshc-home-resident[data-tail=left]::before {
+  inset:55% 65% 12% 8%;
+}
+.dshc-root .dshc-home-resident[data-pose=sleep]::before {
+  inset:47% 4% 21% 72%;
+}
+.dshc-root .dshc-home-resident[data-pose=sleep]:not([data-seated=true])::after {
+  inset:32% 9% 6%;
+}
+.dshc-root .dshc-home-resident[data-seated=true]::before {
+  inset:38% 3% 22% 72%;
+}
+.dshc-root .dshc-home-resident[data-seated=true]::after {
+  inset:10% 23% 7% 12%;
+}
+.dshc-root .dshc-home-resident:focus-visible::after {
+  outline:2px solid var(--atlas-highlight);
+  box-shadow:0 0 0 4px var(--atlas-white);
+}
+.dshc-root .dshc-home-resident:is(:hover,:focus-visible) canvas {
+  filter:drop-shadow(0 0 2px var(--atlas-white));
+}
+.dshc-root .dshc-home-resident:is(:active,[data-stroke=true]) canvas {
+  filter:brightness(1.12) drop-shadow(0 0 4px var(--atlas-sun));
+}
+
+/* 让家具按钮和角色能分别命中，保留地图原有的标注显隐规则。 */
+.dshc-root .dshc-atlas-world:has(> .dshc-home-resident[data-marker=left]) > .dshc-atlas-target[data-occupied=true] {
+  translate:min(-29px,-8.5cqi);
+  --resident-label:-48%;
+}
+.dshc-root .dshc-atlas-world:has(> .dshc-home-resident[data-marker=right]) > .dshc-atlas-target[data-occupied=true] {
+  translate:max(33px,8.5cqi);
+  --resident-label:48%;
+}
+.dshc-root .dshc-atlas-world:has(> .dshc-home-resident[data-marker=clear]) > .dshc-atlas-target[data-occupied=true] {
+  translate:max(0px,24px - 5cqi);
+  --resident-label:48%;
+}
+.dshc-root .dshc-atlas-world > .dshc-atlas-target[data-occupied=true] span {
+  translate:var(--resident-label,0px);
+}
+@container (max-width:270px) {
+  .dshc-root .dshc-atlas-world > .dshc-atlas-target[data-occupied=true] span {
+    top:calc(50% + 5px);
+    line-height:1.2;
+    padding:1px;
+  }
+}
+.dshc-root .dshc-home-play,
+.dshc-root .dshc-home-choices {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  min-width:0;
+}
+.dshc-root .dshc-home-play {
+  padding:4px;
+  background:var(--lg-surface-2);
+  border:1px solid var(--lg-border);
+  border-radius:16px;
+  box-shadow:var(--lg-specular);
+}
+.dshc-root .dshc-home-play button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:34px;
+  padding:6px 10px;
+  border:1px solid transparent;
+  border-radius:12px;
+  background:transparent;
+  color:var(--dshc-fg-link);
+  font:inherit;
+  font-size:.87rem;
+  cursor:pointer;
+}
+.dshc-root .dshc-home-play button:is([aria-expanded=true],:focus-visible,:hover) {
+  background:var(--dshc-st-info-bg);
+  border-color:var(--lg-border);
+}
+.dshc-root .dshc-home-choices {
+  flex-basis:100%;
+  border-top:1px solid var(--dshc-bd-1);
+  padding-top:5px;
+}
+.dshc-root .dshc-home-choices button {
+  flex:1 0 auto;
+  color:var(--dshc-fg-1);
+}
+.dshc-root .dshc-home-choices svg {color:var(--dshc-fg-link)}
+.dshc-root .dshc-atlas-sheet:has(.dshc-lens-panel[open]) > .dshc-atlas-bar:has(.dshc-home-play) {
+  visibility:hidden;
+}
+/* 地图动画已独立调度，避免页眉高光和徽标持续触发整页面板合成。 */
+.dshc-root[data-dshc-map=active] .dshc-shell__header::before,
+.dshc-root[data-dshc-map=active] .dshc-brand__mark::after {--lg-motion-off:none}
+.dshc-root .dshc-home-play:has([aria-expanded=true]) {
+  order:2;
+  flex-basis:100%;
+}
+.dshc-root .dshc-home-play button {-webkit-tap-highlight-color:transparent}
+
+/* 带路时临时点亮可选家具，保留原来的地名显示偏好。 */
+.dshc-root .dshc-atlas-world .dshc-atlas-target[data-visit=true]:not(:disabled) {
+  width:clamp(38px,6cqi,52px);
+  opacity:1;
+  z-index:1;
+}
+.dshc-root .dshc-atlas-world .dshc-atlas-target[data-visit=true]::before {
+  width:12px;
+  box-shadow:0 0 0 5px var(--atlas-ring),0 2px 6px var(--atlas-halo);
+}
+.dshc-root .dshc-atlas-world .dshc-atlas-target[data-visit=true] span {display:block}
+.dshc-root .dshc-home-visit {
+  max-width:100%;
+  padding:6px 9px;
+  font-size:.89rem;
+}
+.dshc-root .dshc-home-visit[data-phase=choose] {flex-basis:100%}
+.dshc-root .dshc-home-visit > span {flex:1 1 auto;color:var(--dshc-fg-1)}
+.dshc-root .dshc-home-visit > button {background:var(--dshc-st-info-bg)}
+.dshc-root .dshc-home-visit .dshc-home-choices button {background:var(--lg-surface-2);border-color:var(--lg-border)}
+.dshc-root .dshc-home-visit .dshc-home-choices button:is(:hover,:focus-visible) {background:var(--dshc-st-info-bg)}
+.dshc-root .dshc-atlas-bar:has(> .dshc-home-visit) > small {display:none}
+@container (max-width:520px) {
+  .dshc-root .dshc-home-play {gap:4px}
+  .dshc-root .dshc-home-play button {padding:6px 8px;min-height:40px}
+  .dshc-root .dshc-home-visit .dshc-home-choices {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));
+  }
+}
+
+/* 帮忙提示只占角色右上角，不改变头部、尾鳍和家具的命中区域。 */
+.dshc-root .dshc-home-resident > .dshc-home-help-badge {
+  position:absolute;
+  top:0;
+  right:0;
+  z-index:1;
+  width:clamp(22px,35%,56px);
+  height:auto;
+  aspect-ratio:1;
+  color:var(--atlas-eye);
+  pointer-events:none;
+  user-select:none;
+  filter:drop-shadow(0 0 1px var(--atlas-white)) drop-shadow(0 1px 1px var(--atlas-halo));
+}
+@media (prefers-reduced-motion:no-preference) {
+  .dshc-root:not([data-dshc-motion=reduced]) .dshc-home-resident[data-moving=true] > .dshc-home-help-badge {
+    transform-origin:35% 80%;
+    animation:dshc-resident-help-in .38s ease-out 1;
+  }
+}
+@keyframes dshc-resident-help-in {
+  0% {transform:translateY(10%) scale(.78) rotate(-10deg)}
+  65% {transform:scale(1.04) rotate(4deg)}
+  100% {transform:none}
+}

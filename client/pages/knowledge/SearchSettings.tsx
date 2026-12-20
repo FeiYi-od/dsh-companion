@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 
 import { Button, Field, Input, Notice, Panel } from '../../design-system/components/index.ts'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { call } from '../../api/transport.ts'
 
 const transport = { kind: 'http' as const }
@@ -57,7 +58,7 @@ const CHANNELS: readonly {
     label: 'Bing（免费，无需密钥）',
     needsKey: false,
     needsBaseUrl: false,
-    hint: '国内直连可用，中文结果质量不错。默认渠道。',
+    hint: '默认渠道，支持中文搜索。',
   },
   {
     id: 'deepseek',
@@ -72,14 +73,14 @@ const CHANNELS: readonly {
     label: 'DuckDuckGo（免费，无需密钥）',
     needsKey: false,
     needsBaseUrl: false,
-    hint: '开箱即用，但国内多数网络连不上 —— 能用 Bing 就别选这个。',
+    hint: '部分网络可能无法直连。',
   },
   {
     id: 'tavily',
     label: 'Tavily（AI 搜索专用，有免费额度）',
     needsKey: true,
     needsBaseUrl: false,
-    hint: '专为 LLM 设计，返回提炼过的摘要，比原始链接好用。',
+    hint: '搜索结果包含提炼后的摘要。',
     signup: 'https://tavily.com',
   },
   {
@@ -88,7 +89,7 @@ const CHANNELS: readonly {
     needsKey: true,
     /* 地址是可选的：留空走官方，走中转站才填 */
     needsBaseUrl: false,
-    hint: '按语义找页面而不是按关键词。地址留空用官方 api.exa.ai，走中转站才填。',
+    hint: '地址留空时使用 api.exa.ai，使用中转站时填写地址。',
     signup: 'https://exa.ai',
   },
   {
@@ -217,6 +218,7 @@ export function SearchSettings(): JSX.Element {
       title="网页搜索"
       subtitle={config.enabled ? `当前搜索：${meta?.label ?? '未选'}${keyMissing || baseMissing ? '（还缺配置）' : ''}` : '搜索供应商已关闭'}
     >
+      <GuideDetail title="搜索结果与联网学习">建议每次返回 3–8 条结果，条数过多可能让回复变长。主动联网学习需要开启公开网页读取，学习时段结束后会按角色兴趣查找并记录公开资料。</GuideDetail>
       <div className="dshc-form-grid dshc-field--bounded">
         <Field label="渠道" hint={meta?.hint ?? ''}>
           {({ inputId }) => (
@@ -266,7 +268,7 @@ export function SearchSettings(): JSX.Element {
         ) : null}
 
         {meta?.needsBaseUrl === true ? (
-          <Field label="实例地址" hint="自建 SearXNG 的根地址，例如 http://127.0.0.1:8080">
+          <Field label="实例地址" hint="自建 SearXNG 的根地址">
             {({ inputId }) => (
               <Input
                 id={inputId}
@@ -278,7 +280,7 @@ export function SearchSettings(): JSX.Element {
           </Field>
         ) : null}
 
-        <Field label="一次返回几条" hint="太多会让她回复变长。3-8 是比较好的区间。">
+        <Field label="一次返回几条">
           {({ inputId }) => (
             <Input
               id={inputId}
@@ -300,7 +302,7 @@ export function SearchSettings(): JSX.Element {
               onChange={(event) => setConfig((current) => ({ ...current, webReadEnabled: event.target.checked }))} />
           )}
         </Field>
-        <Field label="主动联网学习" hint="在完成学习时段后，按角色兴趣查找并记录公开资料。">
+        <Field label="主动联网学习" hint="需开启公开网页读取。">
           {({ inputId }) => (
             <input id={inputId} type="checkbox" checked={config.onlineStudyEnabled !== false}
               disabled={config.webReadEnabled === false}
@@ -351,7 +353,6 @@ export function SearchSettings(): JSX.Element {
         <Notice kind="warn" variant="inline" title="还缺配置">
           {meta?.needsKey === true ? '这个渠道需要 API 密钥。' : ''}
           {meta?.needsBaseUrl === true ? '这个渠道需要填自建地址。' : ''}
-          填好之后点「测试搜索」确认能通。
         </Notice>
       ) : null}
 

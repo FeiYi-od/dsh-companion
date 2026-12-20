@@ -36,7 +36,7 @@ export function IntegrationsPage({ transport }: IntegrationsPageProps) {
         <>
           <Panel title="Provider 与运行能力" variant="read" actions={<Button variant="secondary" size="sm" disabled>切换权威 Provider</Button>}>
             <div className="dshc-stack">
-              <p className="dshc-read__meta">当前部署只提供状态查询，暂不支持在面板切换权威 Provider。</p>
+              <p className="dshc-read__meta">当前部署仅支持查询，无法切换权威 Provider。</p>
               <DiagnosticResult state={providers} emptyIllustration={<EmptyArt id="worldview" />}>
                 {(items) => (
                   <div className="dshc-scroll-x" tabIndex={0} role="region" aria-label="Provider 与运行能力">

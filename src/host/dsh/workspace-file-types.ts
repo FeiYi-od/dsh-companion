@@ -5,13 +5,17 @@ export const WORKSPACE_FILE_CATEGORIES = [
   { id: 'audio', label: '音频' },
   { id: 'video', label: '视频' },
   { id: 'files', label: '其他文件' },
+  // 仅由工作区目录归类，扩展名映射仍供普通文件和 QQ 附件共用。
+  { id: 'creations', label: '自主创作' },
+  { id: 'diaries', label: '日记' },
 ] as const
 
 export type WorkspaceFileCategory = typeof WORKSPACE_FILE_CATEGORIES[number]['id']
+export type WorkspaceAttachmentCategory = Exclude<WorkspaceFileCategory, 'creations' | 'diaries'>
 export type WorkspacePreviewKind = 'text' | 'image' | 'audio' | 'video' | 'none'
 
 interface WorkspaceFileType {
-  readonly category: WorkspaceFileCategory
+  readonly category: WorkspaceAttachmentCategory
   readonly mimeType: string
   readonly previewable: WorkspacePreviewKind
 }

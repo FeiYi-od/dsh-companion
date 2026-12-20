@@ -46,7 +46,9 @@
 }
 
 /* ── 屏幕阅读器专用文本（§8.3） ── */
-.dshc-sr-only {
+.dshc-sr-only,
+.dshc-shell .dshc-page-header__title,
+.dshc-shell .dshc-page-header[data-title-only] {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;

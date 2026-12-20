@@ -1,0 +1,63 @@
+.dshc-root .dshc-repository {
+  margin-block-start: var(--dshc-s-4);
+  padding: var(--dshc-s-5) var(--dshc-s-6);
+  border: 1px solid var(--dshc-g1-stroke);
+  border-radius: var(--dshc-r-lg);
+  background: linear-gradient(120deg, var(--dshc-g1-tint), transparent 65%), var(--lg-opaque-fill, var(--dshc-g1-fill));
+  box-shadow: var(--dshc-g1-highlight);
+  color: var(--dshc-fg-1);
+  font-size: var(--dshc-fs-14);
+  line-height: var(--dshc-lh-normal);
+  overflow-wrap: anywhere;
+}
+.dshc-root .dshc-repository ol {
+  margin: var(--dshc-s-2) 0 0;
+  padding: 0;
+  list-style: none;
+  max-block-size: min(20rem, 45dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dshc-root .dshc-repository-event {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--dshc-s-5);
+  margin: 0;
+  padding-block: var(--dshc-s-4);
+}
+.dshc-root .dshc-repository-event + .dshc-repository-event {
+  border-block-start: 1px solid var(--dshc-bd-hairline);
+}
+.dshc-root .dshc-repository-event time {
+  color: var(--dshc-fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.dshc-root .dshc-repository-activity {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--dshc-s-2) var(--dshc-s-4);
+  font-weight: var(--dshc-fw-semibold);
+}
+.dshc-root .dshc-repository-state {
+  padding: 0 var(--dshc-s-4);
+  border-radius: var(--dshc-r-pill);
+  font-size: var(--dshc-fs-12);
+  line-height: var(--dshc-lh-read);
+  color: var(--dshc-st-success-fg);
+  background: var(--dshc-st-success-bg);
+}
+.dshc-root .dshc-repository-event[data-status="running"] .dshc-repository-state {
+  color: var(--dshc-st-info-fg);
+  background: var(--dshc-st-info-bg);
+}
+.dshc-root .dshc-repository-event[data-status="error"] .dshc-repository-state {
+  color: var(--dshc-st-danger-fg);
+  background: var(--dshc-st-danger-bg);
+}
+.dshc-root .dshc-repository-event bdi { font-family: var(--dshc-font-mono); }
+.dshc-root .dshc-repository p {
+  margin: var(--dshc-s-2) 0 0;
+  color: var(--dshc-fg-2);
+  unicode-bidi: plaintext;
+}

@@ -1,0 +1,143 @@
+.dshc-root .dshc-voice {
+  display: grid;
+  container-type: inline-size;
+  grid-template-columns: minmax(0,1fr);
+  gap: 16px;
+  min-width: 0;
+  color: var(--dshc-fg-1);
+  overflow-wrap: anywhere;
+}
+.dshc-root .dshc-voice-card {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  align-content: start;
+  min-width: 0;
+  gap: 14px;
+  padding: clamp(14px,2.2cqi,24px);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-r-xl);
+  background: var(--lg-surface-2);
+  box-shadow: var(--lg-shadow-card);
+}
+.dshc-root .dshc-voice > .dshc-voice-card:first-child {
+  background: radial-gradient(ellipse at top right,var(--dshc-st-info-bg),transparent 68%),var(--lg-surface-2);
+}
+.dshc-root .dshc-voice-columns {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 16px;
+  min-width: 0;
+}
+.dshc-root .dshc-voice-card > .dshc-voice-columns {
+  gap: clamp(18px,3cqi,40px);
+}
+.dshc-root .dshc-voice-fields,
+.dshc-root .dshc-voice-fields > label,
+.dshc-root .dshc-voice-card > label {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  min-width: 0;
+  align-content: start;
+  gap: 9px;
+  font-size: .91rem;
+  font-weight: 500;
+}
+.dshc-root .dshc-voice-fields {gap: 14px}
+.dshc-root .dshc-voice-tuning {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 16px;
+}
+.dshc-root .dshc-voice-card :is(.dshc-input,.dshc-slider,.dshc-btn) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.dshc-root .dshc-voice-card textarea.dshc-input {
+  min-block-size: 7em;
+  font-weight: 400;
+}
+.dshc-root .dshc-voice-card select.dshc-input {text-overflow: ellipsis}
+.dshc-root .dshc-voice-card .dshc-btn--primary:disabled:not([aria-busy=true]) {
+  background: var(--lg-surface-3);
+  color: var(--dshc-fg-disabled);
+  box-shadow: none;
+}
+.dshc-root .dshc-voice-card h2,
+.dshc-root .dshc-voice-row,
+.dshc-root .dshc-voice-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  min-width: 0;
+}
+.dshc-root .dshc-voice-bar {justify-content: space-between}
+.dshc-root .dshc-voice-card h2 {
+  font-size: 1.12rem;
+  margin: 0;
+  line-height: 1.55;
+}
+.dshc-root .dshc-voice-card h2 svg {color: var(--dshc-fg-link)}
+.dshc-root .dshc-voice-card :is(p,small),
+.dshc-root .dshc-voice > :is(p,small) {
+  min-width: 0;
+  color: var(--dshc-fg-2);
+  margin: 0;
+  font-size: .86rem;
+  line-height: 1.6;
+}
+.dshc-root .dshc-voice-status,
+.dshc-root .dshc-voice-recording {
+  font-size: .83rem;
+  padding: 5px 11px;
+  border-radius: 20px;
+  font-variant-numeric: tabular-nums;
+  background: var(--dshc-st-info-bg);
+  color: var(--dshc-st-info-fg);
+}
+.dshc-root .dshc-voice-status[data-playing=true] {
+  background: var(--dshc-st-success-bg);
+  color: var(--dshc-st-success-fg);
+}
+.dshc-root .dshc-voice-recording {background: var(--dshc-st-danger-bg)}
+.dshc-root .dshc-voice-card :is([role=alert],.dshc-voice-recording) {color: var(--dshc-st-danger-fg)}
+.dshc-root .dshc-voice-shortcuts,
+.dshc-root .dshc-voice-shortcuts > div {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 8px;
+  font-size: .86rem;
+}
+.dshc-root .dshc-voice-shortcuts .dshc-btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  height: auto;
+  padding-block: 7px;
+}
+.dshc-root .dshc-voice-shortcuts .dshc-btn[aria-pressed=true] {
+  color: var(--dshc-st-info-fg);
+  background: var(--dshc-st-info-bg);
+  border-color: currentColor;
+  opacity: 1;
+}
+.dshc-root .dshc-voice-player {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 10px;
+}
+.dshc-root .dshc-voice-player audio {width: 100%; min-width: 0}
+.dshc-root .dshc-voice-player a {
+  color: var(--dshc-fg-link);
+  font-size: .9rem;
+  justify-self: start;
+  text-underline-offset: .2em;
+  padding-block: 6px;
+}
+@container (max-width: 790px) {
+  .dshc-root .dshc-voice-columns {grid-template-columns: minmax(0,1fr)}
+}
+@container (max-width: 400px) {
+  .dshc-root .dshc-voice-tuning {grid-template-columns: minmax(0,1fr); gap: 6px}
+  .dshc-root .dshc-voice-row {gap: 6px}
+}

@@ -14,6 +14,7 @@ ormalizePersonaDetail` 负责归一化）；认不出的只进「更多字段」
  */
 
 import { useEffect, useMemo, useState } from 'react'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { Button, Drawer, Notice, Panel } from '../../design-system/components/index.ts'
 import { PageShell } from '../PageShell.tsx'
 import { WorldbookEditor } from './WorldbookEditor.tsx'
@@ -459,7 +460,7 @@ export function PersonaPage(props: PersonaPageProps) {
             </Panel>
           </div>
 
-          <Panel icon={<span aria-hidden="true">✦</span>} title="她的兴趣" subtitle="可以随时调整 · 直接保存" variant="read">
+          <Panel icon={<span aria-hidden="true">✦</span>} title="她的兴趣" variant="read">
             <div className="dshc-stack">
               {interests.map((interest, index) => (
                 <div key={interest.interestId} className="dshc-interest-card">
@@ -468,7 +469,7 @@ export function PersonaPage(props: PersonaPageProps) {
                       className="dshc-input dshc-grow"
                       value={interest.name}
                       aria-label={`兴趣 ${index + 1} 名称`}
-                      placeholder="兴趣名称（例如：日常整理与手工记录）"
+                      placeholder="兴趣名称（例如：观察四季的植物）"
                       onChange={(event) => setInterests((current) => current.map((item, i) => (i === index ? { ...item, name: event.target.value } : item)))}
                       onBlur={() => markTouched(`interest.${index}.name`)}
                     />
@@ -542,7 +543,7 @@ export function PersonaPage(props: PersonaPageProps) {
             </div>
           </Panel>
 
-          <Panel icon={<span aria-hidden="true">▤</span>} title={`世界书（${worldbook.length} 条）`} subtitle="搜索后在抽屉里编辑" variant="read">
+          <Panel icon={<span aria-hidden="true">▤</span>} title={`世界书（${worldbook.length} 条）`} variant="read">
             <div className="dshc-row">
               <input className="dshc-input dshc-grow" placeholder="搜索标题或正文…" value={search} onChange={(event) => setSearch(event.target.value)} aria-label="搜索世界书条目" />
               <Button
@@ -586,7 +587,7 @@ export function PersonaPage(props: PersonaPageProps) {
             * 不该占着唯一的右栏，但也不该消失。
             */}
 
-          <Panel icon={<span aria-hidden="true">◍</span>} title="名片" subtitle="她在各处出现时的样子">
+          <Panel icon={<span aria-hidden="true">◍</span>} title="名片">
             <div className="dshc-kv">
               <div className="dshc-kv__item">
                 <span className="dshc-kv__key">全名</span>
@@ -623,10 +624,10 @@ export function PersonaPage(props: PersonaPageProps) {
           <Panel
             icon={<span aria-hidden="true">✦</span>}
             title={`兴趣（${interests.length} 项）`}
-            subtitle="日程里的「自由块」就从这里长出来"
           >
+            <GuideDetail title="兴趣与日程">她会在空闲时段安排感兴趣的活动。</GuideDetail>
             {interests.length === 0 ? (
-              <p className="dshc-read__body">还没有兴趣条目。填了之后，日程里才会出现属于她自己的时间。</p>
+              <p className="dshc-read__body">还没有兴趣条目。</p>
             ) : (
               <ul className="dshc-kv">
                 {interests.slice(0, 8).map((interest) => (
@@ -685,7 +686,7 @@ export function PersonaPage(props: PersonaPageProps) {
                   * 不显示的话，用户会以为她已经按这个在过日子了。
                   */}
                 <p className="dshc-read__meta">
-                  预览：由人设推导，用于检查填写是否合理。真实日程由生活引擎换周时生成。
+                  仅为预览，实际日程由生活引擎在换周时生成。
                 </p>
               </div>
             )}

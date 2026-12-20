@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 
 import { PageShell } from '../PageShell.tsx'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { Button, Field, Input, Notice, Panel, Segmented, Textarea } from '../../design-system/components/index.ts'
 import { KnowledgeLibrary } from './KnowledgeLibrary.tsx'
 import { KnowledgeScopes } from './KnowledgeScopes.tsx'
@@ -547,6 +548,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
           )}
           {!showImport ? null : (
             <Panel title="导入文档" variant="glass">
+              <GuideDetail title="分段与检索排序">文件名标明资料来源。正文通常按 Markdown 标题或中文章节分段，资料类别会影响检索排序。</GuideDetail>
               <form className="dshc-kb-form" onSubmit={(event) => {
                 event.preventDefault()
                 if (!mounting && !readingFile) void onMount()
@@ -556,7 +558,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                   const file = event.dataTransfer?.files[0]
                   if (file !== undefined && !mounting) void loadFile(file)
                 }}>
-                  <Field label="选择或拖入文件" hint="支持 Markdown、TXT、JSON 和 DOCX。也可直接粘贴正文。">
+                  <Field label="选择或拖入文件" hint="支持 Markdown、TXT、JSON 和 DOCX。">
                     {({ inputId, describedBy }) => (
                       <input
                         id={inputId}
@@ -577,12 +579,12 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                   {fileWarnings.length === 0 ? null : <Notice kind="warn">{fileWarnings.join('。')}</Notice>}
                 </div>
                 <div className="dshc-kb-import-fields">
-                  <Field label="文件名" hint="用于显示文档来源。">
+                  <Field label="文件名">
                     {({ inputId, describedBy }) => (
                       <Input id={inputId} aria-describedby={describedBy} value={source} placeholder="例如 古籍修复手册.md" onChange={(event) => setSource(event.target.value)} />
                     )}
                   </Field>
-                  <Field label="资料类别" hint="类别会影响检索排序。">
+                  <Field label="资料类别">
                     {({ inputId, describedBy }) => (
                       <select id={inputId} aria-describedby={describedBy} className="dshc-input" value={tier} onChange={(event) => {
                         const next = event.target.value
@@ -598,7 +600,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                     {({ inputId }) => <Input id={inputId} value={note} placeholder="可选" onChange={(event) => setNote(event.target.value)} />}
                   </Field>
                 </div>
-                <Field label="正文" hint="通常按 Markdown 标题或中文章节切分。">
+                <Field label="正文">
                   {({ inputId, describedBy }) => (
                     <Textarea id={inputId} aria-describedby={describedBy} value={text} rows={7} placeholder="确认文件正文，或在此粘贴资料" onChange={(event) => setText(event.target.value)} />
                   )}
@@ -654,6 +656,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
       {tab === 'probe' ? (
         <>
           <Panel title="检索测试" variant="glass">
+            <GuideDetail title="两种检索方式">直接检索按标题和关键词查找已启用文档的分段。模拟对话会先按正常对话规则判断这条消息是否需要查资料。</GuideDetail>
             <form className="dshc-kb-form" onSubmit={(event) => {
               event.preventDefault()
               if (!probing) void onProbe()
@@ -683,10 +686,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                   )}
                 </Field>
               )}
-              <Field
-                label={probeMode === 'direct' ? '检索问题' : '模拟消息'}
-                hint={probeMode === 'direct' ? '在已启用文档中按标题和关键词寻找分段。' : '沿用正常对话的触发判定，查看当前消息是否会查资料。'}
-              >
+              <Field label={probeMode === 'direct' ? '检索问题' : '模拟消息'}>
                 {({ inputId, describedBy }) => (
                   <Input
                     id={inputId}
@@ -817,8 +817,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
           >
             {diagnose === undefined ? (
               <p className="dshc-read__body">
-                读不到诊断信息（后端可能是旧版本）。这不影响「检索测试」——
-                它走的是另一条路。
+                读不到诊断信息（后端可能是旧版本）。检索测试仍可使用。
               </p>
             ) : (
               <>
@@ -842,8 +841,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                 </dl>
                 {diagnose.sessions.length === 0 ? (
                   <p className="dshc-read__body">
-                    缓存已就绪，但还没收到过真人消息 —— 所以真实对话里暂时不会注入。
-                    去主界面聊一句就会出现在这里。
+                    缓存已就绪，尚未收到真人消息，暂未向对话注入资料。
                   </p>
                 ) : (
                   <ul className="dshc-kb-receipts">
@@ -926,32 +924,27 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
       {/* ── 小说提取 ──────────────────────────────────────────────────── */}
       {tab === 'extract' ? (
         <>
-          <Notice kind="info" title="这一步不是全自动">
-            插件不直接调模型 —— 它会给你一段<strong>精心设计的提取提示词</strong>，你拿去任意模型跑一次，
-            把输出贴回来。这样做的好处：模型你自己选（本地/GPT/Claude 都行），
-            而且结果<strong>必须先被人看一眼</strong>才会写进人设。
-          </Notice>
+          <GuideDetail title="如何提取设定">插件只生成提示词。复制给你选择的模型，再粘贴返回的 JSON。支持纯 JSON、代码块或带解释的输出。核对解析结果后再保存。</GuideDetail>
 
           <Panel
-            title="① 喂料"
-            subtitle="填角色名，粘小说片段（不填也能生成模板）"
+            title="① 角色与小说片段"
             actions={<span className="dshc-read__meta">不写盘</span>}
           >
             <div className="dshc-kb-form">
-              <Field label="角色名" hint="小说里怎么称呼就怎么写。">
+              <Field label="角色名">
                 {({ inputId, describedBy }) => (
                   <Input
                     id={inputId}
                     aria-describedby={describedBy}
                     value={extractName}
-                    placeholder="例如：林栖"
+                    placeholder="例如：示例角色"
                     onChange={(event) => setExtractName(event.target.value)}
                   />
                 )}
               </Field>
               <Field
                 label="小说片段"
-                hint="与这个角色相关的章节最有用。超过 12000 字会截断（提示词里会写明）。"
+                hint="超过 12000 字会截断，提示词中会注明。"
               >
                 {({ inputId, describedBy }) => (
                   <Textarea
@@ -959,7 +952,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                     aria-describedby={describedBy}
                     value={extractNovel}
                     rows={6}
-                    placeholder="把与角色相关的段落粘进来……留空则只生成提示词模板。"
+                    placeholder="粘贴角色相关段落，留空则只生成提示词模板"
                     onChange={(event) => setExtractNovel(event.target.value)}
                   />
                 )}
@@ -998,7 +991,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
 
           {extractPrompt.length === 0 ? null : (
             <Panel
-              title="② 提示词（复制这段去问模型）"
+              title="② 提示词"
               subtitle={fmtBytes(extractPrompt.length)}
               actions={
                 <Button
@@ -1020,22 +1013,19 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
           )}
 
           <Panel
-            title="③ 把模型的输出贴回来"
-            subtitle="会先解析给你看，不会直接写进人设"
+            title="③ 解析模型输出"
+            subtitle="仅预览，不会自动写入人设"
             actions={<span className="dshc-read__meta">不写盘</span>}
           >
             <div className="dshc-kb-form">
-              <Field
-                label="模型输出"
-                hint="带 ```json 代码块也行，裸 JSON 也行，前后有解释文字也行 —— 会自动抠出来。"
-              >
+              <Field label="模型输出">
                 {({ inputId, describedBy }) => (
                   <Textarea
                     id={inputId}
                     aria-describedby={describedBy}
                     value={extractRaw}
                     rows={8}
-                    placeholder="把模型吐出来的 JSON 粘到这里……"
+                    placeholder="粘贴模型返回的 JSON"
                     onChange={(event) => setExtractRaw(event.target.value)}
                   />
                 )}
@@ -1075,7 +1065,7 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                     */}
                   {extractMode !== 'persona' || onSavePersona === undefined ? (
                     <p className="dshc-read__meta">
-                      确认无误后，把上面的内容按字段填进对应的页面。
+                      核对后需手动填入对应页面。
                     </p>
                   ) : (
                     <div className="dshc-kb-form">
@@ -1099,7 +1089,6 @@ export function KnowledgePage({ api, onSavePersona, existingPersona, initialCate
                         >
                           生成补丁预览
                         </Button>
-                        <span className="dshc-read__meta">先看会改什么，再决定存不存</span>
                       </div>
 
                       {patchPreview === undefined ? null : (

@@ -37,7 +37,18 @@ export interface DownloadStickerInput {
   readonly url: string
   readonly purpose: 'sticker_import' | 'share_asset'
   readonly fileNameHint?: string
+  /** 由宿主在首次落盘时执行配额检查、写入和登记。拒绝后不再自行写入。 */
+  readonly store?: StickerDownloadWriter
 }
+
+export type StickerDownloadWriter = (file: {
+  readonly relativePath: string
+  readonly bytes: Uint8Array
+  readonly md5: string
+  readonly purpose: 'sticker_import' | 'share_asset'
+}) =>
+  | { readonly ok: true; readonly fullPath: string; readonly relativePath: string }
+  | { readonly ok: false; readonly reason: string }
 
 export type DownloadStickerResult =
   | {
@@ -385,23 +396,31 @@ export function createStickerDownloader(deps: StickerDownloaderDeps) {
         }
 
         const md5 = createHash('md5').update(bytes).digest('hex')
-        const downloadDir = getDownloadDir()
-        mkdirSync(downloadDir, { recursive: true })
-
         const fileName =
           input.purpose === 'sticker_import'
             ? `import-${md5.slice(0, 12)}-${randomUUID().slice(0, 6)}.${detected.ext}`
             : `${sanitizeStem(input.fileNameHint)}-${md5.slice(0, 8)}.${detected.ext}`
-        const filePath = resolve(downloadDir, fileName)
-        if (!isInsideDir(downloadDir, filePath)) {
-          return { ok: false, reason: '目标路径越界，已拒绝写入' }
+        let filePath: string
+        let relativePath = fileName
+        if (input.store !== undefined) {
+          const stored = input.store({ relativePath, bytes, md5, purpose: input.purpose })
+          if (!stored.ok) return stored
+          filePath = stored.fullPath
+          relativePath = stored.relativePath
+        } else {
+          const downloadDir = getDownloadDir()
+          mkdirSync(downloadDir, { recursive: true })
+          filePath = resolve(downloadDir, fileName)
+          if (!isInsideDir(downloadDir, filePath)) {
+            return { ok: false, reason: '目标路径越界，已拒绝写入' }
+          }
+          writeFileSync(filePath, bytes)
         }
 
-        writeFileSync(filePath, bytes)
         return {
           ok: true,
           filePath,
-          relativePath: fileName,
+          relativePath,
           bytes,
           mime: detected.mime,
           ext: detected.ext,

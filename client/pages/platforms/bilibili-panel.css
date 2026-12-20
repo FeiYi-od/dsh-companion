@@ -83,6 +83,23 @@
 
 /* ── 分节 ───────────────────────────────────────────────────────────── */
 
+.dshc-root .dshc-social {display:grid;gap:12px;min-width:0;font-size:14px;overflow-wrap:anywhere}
+.dshc-root .dshc-social-row {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.dshc-root .dshc-social summary {font-weight:600;cursor:pointer}
+.dshc-root .dshc-social-grid {display:grid;gap:8px 16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));margin:12px 0}
+.dshc-root .dshc-social-grid+.dshc-social-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+.dshc-root .dshc-social-review select {max-width:360px}
+.dshc-root .dshc-social-review label {margin:10px 0 14px}
+.dshc-root .dshc-social .dshc-social-row button {white-space:normal}
+.dshc-root .dshc-social label:not(.dshc-bili-toggle) {display:grid;gap:5px}
+.dshc-root .dshc-social :is(select,input:not([type=checkbox])) {border:1px solid var(--pv2-bili-card-bd);border-radius:10px;font:inherit;color:var(--dshc-fg-1);background:var(--lg-surface-2);padding:9px 12px;width:100%;min-width:0}
+.dshc-root .dshc-social p {line-height:1.6;margin:8px 0}
+.dshc-root .dshc-social-review {padding:14px 16px;border-radius:14px;background:var(--pv2-bili-accent-soft);margin-top:6px}
+.dshc-root .dshc-social-feed {display:grid;gap:10px;padding:14px 16px;border-radius:14px;background:var(--pv2-bili-accent-soft);line-height:1.5}
+.dshc-root .dshc-social-feed strong {margin-right:auto}
+.dshc-root .dshc-social-feed .dshc-social-row:nth-child(2) span {padding:3px 10px;border:1px solid var(--pv2-bili-card-bd);background:var(--lg-surface-2);border-radius:9px}
+.dshc-root .dshc-social :is(details,label)+.dshc-social-row {margin-top:12px}
+.dshc-root .dshc-bili-panel-host>.dshc-bili+.dshc-bili {margin-top:14px}
 .dshc-root .dshc-bili-section {
   overflow: hidden;
   border: 1px solid var(--lg-border);

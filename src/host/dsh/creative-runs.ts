@@ -112,7 +112,7 @@ export type CreativeRunResult =
   | { readonly state: 'written' | 'existing'; readonly work: CreativeWork }
   | { readonly state: 'deferred' | 'failed' }
 
-type DatedCreativeWork = CreativeWork & { readonly dateKey: string; readonly blockId: string }
+export type DatedCreativeWork = CreativeWork & { readonly dateKey: string; readonly blockId: string }
 
 function line(value: string | undefined, max: number): string {
   return (value ?? '').replace(/[\u0000-\u001f\u007f]+/gu, ' ').trim().slice(0, max)
@@ -174,6 +174,8 @@ function priorDraft(work: DatedCreativeWork | undefined, kind: CreativeArtifactK
 /** SQLite reserves each writing slot and serializes chapter progression within a project. */
 export function createCreativeRuns(db: DatabaseSync, options: {
   readonly write: (request: CreativeWriteRequest) => Promise<CreativeWriteResult>
+  /** 新稿或修订稿提交后通知一次，读取已有作品时不触发。 */
+  readonly onSaved?: (identity: string, work: DatedCreativeWork) => void
   readonly now?: () => number
   readonly timeoutMs?: number
   readonly retryMs?: number
@@ -182,6 +184,7 @@ export function createCreativeRuns(db: DatabaseSync, options: {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const retryMs = options.retryMs ?? DEFAULT_RETRY_MS
   const closing = new AbortController()
+  let stopReason = '服务重启中断'
 
   inTransaction(() => {
     db.exec(`CREATE TABLE IF NOT EXISTS companion_creative_run (
@@ -468,8 +471,8 @@ export function createCreativeRuns(db: DatabaseSync, options: {
     }
     update('saving')
     const ready = draft
-    return inTransaction(() => {
-      if (job !== undefined && getJob.get(job.jobId)?.status !== 'running') return { state: 'failed' }
+    const work = inTransaction(() => {
+      if (job !== undefined && getJob.get(job.jobId)?.status !== 'running') return undefined
       const createdAt = new Date(settledAt).toISOString()
       const row = continuing
         ? addRevision.get(...key, project.projectId, project.title, 'creative-' + token, chapter, (previous?.revision ?? 1) + 1,
@@ -478,18 +481,26 @@ export function createCreativeRuns(db: DatabaseSync, options: {
       if (job !== undefined) {
         settleJob(job.jobId, row === undefined ? null : String(row.workId), row === undefined ? '创作时段租约已失效' : null)
       }
-      return row === undefined ? { state: 'failed' } : { state: 'written', work: workOf(row) }
+      return row === undefined ? undefined : workOf(row)
     })
+    if (work === undefined) return { state: 'failed' }
+    if (options.onSaved !== undefined) {
+      try {
+        void Promise.resolve(options.onSaved(identity, work)).catch(() => {})
+      } catch { /* 副本同步失败不影响已提交的作品和任务状态。 */ }
+    }
+    return { state: 'written', work }
   }
 
   return {
-    dispose() {
+    dispose(reason = '服务重启中断') {
       if (closing.signal.aborted) return
+      stopReason = reason
       closing.abort()
       inTransaction(() => {
         for (const jobId of pending.keys()) {
           releaseJobLease.run(jobId)
-          settleJob(jobId, null, '服务重启中断')
+          settleJob(jobId, null, reason)
         }
       })
     },
@@ -514,6 +525,10 @@ export function createCreativeRuns(db: DatabaseSync, options: {
       .all(identity).map((row) => [String(row.projectId), Number(row.chapter)])),
     recent: (identity: string, limit = 30) => recent.all(identity, identity, Math.min(100, Math.max(1, Math.round(limit) || 30))).map(workOf),
     forDateRange: (identity: string, from: string, through: string) => forDateRange.all(identity, identity, from, through).map(workOf),
+    /** 逐条读取所有已保存的原稿和修订稿，不受面板分页限制。 */
+    *archiveWorks(identity: string): Generator<DatedCreativeWork> {
+      for (const row of db.prepare(allWorks).iterate(identity, identity)) yield workOf(row)
+    },
     get(identity: string, workId: string) {
       const row = byId.get(identity, identity, workId)
       return row === undefined ? undefined : workOf(row)
@@ -582,6 +597,6 @@ export function createCreativeRuns(db: DatabaseSync, options: {
   function interruptedJob(job: CreativeJob): CreativeJob {
     const at = new Date(now()).toISOString()
     return { ...job, status: 'failed', stage: 'failed', updatedAt: at, finishedAt: at,
-      elapsedMs: Math.max(0, Date.parse(at) - Date.parse(job.startedAt)), errorReason: '服务重启中断' }
+      elapsedMs: Math.max(0, Date.parse(at) - Date.parse(job.startedAt)), errorReason: stopReason }
   }
 }

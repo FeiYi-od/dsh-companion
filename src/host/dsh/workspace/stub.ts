@@ -22,6 +22,7 @@ import type {
   WorkspacePort,
   WriteFileInput,
 } from './port.ts'
+import { notifySandboxSaved, scopedSandboxSources, validSandboxPath, validSandboxProject, type SandboxSaved } from './source.ts'
 
 /** 单文件上限（字节）：64 KiB。与工具层同口径。 */
 export const MAX_FILE_BYTES = 64 * 1024
@@ -49,23 +50,36 @@ function pseudoSha256(text: string): string {
   return `${part(h1)}${part(h2)}${part(h1 ^ h2)}${part(h1 + h2)}`.repeat(2).slice(0, 64)
 }
 
+type StubOptions = {
+  readonly now?: () => number
+  readonly scope?: () => string
+  readonly onSaved?: SandboxSaved
+}
+
 /**
  * 内存实现。
  *
  * 失败语义：与真实端口一致——配额超限返回 `QUOTA_EXCEEDED`，读不到返回 `NOT_FOUND`，**不抛异常**。
  * 超时行为：全部同步完成，无定时器（`durationMs` 固定 0）。
  */
-export function createStubWorkspacePort(options: { readonly now?: () => number } = {}): WorkspacePort {
-  const files = new Map<string, Map<string, string>>()
+export function createStubWorkspacePort(options: StubOptions = {}): WorkspacePort {
+  const files = new Map<string, Map<string, Map<string, string>>>()
+  const scope = options.scope ?? (() => '')
   const now = options.now ?? (() => Date.now())
   let spawnCount = 0
 
-  const projectOf = (slug: string): Map<string, string> => {
-    const existing = files.get(slug)
-    if (existing !== undefined) return existing
-    const created = new Map<string, string>()
-    files.set(slug, created)
-    return created
+  const projectOf = (identity: string, slug: string): Map<string, string> => {
+    let projects = files.get(identity)
+    if (!projects) {
+      projects = new Map()
+      files.set(identity, projects)
+    }
+    let project = projects.get(slug)
+    if (!project) {
+      project = new Map()
+      projects.set(slug, project)
+    }
+    return project
   }
   const bytesOf = (project: Map<string, string>): number => {
     let total = 0
@@ -87,11 +101,16 @@ export function createStubWorkspacePort(options: { readonly now?: () => number }
     kind: 'stub',
 
     async writeFile(input: WriteFileInput) {
+      if (!validSandboxProject(input.projectSlug) || !validSandboxPath(input.path) || typeof input.content !== 'string') {
+        return fail('INVALID_ARGUMENT', '项目或文件名无效')
+      }
+      const identity = scope()
+      if (!identity && (options.scope || options.onSaved)) return fail('FORBIDDEN_SCOPE', '缺少沙箱身份')
       const bytes = Buffer.byteLength(input.content, 'utf8')
       if (bytes > MAX_FILE_BYTES) {
         return fail('QUOTA_EXCEEDED', `单文件超限：${bytes} > ${MAX_FILE_BYTES} 字节`, { bytes, limit: MAX_FILE_BYTES })
       }
-      const project = projectOf(input.projectSlug)
+      const project = projectOf(identity, input.projectSlug)
       const previous = project.get(input.path)
       const nextTotal = bytesOf(project) - (previous === undefined ? 0 : Buffer.byteLength(previous, 'utf8')) + bytes
       if (nextTotal > MAX_PROJECT_BYTES) {
@@ -101,11 +120,12 @@ export function createStubWorkspacePort(options: { readonly now?: () => number }
         })
       }
       project.set(input.path, input.content)
+      notifySandboxSaved(options.onSaved, identity, input.projectSlug, input.path, input.content)
       return ok(refOf(input.projectSlug, input.path, input.content))
     },
 
     async readFile(input: ReadFileInput) {
-      const content = files.get(input.projectSlug)?.get(input.path)
+      const content = files.get(scope())?.get(input.projectSlug)?.get(input.path)
       if (content === undefined) return fail('NOT_FOUND', `文件不存在：${input.projectSlug}/${input.path}`)
       if (input.lineRange === undefined) return ok(content)
       const lines = content.split(/\r?\n/u)
@@ -128,10 +148,20 @@ export function createStubWorkspacePort(options: { readonly now?: () => number }
     },
 
     async listArtifacts(input: { readonly projectSlug: string }) {
-      const project = files.get(input.projectSlug)
+      const project = files.get(scope())?.get(input.projectSlug)
       if (project === undefined) return ok<readonly ArtifactRef[]>([])
       return ok<readonly ArtifactRef[]>([...project.entries()].map(([path, content]) => refOf(input.projectSlug, path, content)))
     },
+
+    archiveSources: scopedSandboxSources(scope, function* (identity) {
+      const projects = files.get(identity)
+      if (!projects) return
+      for (const [slug, project] of projects) {
+        for (const [path, content] of project) {
+          yield { identity, relativePath: slug + '/' + path, content }
+        }
+      }
+    }),
 
     async health() {
       return ok<WorkspaceHealth>({

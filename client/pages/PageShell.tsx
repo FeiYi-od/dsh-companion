@@ -37,30 +37,27 @@ export function PageShell({ title, hideTitle, purpose, dataSource, dataState, re
   const resolvedState = dataState ?? (ready === undefined ? undefined : ready ? 'ready' : 'unconfigured')
   const showUnconfigured = resolvedState === 'unconfigured'
 
+  const showDataSource = dataSource.length > 0 && (resolvedState === 'error' || showUnconfigured)
+  const hasLead = showDataSource
+  const hasHeaderContent = hasLead || actions != null
+
   return (
     <section className="dshc-stack" aria-label={title}>
-      {/*
-       * 标题行：窄屏必须**换行**（2026-11-09 修）。
-       *
-       * 原来是 `display:flex` 不换行 + 左边 `dshc-grow`，标题说明一长就把
-       * 右侧 `actions` 挤出容器 —— 实测 700px 宽时世界观页的「保存」按钮
-       * 只露出半个「已保存」，**按钮还在，但点不到**。
-       *
-       * `flex-wrap: wrap` + 给 actions 一个 `margin-inline-start: auto`：
-       * 宽屏时按钮仍靠右，窄屏时按钮整块折到下一行、右对齐，不会被裁。
-       */}
-      {!hideTitle || purpose.length > 0 || actions !== undefined ? (
-        <div className="dshc-row dshc-page__head">
-          <div className="dshc-grow">
-            {hideTitle ? null : <h2 className="dshc-panel__title">{title}</h2>}
-            {purpose.length > 0 ? <p className="dshc-read__meta">{purpose}</p> : null}
-          </div>
-          {actions === undefined ? null : <div className="dshc-page__actions">{actions}</div>}
+      {purpose ? <p className="dshc-sr-only">{purpose}</p> : null}
+      {!hideTitle || hasHeaderContent ? (
+        <div className="dshc-row dshc-page__head dshc-page-header" data-title-only={!hasHeaderContent || undefined}>
+          {!hideTitle || hasLead ? (
+            <div className="dshc-grow dshc-page-header__copy">
+              {hideTitle ? null : <h2 className="dshc-panel__title dshc-page-header__title">{title}</h2>}
+              {showDataSource ? <p className="dshc-read__meta dshc-page-header__lead">数据来源：{dataSource}</p> : null}
+            </div>
+          ) : null}
+          {actions == null ? null : <div className="dshc-page__actions">{actions}</div>}
         </div>
       ) : null}
 
-      {dataSource.length > 0 ? (
-        <p className={resolvedState === 'error' || showUnconfigured ? 'dshc-read__meta' : 'dshc-sr-only'}>数据来源：{dataSource}</p>
+      {dataSource.length > 0 && !showDataSource ? (
+        <p className="dshc-sr-only">数据来源：{dataSource}</p>
       ) : null}
 
       {showUnconfigured ? (

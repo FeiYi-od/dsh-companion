@@ -185,6 +185,9 @@ export function createDailyStudy(
       return undefined
     }
     if (!Array.isArray(pages)) return undefined
+    return savePages(input.identity,pages)
+  }
+  async function savePages(identity:string,pages:readonly BrowsedPage[]):Promise<StudyReceipt|undefined>{
     const docs = await store.listDocs()
     const seen = new Set<string>()
     for (const raw of pages) {
@@ -193,7 +196,7 @@ export function createDailyStudy(
       seen.add(page.key)
       const docId = `web-${createHash('sha256').update(page.url).digest('hex').slice(0, 24)}`
       // 同一 URL 已经学入库（跨重启）：Source_Label 里就是引文，不再重复。
-      if (seenSource.get(input.identity, page.url) !== undefined ||
+      if (seenSource.get(identity, page.url) !== undefined ||
         docs.some((doc) => doc.source === page.url && doc.docId !== docId)) continue
       const topic = typeof raw.topic === 'string' ? raw.topic.trim().slice(0, 120) : ''
       const body = [
@@ -239,6 +242,16 @@ export function createDailyStudy(
   }
 
   return {
+    // 仓库研读按实到行程触发，复用普通学习的来源校验和外部资料隔离，不占课程进度。
+    async archiveRepository(identity:string,repo:string,text:string,topic:string){
+      if(!/^[a-z0-9-]{1,39}\/[a-z0-9_.-]{1,100}$/iu.test(repo)||/\/\.+$/u.test(repo))return 'failed' as const
+      const url='https://github.com/'+repo
+      if((await store.listDocs()).some(doc=>doc.source===url))return 'known' as const
+      const saved=await savePages(identity,[{url,title:repo+' · README',text,topic}])
+      if(!saved)return 'failed' as const
+      await refresh()
+      return 'saved' as const
+    },
     recent(identity: string) {
       return readReceipts(readRecent.all(identity))
     },
@@ -251,7 +264,7 @@ export function createDailyStudy(
       running.add(key)
       try {
         const previous = previousSource.get(input.identity, input.dateKey)?.['source_label']
-        const preferWeb = browse !== undefined && ((input.observations?.length ?? 0) > 0 ||
+        const preferWeb = browse !== undefined && (input.topics.some(topic=>topic.startsWith('GitHub · ')) || (input.observations?.length ?? 0) > 0 ||
           (typeof previous === 'string' && !/^https?:\/\//iu.test(previous)))
         const note = (preferWeb
           ? await studyWeb(input) ?? await studyCourse(input)

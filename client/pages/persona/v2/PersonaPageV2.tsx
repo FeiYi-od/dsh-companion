@@ -24,6 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 
 import { Button, Notice, Panel, Progress } from '../../../design-system/components/index.ts'
+import { GuideDetail } from '../../../components/PageGuide.tsx'
 import type { PersonaApi, PersonaDocument, PersonaV2 } from '../../../api/persona.ts'
 import { personaSectionIcon } from '../../../design-system/components/persona-icons.tsx'
 import { BiologySection, IdentitySection, PsychologySection } from './sections-basic.tsx'
@@ -238,7 +239,6 @@ pc-he-yufen 对人类没有意义。名字缺了就用 id 兜底。
           <header className="dshc-pv2-editor-head">
             <div>
               <h2 ref={editorHeading} tabIndex={-1}>人设基座</h2>
-              <p>编辑档案、性格、爱好和生活起点</p>
             </div>
             <div className="dshc-pv2-editor-actions">
               <span className="dshc-pv2-draft-status" role="status" data-dirty={dirty}>
@@ -339,7 +339,7 @@ pc-he-yufen 对人类没有意义。名字缺了就用 id 兜底。
             onEdit={() => editorHeading.current?.focus()} />
           <section className="dshc-pv2-live" aria-label="此刻的她">
             <h2 className="dshc-pv2__aside-title">此刻的她</h2>
-            <p className="dshc-pv2__aside-note">身份、爱好和目标的进度随生活记录更新。</p>
+            <GuideDetail title="状态变化">身份、爱好和目标的进度随生活记录更新。人际关系也会随见面次数、疏远或摩擦而变化。</GuideDetail>
 
             {v2.identities.length === 0 ? null : (
               <div className="dshc-pv2__stack">
@@ -405,10 +405,7 @@ pc-he-yufen 对人类没有意义。名字缺了就用 id 兜底。
             )}
 
             {v2.identities.length === 0 && v2.interests.length === 0 && v2.goals.length === 0 ? (
-              <p className="dshc-pv2__aside-note">
-                还没有可展示的状态。先在左边填一个身份、一个爱好、一个目标，
-                这里就会出现她随时间变化的痕迹。
-              </p>
+              <p className="dshc-pv2__aside-note">还没有可展示的状态。</p>
             ) : null}
 
             <div className="dshc-pv2__stack">
@@ -452,9 +449,6 @@ pc-he-yufen 对人类没有意义。名字缺了就用 id 兜底。
                     </span>
                   </div>
                 ))}
-                <p className="dshc-pv2__aside-note" style={{ margin: 0 }}>
-                  数值会随见面次数慢慢变 —— 久了不见会淡，起摩擦会绷。
-                </p>
               </div>
             )}
 

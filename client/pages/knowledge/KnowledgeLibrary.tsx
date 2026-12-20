@@ -38,16 +38,16 @@ const FULLTEXT_PAGE = 6000
 /** chip 固定顺序（`学习笔记` 只在有货时插在 manual 前，避免常年空 chip）。 */
 const CATEGORY_CHIP_ORDER: readonly KnowledgeFilterKey[] = ['video', 'article', 'research', 'novel', 'manual']
 
-/** 按类别 chip 过滤后的空态文案（「这一类还没有内容」要说清怎么攒出内容来）。 */
+/** 各分类在当前筛选条件下的空状态。 */
 const CATEGORY_EMPTY_HINT: Readonly<Record<KnowledgeFilterKey, string>> = {
-  all: '知识库还是空的——导入一份资料，或让她看个 B 站视频、读篇小说，她会自己记下来。',
-  video: '这一类还没有内容——看个 B 站视频，她会自己记下来。',
-  article: '这一类还没有内容——逛过的知乎/资讯页会归到这里。',
-  research: '这一类还没有内容——她主动检索过的资料会归到这里。',
-  novel: '这一类还没有内容——读一章小说，她会自己记下来。',
-  note: '这一类还没有内容——学习笔记会归到这里。',
-  manual: '这一类还没有内容——手动上传一份文档就出现在这里。',
-  upgradeable: '没有等待升级的视频总结——已有的视频总结都是完整版。',
+  all: '没有匹配的文档。',
+  video: '没有匹配的视频总结。',
+  article: '没有匹配的文章。',
+  research: '没有匹配的检索资料。',
+  novel: '没有匹配的小说。',
+  note: '没有匹配的学习笔记。',
+  manual: '没有匹配的导入文档。',
+  upgradeable: '没有待升级的视频总结。',
 }
 
 /** 清洗段的中文标注（字段 / 核心总结 / 核心要点）。 */
@@ -417,7 +417,7 @@ function FullTextViewer({ api, doc, onClose }: {
             <p className="dshc-read__meta" role="status">全文里没有找到「{activeQuery}」。</p>
           ) : (
             <>
-              <p className="dshc-read__meta" role="status">命中 {String(excerpts.length)} 处片段（每段前后带上下文）。</p>
+              <p className="dshc-read__meta" role="status">命中 {String(excerpts.length)} 处片段。</p>
               <ol className="dshc-kb-fulltext__excerpts">
                 {excerpts.map((excerpt, index) => (
                   <li key={`excerpt-${String(index)}`} className="dshc-kb-fulltext__excerpt">
@@ -498,7 +498,7 @@ function RelatedMemories({ memoryApi, doc, onOpenMemory }: {
       {items === undefined ? (
         <p className="dshc-read__meta" role="status">正在检索相关记忆…</p>
       ) : items.length === 0 ? (
-        <p className="dshc-read__meta">没有与《{doc.title}》相关的记忆——她还没在对话里提起这份资料。</p>
+        <p className="dshc-read__meta">没有与《{doc.title}》相关的记忆。</p>
       ) : (
         <ul className="dshc-kb-related">
           {items.map((item) => (
@@ -732,7 +732,7 @@ export function KnowledgeLibrary({
               {loading ? <p role="status">正在读取文档…</p> : loadFailed ? null : (
                 <>
                   <EmptyArt id="knowledge" />
-                  <p className="dshc-read__body">导入第一份资料，建立可检索的文档库。</p>
+                  <p className="dshc-read__body">文档库暂无资料。</p>
                   <Button variant="primary" size="sm" onClick={onImport}>导入文档</Button>
                 </>
               )}

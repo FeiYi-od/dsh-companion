@@ -4,16 +4,18 @@ import { personaAvatarImageUrl, type PersonaApi, type PersonaAvatarProfile } fro
 import { toDataUri, validateUpload } from '../../../design-system/appearance/appearance.ts'
 import { Button, Notice } from '../../../design-system/components/index.ts'
 import { AvatarArt } from '../../../design-system/components/EmptyArt.tsx'
+import { PLATFORMS,type PlatformId } from '../../../api/platforms.ts'
+import {BrandIcon,BRAND_TINT} from '../../../design-system/components/BrandIcon.tsx'
 
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024
-const PLATFORMS = [{ id: 'qq', name: 'QQ' }, { id: 'bilibili', name: 'B 站' }] as const
 
 function errorOf(cause: unknown, fallback: string) {
   return cause instanceof Error ? cause.message : fallback
 }
 
-function ProfileAvatar({ src, label, size }: { readonly src?: string; readonly label: string; readonly size: number }) {
+function ProfileAvatar({ src, label, size, platform }: { readonly src?: string; readonly label: string; readonly size: number;readonly platform?:PlatformId }) {
   const [failed, setFailed] = useState<string | undefined>(undefined)
+  if (platform && (src === undefined || failed === src)) return <BrandIcon brand={platform} color={BRAND_TINT[platform]} size={size} title={label+'暂不可用'} />
   if (src === undefined || failed === src) return <AvatarArt id="default" width={size} />
   return <img className="dshc-pv2__avatar-image" src={src} alt={label} width={size} height={size}
     {...{ referrerPolicy: 'no-referrer' }} onError={() => setFailed(src)} />
@@ -184,7 +186,7 @@ export function PersonaProfileCard({ api, heading, fullName, age, selfDescriptio
                 const platform = profile?.platforms.find((entry) => entry.platform === id)
                 return (
                   <li key={id}>
-                    <ProfileAvatar src={platform?.avatarUrl} label={`${name} 账号头像`} size={40} />
+                    <ProfileAvatar key={imageVersion} platform={id} src={platform?.avatarUrl} label={`${name} 账号头像`} size={40} />
                     <div>
                       <strong>{platform?.nickname ?? name}</strong>
                       <p className="dshc-pv2__aside-note">

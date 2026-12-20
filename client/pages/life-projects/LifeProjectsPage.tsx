@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { Button, Notice, Panel } from '../../design-system/components/index.ts'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
 import { PageShell } from '../PageShell.tsx'
+import { GuideDetail } from '../../components/PageGuide.tsx'
 import { LifePulseStrip } from '../life-creative/CreativeWorksPage.tsx'
 import type { LifeProjectsOverview, PanelApi } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
@@ -80,6 +81,7 @@ export function LifeProjectsPage({ api, onOpenCreative }: LifeProjectsPageProps)
       }
     >
       <div className="dshc-life-hub">
+        <GuideDetail title="追更规则">书架收录导入的 TXT 和自动追更的小说。每次追更从上次进度续读，并保存阅读摘录。</GuideDetail>
         {state.kind === 'loading' ? (
           <Panel title="生活项目" variant="plain" state="loading">
             <div className="dshc-skeleton" data-dshc-size="block" />
@@ -102,22 +104,22 @@ export function LifeProjectsPage({ api, onOpenCreative }: LifeProjectsPageProps)
         {data ? (
           <>
             <div className="dshc-hub-kpis">
-              <div className="dshc-hub-kpi">
+              {onOpenCreative?<div className="dshc-hub-kpi">
                 <span className="dshc-hub-kpi__label">进行中创作计划</span>
                 <strong className="dshc-hub-kpi__value">{creativeProjects.length} 项</strong>
                 <span className="dshc-hub-kpi__sub">已完成大纲 {doneOutline} / {totalOutline} 期</span>
-              </div>
+              </div>:null}
               <div className="dshc-hub-kpi">
                 <span className="dshc-hub-kpi__label">在读书架</span>
                 <strong className="dshc-hub-kpi__value">{novelShelf.length} 本</strong>
                 <span className="dshc-hub-kpi__sub">
-                  {novelShelf[0] ? `当前：${novelShelf[0].title.slice(0, 18)}` : '放入 TXT 或自动追更后显示'}
+                  {novelShelf[0] ? `当前：${novelShelf[0].title.slice(0, 18)}` : '暂无在读小说'}
                 </span>
               </div>
               <div className="dshc-hub-kpi">
                 <span className="dshc-hub-kpi__label">累计自主学习</span>
                 <strong className="dshc-hub-kpi__value">{recentStudy.length} 篇</strong>
-                <span className="dshc-hub-kpi__sub">已自动沉淀进知识库供对话召回</span>
+                <span className="dshc-hub-kpi__sub">已存入知识库，可在对话中召回</span>
               </div>
             </div>
 
@@ -179,7 +181,6 @@ export function LifeProjectsPage({ api, onOpenCreative }: LifeProjectsPageProps)
               <section className="dshc-stack" aria-label="在读书架进度">
                 <div className="dshc-hub-pulse__head">
                   <h3>在读书架与追更进度（{novelShelf.length}）</h3>
-                  <span className="dshc-read__meta">每次追更自动续读下一批章节并沉淀阅读摘录</span>
                 </div>
                 <div className="dshc-proj-grid">
                   {novelShelf.map((book) => {
@@ -216,7 +217,6 @@ export function LifeProjectsPage({ api, onOpenCreative }: LifeProjectsPageProps)
               <section className="dshc-share-feed" aria-label="近期自主学习记录">
                 <div className="dshc-hub-pulse__head">
                   <h3>近期自主学习沉淀（{recentStudy.length}）</h3>
-                  <span className="dshc-read__meta">阅读公开资料并写入知识库的真实笔记</span>
                 </div>
                 <ul className="dshc-share-list">
                   {recentStudy.map((note) => (

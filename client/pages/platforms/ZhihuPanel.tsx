@@ -377,10 +377,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
   return (
     <ChannelShell>
       {/* ① 两条通道分开说 */}
-      <ChannelSection
-        title="通道状态"
-        hint="知乎分两条：网页（读写聊天）和官方（只读搜索）"
-      >
+      <ChannelSection title="通道状态">
         <ChannelRow
           label="账号"
           value={
@@ -425,7 +422,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
 
       {/* ② 二维码 */}
       {qr === undefined && qrHint === undefined ? null : (
-        <ChannelSection title="扫码登录" hint="二维码在服务器上生成，会自动刷新状态">
+        <ChannelSection title="扫码登录">
           {qr === undefined ? null : (
             <div
               style={{
@@ -449,7 +446,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
       <details className="dshc-activity__advanced"><summary>高级接入设置</summary>
       <ChannelSection
         title="手贴 Cookie"
-        hint="扫码不可用时的退路 · 必须含 z_c0"
+        hint="必须包含 z_c0"
       >
         {/* `Field` 的 children 是**函数**（receives `{ inputId, describedBy }`），
             不是普通节点 —— 它要给 input 注入 id 才能让 label 关联上。 */}
@@ -474,7 +471,7 @@ function ZhihuConnection({ transport }: { readonly transport: AnyTransport }): J
       {/* ④ 官方通道 Secret */}
       <ChannelSection
         title="官方通道"
-        hint="developer.zhihu.com 的 Access Secret · 只影响搜索和热榜"
+        hint="仅用于搜索和热榜"
       >
         <Field label="Access Secret">
           {({ inputId, describedBy }) => (

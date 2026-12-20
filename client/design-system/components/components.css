@@ -8053,6 +8053,94 @@ textarea.dshc-input {
   color: var(--pv2-relation-fill);
 }
 
+/* 人设自带表情。紧凑的静帧网格与上传库共用缩略图材质。 */
+.dshc-root .dshc-bundled {
+  container: bundled-stickers / inline-size;
+  min-width: 0;
+}
+.dshc-root .dshc-bundled-tools,
+.dshc-root .dshc-bundled-grid {
+  display: grid;
+  gap: var(--dshc-s-3);
+}
+.dshc-root .dshc-bundled-tools {grid-template-columns: minmax(0, 1fr) minmax(9rem, 24%)}
+.dshc-root .dshc-bundled-tools > * {min-width: 0; box-sizing: border-box}
+.dshc-root .dshc-bundled-grid {grid-template-columns: repeat(6, minmax(0, 1fr))}
+.dshc-root .dshc-bundled-tile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dshc-s-2);
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--dshc-r-lg);
+  color: var(--dshc-fg-1);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--dshc-fs-13);
+}
+.dshc-root .dshc-bundled-tile .dshc-sticker__cell {
+  width: 100%;
+  box-sizing: border-box;
+  box-shadow: var(--lg-specular);
+  background: var(--lg-surface-3);
+}
+.dshc-root .dshc-bundled-tile .dshc-sticker__img {width: 88%; height: 88%}
+.dshc-root .dshc-bundled-tile:hover .dshc-sticker__cell {border-color: var(--dshc-bd-accent)}
+.dshc-root .dshc-bundled-tile:focus-visible {
+  outline: var(--dshc-focus-w) solid var(--dshc-focus-color);
+  outline-offset: var(--dshc-focus-offset);
+}
+.dshc-root .dshc-bundled-name {overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
+.dshc-root .dshc-bundled-credit {
+  border-top: 1px solid var(--dshc-bd-hairline);
+  padding-top: var(--dshc-s-3);
+  overflow-wrap: anywhere;
+}
+.dshc-root .dshc-bundled-credit a {color: var(--dshc-fg-link); text-underline-offset: .2em}
+.dshc-root .dshc-bundled-detail {
+  width: min(90vw, 28rem);
+  max-height: 88dvh;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 0;
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-r-xl);
+  background: var(--dshc-bg-raised);
+  color: var(--dshc-fg-1);
+  box-shadow: var(--lg-shadow-card);
+}
+.dshc-root .dshc-bundled-detail::backdrop {background: var(--dshc-bg-scrim)}
+.dshc-root .dshc-bundled-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dshc-s-3);
+  padding: var(--dshc-s-5);
+  overflow-wrap: anywhere;
+}
+.dshc-root .dshc-bundled-body h3 {margin: 0; font-size: var(--lg-heading-size)}
+.dshc-root .dshc-bundled-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--dshc-s-3);
+}
+.dshc-root .dshc-bundled-actions a {color: var(--dshc-fg-link); text-underline-offset: .2em}
+.dshc-root .dshc-bundled-body [role=alert] {color: var(--dshc-st-danger-fg)}
+.dshc-root .dshc-bundled-full {width: 100%; height: min(38dvh, 18rem); object-fit: contain}
+@container bundled-stickers (max-width: 660px) {
+  .dshc-root .dshc-bundled-grid {grid-template-columns: repeat(4, minmax(0, 1fr))}
+}
+@container bundled-stickers (max-width: 440px) {
+  .dshc-root .dshc-bundled-tools {grid-template-columns: minmax(0, 1fr)}
+  .dshc-root .dshc-bundled-grid {grid-template-columns: repeat(3, minmax(0, 1fr))}
+}
+@container bundled-stickers (max-width: 290px) {
+  .dshc-root .dshc-bundled-grid {grid-template-columns: repeat(2, minmax(0, 1fr))}
+}
+
 .dshc-root .dshc-stickers__section-body {
   display: flex;
   flex-direction: column;
