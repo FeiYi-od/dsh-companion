@@ -100,12 +100,13 @@ if sys.argv[1] in ("vits", "paraformer"):
     class Tts:
         def __init__(self, config):
             assert config.validate()
+            self.fishy = Path(config.model.vits.model).name == "model.onnx"
         def generate(self, text, *args, **kw):
             assert text in ("测试合成", "打开扣扣，扣扣、扣扣 3点半 AQQ QQ2 _QQ")
             if hasattr(sherpa, "GenerationConfig"):
                 assert not kw and args[0].sid == (186 if text == "测试合成" else 16) and args[0].speed == 1.25
             else:
-                assert not args and kw == dict(sid=0 if text == "测试合成" else 6, speed=1.25)
+                assert not args and kw == dict(sid=0 if text == "测试合成" else 6, speed=1.0 if self.fishy else 1.25)
             return NS(samples=[0.1, -0.1] * 11025, sample_rate=22050)
     class ASR:
         @classmethod
@@ -257,7 +258,11 @@ class Offline(unittest.TestCase):
                 EMPTY, vits=True, speakers=engines.VITS_SPEAKERS + 1, fishy=1))
             with patch.object(self.httpd, "engines", cpu):
                 req = dict(SPEECH, model="sherpa-vits", voice="187", speed=1.25)
-                self.assertEqual(self.request("speech", req)[0], 200)
+                status, _, fast = self.request("speech", req)
+                self.assertEqual(status, 200)
+                status, _, normal = self.request("speech", dict(req, speed=1.0))
+                self.assertEqual(status, 200)
+                self.assertLess(len(fast), len(normal)*0.9)
                 self.assertEqual(self.request("speech", dict(req, voice="0"))[0], 200)
                 invalid = dict(req, voice=str(engines.VITS_SPEAKERS + 1))
                 self.assertEqual(self.request("speech", invalid)[0], 400)
@@ -538,6 +543,22 @@ class Offline(unittest.TestCase):
                 req = dict(SPEECH, model="sherpa-vits", voice="187", speed=1.25)
                 self.assertEqual(self.request("speech", req)[0], 200)
                 download.assert_not_called()
+
+    def test_level_speech(self):
+        from array import array
+        import math
+        codec = Codec(self.backend.ffmpeg, engines.child_env(self.root))
+        for length in (7200, 96000):
+            pcm = array("h", (int(1800 * math.sin(i * math.pi / 40)) for i in range(length)))
+            wav = pcm_wav(pcm.tobytes())
+            def decoded(adjust):
+                mp3 = codec.mp3(wav, 1.2, level_speech=adjust)
+                return array("h", codec.normalize(mp3, 6, recording=True))
+            quiet, loud = decoded(False), decoded(True)
+            rms = lambda samples: math.sqrt(sum(x*x for x in samples)/len(samples))
+            self.assertGreater(rms(loud), 1.6 * rms(quiet))
+            self.assertLess(max(map(abs, loud)), 32000)
+            self.assertLess(abs(len(loud)-len(quiet)), 1200)
 
     def test_cpu_mutual_exclusion(self):
         for flag in ("--tts-dir", "--reference-wav"):

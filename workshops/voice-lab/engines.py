@@ -309,10 +309,12 @@ class Engines:
             sid = 0
         with tempfile.TemporaryDirectory(prefix="voice-vits-") as tmp:
             job = Path(tmp).absolute()
+            # Fishy quantizes phoneme lengths. For predictable playback, synthesize
+            # once at native speed and change tempo without shifting the pitch.
             run_worker(sys.executable, job, job, ["vits", str(vits_dir)],
-                       {"input": text, "speed": speed, "sid": sid, "fishy": fishy})
-            # Sherpa already applied speed during synthesis.
-            return Codec(self.ffmpeg, child_env(job)).mp3(read_limited(job / "output.wav", 12 * MIB), 1)
+                       {"input": text, "speed": 1.0 if fishy else speed, "sid": sid, "fishy": fishy})
+            return Codec(self.ffmpeg, child_env(job)).mp3(
+                read_limited(job / "output.wav", 12 * MIB), speed if fishy else 1.0, level_speech=fishy)
 
     def speech(self, text, speed, reference, reference_text):
         if not present(self.base_dir, BASE_FILES):

@@ -129,7 +129,13 @@ class Codec:
         filters = f"atempo={factor},atempo={factor}" if speed != 1 else "anull"
         return self._run(data, source, raw_args(rate), rate * 2 * seconds, filters)
 
-    def mp3(self, wav, speed):
+    def mp3(self, wav, speed, *, level_speech=False):
         pcm = self.normalize(wav, SPEECH_SECONDS, speed=speed)
+        filters = "anull"
+        if level_speech:
+            # Apply after tempo adjustment, before the only lossy encoding.
+            # Sub-400 ms clips have no complete loudness measurement block.
+            filters = ("loudnorm=I=-15:TP=-2:LRA=7,aresample=24000" if len(pcm) >= 24000
+                       else "volume=7dB,alimiter=limit=0.8:level=0:latency=1")
         return self._run(pcm, raw_args(24000),
-                         ["-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3"], MIB)
+                         ["-ar", "24000", "-c:a", "libmp3lame", "-b:a", "96k", "-f", "mp3"], MIB, filters)
