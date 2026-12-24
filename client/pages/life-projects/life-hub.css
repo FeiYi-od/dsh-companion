@@ -393,13 +393,35 @@
 }
 
 .dshc-root .dshc-creative-prose {
-  white-space: pre-wrap;
   font-family: var(--dshc-font-read);
-  font-size: 0.96rem;
-  line-height: 1.82;
+  font-size: 0.98rem;
+  line-height: 1.92;
   color: var(--dshc-fg-1);
-  max-inline-size: 74ch;
+  max-inline-size: 68ch;
+  padding: 18px 22px;
+  border-radius: var(--dshc-r-lg);
+  background: color-mix(in srgb, var(--dshc-bg-raised) 82%, transparent);
+  border: 1px solid var(--dshc-bd-hairline);
   overflow-wrap: anywhere;
+}
+
+.dshc-root .dshc-creative-prose--sm {
+  font-size: 0.88rem;
+  line-height: 1.8;
+}
+
+.dshc-root .dshc-creative-prose--lg {
+  font-size: 1.12rem;
+  line-height: 2.02;
+}
+
+.dshc-root .dshc-creative-prose p {
+  margin: 0 0 0.95em;
+  text-indent: 2em;
+}
+
+.dshc-root .dshc-creative-prose p:last-child {
+  margin-bottom: 0;
 }
 
 .dshc-root .dshc-creative-code {
@@ -417,10 +439,15 @@
 
 .dshc-root .dshc-creative-sandbox {
   inline-size: 100%;
-  block-size: 460px;
+  block-size: 520px;
   border: 1px solid var(--lg-border-strong);
   border-radius: var(--dshc-r-lg);
   background: var(--dshc-bg-raised);
+}
+
+.dshc-root .dshc-creative-sandbox--script {
+  block-size: 360px;
+  background: #0f172a;
 }
 
 /* ── 分享记录时间轴流 ── */

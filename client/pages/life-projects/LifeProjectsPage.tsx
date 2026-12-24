@@ -81,7 +81,9 @@ export function LifeProjectsPage({ api, onOpenCreative }: LifeProjectsPageProps)
       }
     >
       <div className="dshc-life-hub">
-        <GuideDetail title="追更规则">书架收录导入的 TXT 和自动追更的小说。每次追更从上次进度续读，并保存阅读摘录。</GuideDetail>
+        <GuideDetail title="追更与寻书规则">
+          书架收录导入的 TXT 与她自己上网寻找到的小说。中长篇网文默认按「约 30 天读完一本」的节奏自动连读（每次约 10–45 章 / 5–10 万字），读完当前书或书架空闲时会自动上网搜索新书加入书架并继续追更。
+        </GuideDetail>
         {state.kind === 'loading' ? (
           <Panel title="生活项目" variant="plain" state="loading">
             <div className="dshc-skeleton" data-dshc-size="block" />
@@ -181,10 +183,14 @@ export function LifeProjectsPage({ api, onOpenCreative }: LifeProjectsPageProps)
               <section className="dshc-stack" aria-label="在读书架进度">
                 <div className="dshc-hub-pulse__head">
                   <h3>在读书架与追更进度（{novelShelf.length}）</h3>
+                  <span className="dshc-read__meta">按约 30 天读完一本长篇网文的节奏自动连读，读完后自动上网找新书</span>
                 </div>
                 <div className="dshc-proj-grid">
                   {novelShelf.map((book) => {
                     const pct = book.totalChapters > 0 ? Math.min(100, Math.round((book.readChapters / book.totalChapters) * 100)) : 0
+                    const remaining = Math.max(0, book.totalChapters - book.readChapters)
+                    const pace = book.totalChapters <= 12 ? 3 : Math.max(10, Math.min(45, Math.ceil(book.totalChapters / 30)))
+                    const estDays = remaining > 0 ? Math.max(1, Math.ceil(remaining / pace)) : 0
                     return (
                       <article key={book.bookId} className="dshc-proj-card">
                         <div className="dshc-proj-card__head">
@@ -199,7 +205,10 @@ export function LifeProjectsPage({ api, onOpenCreative }: LifeProjectsPageProps)
                         <h3 className="dshc-proj-card__title">{book.title}</h3>
                         <div className="dshc-proj-progress">
                           <div className="dshc-proj-progress__row">
-                            <span>已读 {book.readChapters} / 共 {book.totalChapters} 章</span>
+                            <span>
+                              已读 {book.readChapters} / 共 {book.totalChapters} 章
+                              {book.status !== 'finished' && estDays > 0 ? ` · 约 ${pace} 章/天，预计 ${estDays} 天读完` : ''}
+                            </span>
                             <strong>{pct}%</strong>
                           </div>
                           <div className="dshc-proj-progress__track">

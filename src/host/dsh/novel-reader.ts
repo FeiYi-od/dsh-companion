@@ -78,6 +78,59 @@ const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024
 const MIN_ONLINE_CHARS = 500
 const MIN_EPISODE_CHARS = 2400
 const MAX_EPISODE_CHARS = 3200
+const DEFAULT_DISCOVERY_TOPICS: readonly string[] = [
+  '科幻 完本',
+  '悬疑 推理 完本',
+  '赛博 都市 完本',
+  '奇幻 冒险 完本',
+  '轻松 日常 完本',
+]
+
+/**
+ * 按「约 1 个月（30 天）看完一本长篇网络小说」动态计算每次追更章数：
+ * - 短篇/测试文本（≤12 章）默认每次 3 章，保持节奏自然；
+ * - 中长篇网文（>12 章）按 totalChapters / 30 动态取 [10, 45] 章（约 5–10 万字/天）。
+ */
+export function computeChaptersPerSession(totalChapters: number, explicit?: number): number {
+  if (explicit !== undefined && Number.isFinite(explicit)) {
+    return Math.max(1, Math.min(50, Math.trunc(explicit)))
+  }
+  if (totalChapters <= 12) return 3
+  return Math.max(10, Math.min(45, Math.ceil(totalChapters / 30)))
+}
+
+/** 从公开网页 HTML 中清洗并提取纯文本小说正文（去除脚本、样式、导航与标签）。 */
+function extractProseFromHtml(html: string): string {
+  const withoutBlocks = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/giu, '\n')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/giu, '\n')
+    .replace(/<(?:nav|header|footer|aside|noscript)\b[^>]*>[\s\S]*?<\/(?:nav|header|footer|aside|noscript)>/giu, '\n')
+    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/section|\/article)\b[^>]*>/giu, '\n')
+    .replace(/<[^>]+>/gu, '')
+    .replace(/&nbsp;/giu, ' ')
+    .replace(/&amp;/giu, '&')
+    .replace(/&lt;/giu, '<')
+    .replace(/&gt;/giu, '>')
+    .replace(/&quot;/giu, '"')
+    .replace(/&#39;/giu, "'")
+  const lines = cleanText(withoutBlocks)
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 6 || HEADER_PATTERN.test(line))
+  return lines.join('\n\n')
+}
+
+function sampleRepresentativeChapters(selected: readonly NovelChapter[], maxNotes = 6): readonly NovelChapter[] {
+  if (selected.length <= maxNotes) return selected
+  const picked: NovelChapter[] = []
+  const lastIndex = selected.length - 1
+  for (let i = 0; i < maxNotes; i += 1) {
+    const idx = Math.round((i * lastIndex) / (maxNotes - 1))
+    const ch = selected[idx]
+    if (ch && !picked.includes(ch)) picked.push(ch)
+  }
+  return picked
+}
 const MAX_EXCERPT_CHARS = 140
 const HEADER_PATTERN =
   /^[ \t\u3000]*(?:第[零一二三四五六七八九十百千万两0-9０-９]{1,9}[章回节集卷部话][^\n]{0,40}|(?:序章|楔子|尾声|番外)[^\n]{0,30}|Chapter\s+\d+[^\n]{0,40})$/gimu
@@ -616,21 +669,29 @@ export function createNovelReader(deps: NovelReaderDeps) {
     const fetched = await (deps.fetchText ?? defaultFetchText)(url, signal).catch(() => undefined)
     if (fetched === undefined || fetched.bytes.byteLength === 0 || fetched.bytes.byteLength > MAX_DOWNLOAD_BYTES) return undefined
     const decoded = decodeNovelBuffer(fetched.bytes)
-    const text = decoded.text.trim()
-    if (text.length < MIN_ONLINE_CHARS) return undefined
-    if (/^(?:<!doctype\s+html|<html\b)/iu.test(text)) return undefined
-    const chapters = splitNovelChapters(decoded.text)
+    let text = decoded.text.trim()
+    const isHtml = /^(?:<!doctype\s+html|<html\b)/iu.test(text)
+    if (isHtml) {
+      // 支持从公开免费小说阅读页/开源书页清洗提取正文（要求至少 1800 字有效中文内容）
+      const extracted = extractProseFromHtml(text)
+      if (extracted.length < 1800) return undefined
+      text = extracted
+    } else if (text.length < MIN_ONLINE_CHARS) {
+      return undefined
+    }
+    const chapters = splitNovelChapters(text)
     if (chapters.length === 0) return undefined
     const finalUrl = publicNovelUrl(fetched.url) ?? url
     const title = cleanTitle(titleHint, 120) || titleFromPath(new URL(finalUrl).pathname)
     const relativePath = 'novels/' + slugFor(title, finalUrl) + '.txt'
+    const payloadBytes = isHtml ? new TextEncoder().encode(text) : fetched.bytes
     const written = guard.writeFile({
       root: 'work',
       relativePath,
-      content: fetched.bytes,
+      content: payloadBytes,
       purpose: 'workspace_temp',
       sourceUrl: finalUrl,
-      note: '上网看小说 TXT',
+      note: isHtml ? '自主寻书网页正文提取 TXT' : '上网看小说 TXT',
     })
     if (!written.ok) return undefined
     const bookId = bookIdFor('web', finalUrl)
@@ -656,37 +717,47 @@ export function createNovelReader(deps: NovelReaderDeps) {
     const queries: string[] = []
     const query = input.query?.trim()
     if (query !== undefined && query !== '') {
-      queries.push(query.slice(0, 80) + ' 小说 txt 下载', 'filetype:txt ' + query.slice(0, 80) + ' 小说')
+      queries.push(query.slice(0, 80) + ' 小说 txt', query.slice(0, 80) + ' 小说 全文阅读')
     }
-    for (const topic of (input.topics ?? []).map((entry) => entry.trim()).filter(Boolean).slice(0, 2)) {
-      queries.push(topic.slice(0, 60) + ' 小说 txt 下载', 'filetype:txt ' + topic.slice(0, 60) + ' 小说')
+    const effectiveTopics = (input.topics ?? []).map((entry) => entry.trim()).filter(Boolean)
+    const chosenTopics = effectiveTopics.length > 0
+      ? effectiveTopics.slice(0, 2)
+      : [DEFAULT_DISCOVERY_TOPICS[Math.abs(Math.floor(now() / 86_400_000)) % DEFAULT_DISCOVERY_TOPICS.length]!]
+    for (const topic of chosenTopics) {
+      queries.push(topic.slice(0, 60) + ' 小说 txt', topic.slice(0, 60) + ' 免费小说 全文')
     }
     const uniqueQueries = [...new Set(queries)].slice(0, 4)
     if (uniqueQueries.length === 0) return undefined
 
-    const candidates: { readonly url: string; readonly title: string }[] = []
+    const txtCandidates: { readonly url: string; readonly title: string }[] = []
+    const webCandidates: { readonly url: string; readonly title: string }[] = []
     const seen = new Set<string>()
     for (const searchQuery of uniqueQueries) {
       if (closing.signal.aborted || signal.aborted) return undefined
       const searchSignal = AbortSignal.any([closing.signal, signal, AbortSignal.timeout(15_000)])
       const hits = await deps.search(searchQuery, searchSignal).catch(() => [])
       for (const hit of hits.slice(0, 12)) {
-        if (candidates.length >= 10) break
+        if (txtCandidates.length + webCandidates.length >= 14) break
         const url = publicNovelUrl(hit.url)
-        if (url === undefined) continue
+        if (url === undefined || seen.has(url)) continue
+        seen.add(url)
+        const item = { url, title: typeof hit.title === 'string' ? hit.title : '' }
         try {
-          if (!/\.txt$/iu.test(new URL(url).pathname)) continue
+          const parsed = new URL(url)
+          if (/\.txt$/iu.test(parsed.pathname) || parsed.hostname === 'raw.githubusercontent.com') {
+            txtCandidates.push(item)
+          } else {
+            webCandidates.push(item)
+          }
         } catch {
           continue
         }
-        if (seen.has(url)) continue
-        seen.add(url)
-        candidates.push({ url, title: typeof hit.title === 'string' ? hit.title : '' })
       }
-      if (candidates.length >= 10) break
+      if (txtCandidates.length >= 6) break
     }
 
-    for (const candidate of candidates) {
+    // 优先直链 TXT / 开源文本库，再回退公开小说网页正文提取
+    for (const candidate of [...txtCandidates, ...webCandidates]) {
       if (closing.signal.aborted || signal.aborted) return undefined
       const added = await downloadCandidate(input.identity, candidate.url, candidate.title, signal).catch(() => undefined)
       if (added !== undefined) return added
@@ -710,7 +781,6 @@ export function createNovelReader(deps: NovelReaderDeps) {
     if (prior !== undefined) return runFromRow(prior)
 
     const notify = deps.onReading?.()
-    const wanted = Math.max(1, Math.min(8, Math.trunc(input.chaptersPerSession ?? 3)))
     const signal = input.signal ?? new AbortController().signal
     let book = input.bookId === undefined ? currentReading(input.identity) : shelf(input.identity, input.bookId)
     if (book === undefined && input.bookId === undefined) {
@@ -733,6 +803,7 @@ export function createNovelReader(deps: NovelReaderDeps) {
     const decoded = decodeNovelBuffer(read.bytes)
     const chapters = splitNovelChapters(decoded.text)
     if (chapters.length === 0) return undefined
+    const wanted = computeChaptersPerSession(chapters.length, input.chaptersPerSession)
     const start = Math.max(0, Math.min(Math.trunc(book.nextChapter), chapters.length))
     if (start >= chapters.length) {
       const at = new Date(input.nowMs ?? now()).toISOString()
@@ -748,6 +819,7 @@ export function createNovelReader(deps: NovelReaderDeps) {
     const atIso = new Date(input.nowMs ?? now()).toISOString()
     const nextChapter = start + selected.length
     const finished = nextChapter >= chapters.length
+    const sampled = sampleRepresentativeChapters(selected, 6)
     const run: NovelReadingRun = {
       identity: input.identity,
       day: input.day,
@@ -758,9 +830,9 @@ export function createNovelReader(deps: NovelReaderDeps) {
       fromChapter: first.index,
       toChapter: last.index,
       chaptersRead: selected.length,
-      chapterTitles: selected.map((chapter) => chapter.title),
-      excerptNotes: selected.map((chapter) => summarizeChapterExcerpt(chapter)),
-      sourceLabel: book.sourceUrl === undefined ? '本地 TXT' : '网络 TXT',
+      chapterTitles: sampled.map((chapter) => chapter.title),
+      excerptNotes: sampled.map((chapter) => summarizeChapterExcerpt(chapter)),
+      sourceLabel: book.sourceUrl === undefined ? '本地 TXT' : '自主寻书 · 网络',
       ...(book.sourceUrl === undefined ? {} : { sourceUrl: book.sourceUrl }),
     }
 

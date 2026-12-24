@@ -73,11 +73,13 @@ const JS_RESTRICTED = new Set([
 const SAFE_WINDOW_MEMBERS = new Set([
   'addEventListener', 'removeEventListener', 'requestAnimationFrame', 'cancelAnimationFrame',
   'devicePixelRatio', 'innerWidth', 'innerHeight',
+  'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'matchMedia',
 ])
 const SAFE_DOCUMENT_MEMBERS = new Set([
   'getElementById', 'querySelector', 'querySelectorAll', 'getElementsByTagName', 'getElementsByClassName',
-  'body', 'documentElement', 'activeElement', 'addEventListener', 'removeEventListener', 'readyState',
-  'createElement', 'createTextNode', 'createDocumentFragment', 'hidden', 'visibilityState', 'fonts',
+  'body', 'head', 'title', 'documentElement', 'activeElement', 'addEventListener', 'removeEventListener',
+  'readyState', 'createElement', 'createTextNode', 'createDocumentFragment', 'hidden', 'visibilityState',
+  'fonts', 'hasFocus',
 ])
 const RESOURCE_PROPERTIES = new Set(['src', 'href', 'srcset', 'action', 'formaction'])
 const HOST_GLOBALS = new Set(['open', 'location', 'history', 'top', 'parent', 'frames'])
@@ -351,14 +353,18 @@ const CSP_META = '<meta http-equiv="Content-Security-Policy" content="default-sr
 const ALLOWED_TAGS = new Set([
   'html', 'head', 'title', 'meta', 'style', 'body', 'script', 'main', 'section', 'article', 'header', 'footer',
   'aside', 'nav', 'div', 'span', 'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'button', 'canvas', 'small', 'strong',
-  'em', 'code', 'pre', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'label', 'input',
-  'select', 'option', 'output', 'meter', 'progress', 'details', 'summary', 'br', 'hr',
+  'em', 'b', 'i', 'kbd', 'mark', 'sub', 'sup', 'code', 'pre', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr',
+  'td', 'th', 'label', 'input', 'select', 'option', 'output', 'meter', 'progress', 'details', 'summary', 'br', 'hr',
+  'svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon', 'text',
 ])
 const VOID_TAGS = new Set(['br', 'hr', 'input', 'meta'])
 const ALLOWED_ATTRIBUTES = new Set([
   'id', 'class', 'style', 'role', 'title', 'lang', 'dir', 'tabindex', 'type', 'width', 'height', 'value', 'name',
   'disabled', 'checked', 'selected', 'min', 'max', 'step', 'for', 'placeholder', 'hidden', 'rows', 'cols',
-  'colspan', 'rowspan', 'open', 'content', 'charset',
+  'colspan', 'rowspan', 'open', 'content', 'charset', 'autocomplete', 'spellcheck', 'autofocus', 'maxlength',
+  'viewbox', 'xmlns', 'd', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'points', 'fill',
+  'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'transform', 'text-anchor',
+  'font-size', 'font-weight',
 ])
 const HTML_TAG = /<\/?([a-z][a-z0-9-]*)(?:[^"'<>]|"[^"]*"|'[^']*')*>/iy
 const HTML_ATTR = /([a-z][a-z0-9-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+)))?/iy
@@ -390,9 +396,13 @@ function attributesOf(raw: string, report: (reason: string) => void): Map<string
   return values
 }
 
+const SAFE_META_NAMES = new Set(['viewport', 'description', 'theme-color', 'color-scheme', 'author'])
+
 function validGameMarkup(source: string, report: (reason: string) => void): string | undefined {
-  const doctype = /^<!doctype\s+html\s*>/iu.exec(source)
-  if (doctype === null || REMOTE_RESOURCE.test(source)) return undefined
+  const cleaned = source.replace(/^(?:\s|<!--[\s\S]*?-->)*/u, '')
+  const doctype = /^<!doctype\s+html\s*>/iu.exec(cleaned)
+  if (doctype === null || REMOTE_RESOURCE.test(cleaned)) return undefined
+  source = cleaned
   const stack: string[] = []
   let cursor = doctype[0].length
   let headEnd: number | undefined
@@ -443,11 +453,12 @@ function validGameMarkup(source: string, report: (reason: string) => void): stri
       hasPolicy = true
       continue
     }
+    const selfClosingSvg = new Set(['path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon'])
     const attr = attributesOf(markup.slice(tag.length + 1, markup.endsWith('/>') ? -2 : -1), report)
-    if (attr === undefined || (markup.endsWith('/>') && !VOID_TAGS.has(tag))) return undefined
+    if (attr === undefined || (markup.endsWith('/>') && !VOID_TAGS.has(tag) && !selfClosingSvg.has(tag))) return undefined
     if (tag === 'meta' && (enclosing !== 'head' ||
-      !(attr.get('charset')?.toLowerCase() === 'utf-8' && attr.size === 1 || attr.get('name') === 'viewport' &&
-        attr.has('content') && attr.size === 2))) return undefined
+      !(attr.get('charset')?.toLowerCase() === 'utf-8' && attr.size === 1 ||
+        SAFE_META_NAMES.has((attr.get('name') ?? '').toLowerCase()) && attr.has('content') && attr.size === 2))) return undefined
     if (tag === 'script' || tag === 'style') {
       const types = tag === 'script' ? ['text/javascript', 'module'] : ['text/css']
       if (attr.size > 0 && (attr.size !== 1 || !types.includes(attr.get('type') ?? ''))) return undefined
@@ -465,11 +476,12 @@ function validGameMarkup(source: string, report: (reason: string) => void): stri
           return undefined
         }
         hasScript = true
-      } else if (content.includes('\\')) {
+      } else if (content.includes('\\') || REMOTE_RESOURCE.test(content) || /\bexpression\s*\(/iu.test(content)) {
+        report('html-style: 样式包含受限资源、转义或表达式')
         return undefined
       }
       cursor = close.index + end[0].length
-    } else if (!VOID_TAGS.has(tag)) {
+    } else if (!VOID_TAGS.has(tag) && !(markup.endsWith('/>') && selfClosingSvg.has(tag))) {
       stack.push(tag)
     }
   }

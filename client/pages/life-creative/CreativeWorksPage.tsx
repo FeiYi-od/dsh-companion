@@ -185,19 +185,124 @@ function CreativePlanCard({
   )
 }
 
+function stripMarkdownFence(raw: string): string {
+  const trimmed = raw.trim()
+  const match = /^`{3,}[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n`{3,}\s*$/u.exec(trimmed)
+  return match?.[1] ? match[1].trim() : trimmed
+}
+
+/** 为单文件 JS 小程序生成离线安全沙箱运行页面（零外链，拦截 console 输出与导出函数）。 */
+function buildScriptRunnerHtml(rawCode: string, title: string): string {
+  const code = stripMarkdownFence(rawCode)
+  const exportedNames: string[] = []
+  const runnable = code.replace(
+    /^([ \t]*)export\s+(?:default\s+)?(async\s+function|function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gmu,
+    (_m, indent: string, kw: string, name: string) => {
+      exportedNames.push(name)
+      return `${indent}${kw} ${name}`
+    },
+  )
+  const escapedTitle = title.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] ?? ch))
+  const encodedCode = JSON.stringify(runnable)
+  const encodedExports = JSON.stringify(exportedNames)
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';">
+<title>${escapedTitle}</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 14px 16px; font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0f172a; color: #e2e8f0; }
+  .head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid rgba(148,163,184,.25); font-family: system-ui, sans-serif; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(56,189,248,.16); color: #7dd3fc; }
+  .line { padding: 4px 8px; border-radius: 6px; margin-bottom: 4px; white-space: pre-wrap; word-break: break-word; background: rgba(30,41,59,.7); }
+  .warn { color: #fbbf24; background: rgba(245,158,11,.12); }
+  .err { color: #f87171; background: rgba(239,68,68,.14); }
+  .ok { color: #34d399; font-size: 12px; margin-top: 10px; font-family: system-ui, sans-serif; }
+  .exports { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(59,130,246,.12); color: #bfdbfe; font-size: 12px; font-family: system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<div class="head"><strong>${escapedTitle} · 沙箱运行输出</strong><span class="badge">离线安全沙箱</span></div>
+<div id="out"></div>
+<script>
+(function(){
+  const out = document.getElementById('out');
+  const format = (v) => {
+    if (typeof v === 'string') return v;
+    try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+  };
+  let count = 0;
+  const push = (cls, args) => {
+    count++;
+    const div = document.createElement('div');
+    div.className = 'line' + (cls ? ' ' + cls : '');
+    div.textContent = Array.from(args).map(format).join(' ');
+    out.appendChild(div);
+  };
+  const console = {
+    log: (...a) => push('', a),
+    info: (...a) => push('', a),
+    warn: (...a) => push('warn', a),
+    error: (...a) => push('err', a),
+    table: (d) => push('', [d]),
+  };
+  const exportsList = ${encodedExports};
+  const code = ${encodedCode};
+  try {
+    const fn = new Function('console', '"use strict";\\n' + code);
+    fn(console);
+    if (count === 0) {
+      push('', ['脚本执行完毕（未产生 console 输出，可查看下方导出或源码）。']);
+    }
+    if (exportsList.length > 0) {
+      const box = document.createElement('div');
+      box.className = 'exports';
+      box.textContent = '已导出接口：' + exportsList.join('、');
+      out.appendChild(box);
+    }
+    const ok = document.createElement('div');
+    ok.className = 'ok';
+    ok.textContent = '✓ 沙箱试跑成功（共输出 ' + count + ' 条记录）';
+    out.appendChild(ok);
+  } catch (e) {
+    push('err', ['运行出错：' + (e && e.message ? e.message : String(e))]);
+  }
+})();
+</script>
+</body>
+</html>`
+}
+
 function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
   const [message, setMessage] = useState('')
-  const [previewMode, setPreviewMode] = useState<'preview' | 'source'>(work.artifactKind === 'game' ? 'preview' : 'source')
+  const isInteractive = work.artifactKind === 'game' || work.artifactKind === 'script'
+  const [previewMode, setPreviewMode] = useState<'preview' | 'source'>(isInteractive ? 'preview' : 'source')
+  const [runSeed, setRunSeed] = useState(0)
+  const [fontSize, setFontSize] = useState<'sm' | 'md' | 'lg'>('md')
   const extension = work.artifactKind === 'script' ? 'mjs' : work.artifactKind === 'game' ? 'html' : undefined
   const label = extension === undefined ? '正文' : '源码'
+  const cleanBody = stripMarkdownFence(work.body)
+  const charCount = cleanBody.replace(/\s+/gu, '').length
+  const readMinutes = Math.max(1, Math.round(charCount / 450))
+  const paragraphs = extension === undefined
+    ? cleanBody.split(/\n{2,}|\n/u).map((p) => p.trim()).filter(Boolean)
+    : []
   const planMeta = [
     ...(work.tokenBudget === undefined ? [] : [`单次上限 ${tokenFmt.format(work.tokenBudget)} Token`]),
     ...(work.reservedTokens === undefined ? [] : [`本次预留 ${tokenFmt.format(work.reservedTokens)} Token`]),
   ]
 
+  useEffect(() => {
+    setPreviewMode(work.artifactKind === 'game' || work.artifactKind === 'script' ? 'preview' : 'source')
+    setRunSeed(0)
+    setMessage('')
+  }, [work.workId, work.artifactKind])
+
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(work.body)
+      await navigator.clipboard.writeText(cleanBody)
       setMessage(`${label}已复制到剪贴板。`)
     } catch {
       setMessage(`剪贴板不可用，可以手动选中${label}后复制。`)
@@ -205,7 +310,7 @@ function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
   }
 
   const download = (suffix: 'mjs' | 'html') => {
-    const url = URL.createObjectURL(new Blob([work.body], { type: 'application/octet-stream' }))
+    const url = URL.createObjectURL(new Blob([cleanBody], { type: 'application/octet-stream' }))
     const link = document.createElement('a')
     link.href = url
     link.download = sourceFilename(work, suffix)
@@ -225,6 +330,9 @@ function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
           <div className="dshc-proj-card__tags" style={{ marginBlockEnd: '6px' }}>
             {work.artifactKind ? <span className="dshc-proj-tag" data-tone="creative">{ARTIFACT_LABELS[work.artifactKind]}</span> : null}
             <span className="dshc-proj-tag">{work.projectTitle} · {installment(work)}</span>
+            {extension === undefined ? (
+              <span className="dshc-proj-tag">{tokenFmt.format(charCount)} 字 · 约 {readMinutes} 分钟读完</span>
+            ) : null}
           </div>
           <h3 className="dshc-panel__title">{work.title}</h3>
           <p className="dshc-read__meta" style={{ margin: '4px 0 0' }}>
@@ -233,16 +341,31 @@ function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
             {planMeta.length > 0 ? ` · ${planMeta.join(' · ')}` : ''}
           </p>
         </div>
-        <div className="dshc-row" style={{ flexWrap: 'wrap' }}>
-          {work.artifactKind === 'game' ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setPreviewMode((m) => (m === 'preview' ? 'source' : 'preview'))}
-            >
-              {previewMode === 'preview' ? '查看源码' : '沙箱试玩'}
-            </Button>
-          ) : null}
+        <div className="dshc-row" style={{ flexWrap: 'wrap', gap: '6px' }}>
+          {isInteractive ? (
+            <>
+              <Button
+                variant={previewMode === 'preview' ? 'primary' : 'secondary'}
+                size="sm"
+                onClick={() => setPreviewMode((m) => (m === 'preview' ? 'source' : 'preview'))}
+              >
+                {previewMode === 'preview' ? '查看源码' : work.artifactKind === 'game' ? '沙箱试玩' : '沙箱试跑'}
+              </Button>
+              {previewMode === 'preview' ? (
+                <Button variant="ghost" size="sm" onClick={() => setRunSeed((n) => n + 1)}>
+                  {work.artifactKind === 'game' ? '重新开始' : '重新运行'}
+                </Button>
+              ) : null}
+            </>
+          ) : (
+            <div className="dshc-row" style={{ gap: '4px' }} role="group" aria-label="阅读字号">
+              {(['sm', 'md', 'lg'] as const).map((sz) => (
+                <Button key={sz} variant={fontSize === sz ? 'secondary' : 'ghost'} size="sm" onClick={() => setFontSize(sz)}>
+                  {sz === 'sm' ? '小字' : sz === 'md' ? '中字' : '大字'}
+                </Button>
+              ))}
+            </div>
+          )}
           <Button variant="ghost" size="sm" onClick={() => void copy()}>复制{label}</Button>
           {extension ? (
             <Button variant="secondary" size="sm" onClick={() => download(extension)}>下载 .{extension}</Button>
@@ -254,16 +377,29 @@ function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
 
       {work.artifactKind === 'game' && previewMode === 'preview' ? (
         <iframe
-          className="dshc-creative-sandbox"
+          key={`${work.workId}-game-${runSeed}`}
+          className="dshc-creative-sandbox dshc-creative-sandbox--game"
           title={`${work.title} 离线小游戏预览`}
           sandbox="allow-scripts"
-          srcDoc={work.body}
+          srcDoc={cleanBody}
+        />
+      ) : work.artifactKind === 'script' && previewMode === 'preview' ? (
+        <iframe
+          key={`${work.workId}-script-${runSeed}`}
+          className="dshc-creative-sandbox dshc-creative-sandbox--script"
+          title={`${work.title} 小程序沙箱试跑`}
+          sandbox="allow-scripts"
+          srcDoc={buildScriptRunnerHtml(cleanBody, work.title)}
         />
       ) : extension === undefined ? (
-        <div className="dshc-creative-prose">{work.body}</div>
+        <div className={`dshc-creative-prose dshc-creative-prose--${fontSize}`}>
+          {paragraphs.map((para, idx) => (
+            <p key={idx}>{para}</p>
+          ))}
+        </div>
       ) : (
         <pre tabIndex={0} aria-label={`${ARTIFACT_LABELS[work.artifactKind ?? 'script']}源码`} className="dshc-creative-code">
-          <code>{work.body}</code>
+          <code>{cleanBody}</code>
         </pre>
       )}
     </article>
