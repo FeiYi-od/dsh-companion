@@ -55,6 +55,7 @@ const CSS_FILES = [
    * 又要能覆盖其中几条（比如卡片背景）。
    */
   'client/pages/platforms/bilibili-panel.css',
+  'client/pages/platforms/connection-alerts.css',
   'client/pages/extensions/extensions.css',
   'client/pages/extensions/resident.css',
   'client/pages/extensions/bubble-play.css',
@@ -70,7 +71,6 @@ const CSS_FILES = [
   'client/pages/vpn-settings.css',
   'client/pages/extensions/web-art-viewport.css',
   'client/pages/extensions/voice.css',
-  'client/pages/extensions/read-aloud.css',
   'client/pages/extensions/singing-mix.css',
   'client/pages/extensions/personal-voice.css',
   'client/pages/extensions/voice-lab.css',

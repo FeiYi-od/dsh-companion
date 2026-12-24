@@ -329,6 +329,8 @@ export interface GraphNode {
     | 'commitment'
     | 'world-entity'
   readonly label: string
+  /** 记忆完整正文（星图直出，点击星体详情时本地零延迟展开，无需二次请求）。 */
+  readonly contentFull?: string
   /**
    * 度数（v1.2 新增）。作用域：面板据此决定节点大小与是否优先展开；
    * 也是 §11.6「关系类型不得只靠颜色区分」的辅助维度（大小 + 形状 + 标签三重编码）。
@@ -355,7 +357,7 @@ export interface GraphNode {
   /**
    * 这条记忆的对话对象（2026-11-18）。
    *
-   * 形如 `私聊 联系人甲(100000001)` / `群 100000004` —— 给人看的一句话。
+   * 形如 `私聊 主人(10001)` / `群 1135688770` —— 给人看的一句话。
    * 来源：`memory.session_id → platform_session.conversation`；
    * 缺省表示没有足够的信息识别具体对话对象。
    */
@@ -365,9 +367,9 @@ export interface GraphNode {
    *
    * 和 `target` 是两件事，不能混：
    * ```text
-   * target      跟谁的对话 → 「私聊 100000001」/「群 100000004」
+   * target      跟谁的对话 → 「私聊 10001」/「群 1135688770」
    *                         只有真追到会话才有，追不到就缺省
-   * ownerLabel  记忆归谁   → 「主人」/「示例联系人」
+   * ownerLabel  记忆归谁   → 「主人」/「杳」
    *                         只要挂在某个人名下就有值
    * ```
    * 把 owner 塞进 `target` 会让「来源不明」和「跟某人对话」看起来一样，

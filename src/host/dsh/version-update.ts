@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { compareVersions, type VersionStatus } from '../../contracts/providers/version.ts'
 import { githubRequest, readLimited } from './plugin-catalog.ts'
@@ -35,7 +35,14 @@ export function createVersionUpdate(options: {
 }) {
   const request = githubRequest(options.fetch)
   const now = options.now ?? Date.now
-  const current = String(read(join(options.packageRoot, 'package.json'))['version'] ?? '')
+  const pkgPath = join(options.packageRoot, 'package.json')
+  const pkg = read(pkgPath)
+  const current = String(pkg['version'] ?? '')
+  const updatedAt = (() => {
+    const raw = typeof pkg['releasedAt'] === 'string' && pkg['releasedAt'].trim().length > 0 ? pkg['releasedAt'].trim() : undefined
+    if (raw !== undefined && Number.isFinite(Date.parse(raw))) return raw
+    try { return statSync(pkgPath).mtime.toISOString() } catch { return undefined }
+  })()
   const dir = join(options.dataDir, 'updates')
   const archive = join(dir, 'release.tgz')
   const ticket = join(dir, 'request.json')
@@ -48,7 +55,7 @@ export function createVersionUpdate(options: {
       atomic(join(dir, 'running.json'), JSON.stringify({ version: current, pid: process.pid }))
     } catch { /* Read-only deployments still support checking for updates. */ }
   }
-  let status: VersionStatus = { current, phase: 'checking', canApply: false }
+  let status: VersionStatus = { current, ...(updatedAt ? { updatedAt } : {}), phase: 'checking', canApply: false }
   let ready: { version: string; digest: string; size: number } | undefined
   let pending: Promise<void> | undefined
   let nextCheck = 0
@@ -60,7 +67,7 @@ export function createVersionUpdate(options: {
   }
 
   async function check() {
-    status = { current, phase: 'checking', canApply: false }
+    status = { current, ...(updatedAt ? { updatedAt } : {}), phase: 'checking', canApply: false }
     ready = undefined
     const response = await request(api, new Set(['api.github.com']), AbortSignal.timeout(12_000), 'application/vnd.github+json')
     if (!response.ok) {
@@ -74,8 +81,19 @@ export function createVersionUpdate(options: {
     if (!tag.startsWith('v') || latest.startsWith('v') || diff === undefined || release['prerelease'] || release['draft']) {
       return fail('无法识别正式发布版本，请核对 GitHub Release。')
     }
+    const latestUpdatedAt = typeof release['published_at'] === 'string' && Number.isFinite(Date.parse(release['published_at']))
+      ? release['published_at']
+      : undefined
     nextCheck = now() + checkInterval
-    status = { current, latest, checkedAt: now(), phase: diff === 0 ? 'current' : diff < 0 ? 'ahead' : 'downloading', canApply: false }
+    status = {
+      current,
+      ...(updatedAt ? { updatedAt } : {}),
+      latest,
+      ...(latestUpdatedAt ? { latestUpdatedAt } : {}),
+      checkedAt: now(),
+      phase: diff === 0 ? 'current' : diff < 0 ? 'ahead' : 'downloading',
+      canApply: false,
+    }
     if (diff <= 0) return
     const name = 'dsh-companion-' + latest + '.tgz'
     const url = 'https://github.com/' + repo + '/releases/download/' + tag + '/' + name
@@ -111,7 +129,7 @@ export function createVersionUpdate(options: {
     if (existsSync(ticket)) {
       requestedAt = Number(applying['timestamp'])
       if (now() - requestedAt < 4 * 60_000) return {
-        current, latest: String(applying['version']), phase: 'applying', canApply: false,
+        current, ...(updatedAt ? { updatedAt } : {}), latest: String(applying['version']), phase: 'applying', canApply: false,
       }
       fail('更新服务未及时响应，请检查服务状态。')
       return status

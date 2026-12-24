@@ -123,6 +123,9 @@ export async function call<T>(
     const response = await fetch(url, {
       method: spec.method,
       credentials: 'same-origin',
+      ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? { signal: AbortSignal.timeout(25_000) }
+        : {}),
       headers: {
         accept: 'application/json',
         [AUTH.requestIdHeader]: nextRequestId(),
@@ -167,7 +170,8 @@ function unwrap<T>(raw: unknown, status: number): T {
     throw new PanelApiError((record.error.code as PanelErrorCode) ?? statusToCode(status), record.error.message ?? '调用失败')
   }
   if (record.data !== undefined) return record.data
-  if (record.ok === true) return record.value as T
+  // 只有带 value 的成功信封才解包，保留直接返回的 { ok: true, ...业务字段 }。
+  if (record.ok === true && 'value' in record) return record.value as T
   if (record.ok === false) throw new PanelApiError((record.code as PanelErrorCode) ?? 'BACKEND_ERROR', record.message ?? '调用失败')
   return raw as T
 }

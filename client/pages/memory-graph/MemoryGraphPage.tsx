@@ -30,7 +30,7 @@ export interface MemoryGraphPageProps {
   readonly onOpenKnowledge?: (opts?: { readonly category?: KnowledgeFilterKey; readonly docId?: string }) => void
 }
 
-type MemoryStar = StarNode & { readonly archived?:boolean; readonly detailViewer?:{kind:'contact'|'group';id:string}; readonly sourcePrecision?: 'verified' | 'inferred' }
+type MemoryStar = StarNode & { readonly contentFull?: string; readonly archived?:boolean; readonly detailViewer?:{kind:'contact'|'group';id:string}; readonly sourcePrecision?: 'verified' | 'inferred' }
 
 const EMPTY_NODES: readonly MemoryStar[] = []
 const EMPTY_EDGES: readonly StarEdge[] = []
@@ -103,22 +103,29 @@ function StarDetails({ node, edgeCount, onClear, knowledgeApi, onOpenKnowledge, 
   readonly onOpenKnowledge?: (opts?: { readonly docId?: string }) => void
 }) {
   const dialog=useRef<HTMLDialogElement|null>(null)
-  const [full,setFull]=useState<string|undefined>(undefined)
+  const initialFull = typeof node?.contentFull === 'string' && node.contentFull.length > 0 ? node.contentFull : undefined
+  const [full,setFull]=useState<string|undefined>(initialFull)
   useEffect(()=>{
     const el=dialog.current
     if(!el||!node)return
     el.addEventListener('cancel',onClear)
     el.showModal()
+    if (typeof node.contentFull === 'string' && node.contentFull.length > 0) {
+      setFull(node.contentFull)
+      return ()=>{el.removeEventListener('cancel',onClear);el.close()}
+    }
     let active=true
     const reader=node.detailViewer?api?.forViewer?.(node.detailViewer):api
     if(node.kind==='memory'&&reader?.get){
+      const timer = globalThis.setTimeout(() => { if (active) setFull((prev) => prev ?? '') }, 6_000)
       void reader.get(node.id).then(data=>{
         const body=(data as {contentFull?:unknown})?.contentFull
         if(active)setFull(typeof body==='string'?body:'')
-      }).catch(()=>{if(active)setFull('')})
+      }).catch(()=>{if(active)setFull('')}).finally(() => globalThis.clearTimeout(timer))
     }else setFull('')
     return ()=>{active=false;el.removeEventListener('cancel',onClear);el.close()}
   },[node,api])
+  const displayText = full && full.length > 0 ? full : node?.label ?? ''
   return (
     <dialog className="dshc-memory-dialog" ref={dialog} aria-label="星体详情"
       onClick={e=>{if(e.target===e.currentTarget)onClear()}}>
@@ -132,8 +139,7 @@ function StarDetails({ node, edgeCount, onClear, knowledgeApi, onOpenKnowledge, 
             <span className="dshc-badge dshc-badge--empty">{statusName(node.status)}</span>
             {node.archived && node.status!=='archived'?<span className="dshc-badge dshc-badge--empty">已归档</span>:null}
           </div>
-          <p className="dshc-star-detail__excerpt">{full===undefined?'正在读取记忆…':full||node.label}</p>
-          {full==='' && node.kind==='memory'?<span>完整正文不可用，仅显示预览。</span>:null}
+          <p className="dshc-star-detail__excerpt">{displayText || '暂无记忆正文'}</p>
           <dl className="dshc-star-detail__facts">
             <dt>平台来源</dt><dd>{sourceDescription(node)}</dd>
             {/*

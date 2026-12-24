@@ -17,23 +17,26 @@ import { APPEARANCE_IMAGES, APPEARANCE_VARIANTS } from './assets.generated.ts'
 import { PRESET_PALETTES } from './palettes.generated.ts'
 
 /**
- * 预设 ID。
- *
+ * 精选预设 ID（与液态玻璃、点阵游动鲸鱼及星图高契合的 6 套风格）。
  * 顺序与面板展示一致，默认预设置于首位。
  */
 export type PresetId =
   | 'cobaltLace'
-  | 'sunlit'
-  | 'nightSky'
-  | 'garden'
   | 'oceanGlass'
-  | 'plain'
+  | 'nightSky'
+  | 'sunlit'
   | 'dawn'
-  | 'dusk'
-  | 'paper'
-  | 'jade'
-  | 'ink'
-  | 'amber'
+  | 'plain'
+
+/** 历史版本已下线预设的平滑回退映射（保证旧配置零报错自动迁移）。 */
+const LEGACY_PRESET_FALLBACK: Readonly<Record<string, PresetId>> = {
+  garden: 'oceanGlass',
+  jade: 'oceanGlass',
+  dusk: 'nightSky',
+  amber: 'nightSky',
+  paper: 'plain',
+  ink: 'plain',
+}
 export type AppearanceMode = 'light' | 'dark' | 'system'
 export type GlassTierId = 'full' | 'reduced' | 'solid'
 
@@ -65,112 +68,55 @@ const photo = (id: keyof typeof APPEARANCE_IMAGES, opacity: number) => ({
   opacity,
 })
 
-/** 每个预设：展示信息 + 调色板（生成产物）+ 该组合是否有专用插画。 */
+/** 每个预设：展示信息 + 调色板（生成产物）+ 该组合是否有专用插画（精选 6 套高匹配主题）。 */
 export const PRESETS: readonly PresetMeta[] = [
   {
     id: 'cobaltLace',
     displayName: '晴窗鲸蓝',
-    description: '晴窗钴蓝、珠白蕾丝与紫晶微光，明暗双图',
+    description: '默认主推 · 晴窗钴蓝、珠白蕾丝与紫晶微光，明暗双图',
     swatch: PRESET_PALETTES.cobaltLace.swatch,
-    light: { ...PRESET_PALETTES.cobaltLace.light, image: photo('cobaltLaceLight', 0.50) },
-    dark: { ...PRESET_PALETTES.cobaltLace.dark, image: photo('cobaltLaceDark', 0.58) },
-  },
-  {
-    id: 'sunlit',
-    displayName: '晨光玻璃',
-    description: '晨光透进来，暖白与淡紫交织',
-    swatch: PRESET_PALETTES.sunlit.swatch,
-    light: { ...PRESET_PALETTES.sunlit.light, image: photo('sunlit', 0.5) },
-    dark: PRESET_PALETTES.sunlit.dark,
-  },
-  {
-    id: 'nightSky',
-    displayName: '暮夜星河',
-    description: '深蓝靛紫微青：安静、适合夜里开着',
-    swatch: PRESET_PALETTES.nightSky.swatch,
-    light: PRESET_PALETTES.nightSky.light,
-    dark: { ...PRESET_PALETTES.nightSky.dark, image: photo('nightSky', 0.55) },
-  },
-  {
-    id: 'garden',
-    displayName: '静谧花园',
-    description: '鼠尾草绿、暖米与淡金：自然一点的浅色',
-    swatch: PRESET_PALETTES.garden.swatch,
-    light: { ...PRESET_PALETTES.garden.light, image: photo('garden', 0.42) },
-    dark: PRESET_PALETTES.garden.dark,
+    light: { ...PRESET_PALETTES.cobaltLace.light, image: photo('cobaltLaceLight', 0.46) },
+    dark: { ...PRESET_PALETTES.cobaltLace.dark, image: photo('cobaltLaceDark', 0.54) },
   },
   {
     id: 'oceanGlass',
     displayName: '浅海微光',
-    description: '明暗双图：浅海折射与深海微光，液态玻璃专属质感',
+    description: '明暗双图 · 浅海折射与深海微光，最搭海洋鲸鱼动效',
     swatch: PRESET_PALETTES.oceanGlass.swatch,
-    light: { ...PRESET_PALETTES.oceanGlass.light, image: photo('oceanGlassLight', 0.48) },
-    dark: { ...PRESET_PALETTES.oceanGlass.dark, image: photo('oceanGlassDark', 0.56) },
+    light: { ...PRESET_PALETTES.oceanGlass.light, image: photo('oceanGlassLight', 0.45) },
+    dark: { ...PRESET_PALETTES.oceanGlass.dark, image: photo('oceanGlassDark', 0.54) },
   },
   {
-    id: 'plain',
-    displayName: '纯净无图',
-    description: '不加载任何插画：只有极淡的层次，最省电',
-    swatch: PRESET_PALETTES.plain.swatch,
-    light: PRESET_PALETTES.plain.light,
-    dark: PRESET_PALETTES.plain.dark,
+    id: 'nightSky',
+    displayName: '暮夜星河',
+    description: '深蓝靛紫微青 · 安静通透，呼应记忆星图与夜览',
+    swatch: PRESET_PALETTES.nightSky.swatch,
+    light: PRESET_PALETTES.nightSky.light,
+    dark: { ...PRESET_PALETTES.nightSky.dark, image: photo('nightSky', 0.52) },
   },
-  /**
-   * ── 2026-11-08 新增六套（配 ComfyUI 生成的背景图）──────────────────────
-   *
-   * 每套都有**五种比例的插画**（16:9 / 16:10 / 21:9 / 3:4 / 9:19），
-   * 由 `scripts/gen-style-backgrounds.mjs` 生成、`build-appearance-assets.mjs` 编码进产物。
-   *
-   * 明暗分工与旧三套一致：light 用亮图，dark 用同色系压暗的渐变（不套亮图）。
-   * 插画透明度统一 0.45 —— 它们要垫在玻璃卡片下面，太实会抢正文。
-   */
+  {
+    id: 'sunlit',
+    displayName: '晨光玻璃',
+    description: '晨光透进来，暖白与淡紫交织的通透玻璃感',
+    swatch: PRESET_PALETTES.sunlit.swatch,
+    light: { ...PRESET_PALETTES.sunlit.light, image: photo('sunlit', 0.46) },
+    dark: PRESET_PALETTES.sunlit.dark,
+  },
   {
     id: 'dawn',
-    displayName: '晨雾',
-    description: '灰蓝与淡粉的晨雾，最柔的一套',
+    displayName: '海雾晨岚',
+    description: '灰蓝与淡粉的柔和海雾，低饱和不抢正文',
     swatch: PRESET_PALETTES.dawn.swatch,
-    light: { ...PRESET_PALETTES.dawn.light, image: photo('dawn', 0.45) },
+    light: { ...PRESET_PALETTES.dawn.light, image: photo('dawn', 0.42) },
     dark: PRESET_PALETTES.dawn.dark,
   },
   {
-    id: 'dusk',
-    displayName: '暮色',
-    description: '深靛到暖琥珀的黄昏，适合傍晚开着',
-    swatch: PRESET_PALETTES.dusk.swatch,
-    light: PRESET_PALETTES.dusk.light,
-    dark: { ...PRESET_PALETTES.dusk.dark, image: photo('dusk', 0.5) },
-  },
-  {
-    id: 'paper',
-    displayName: '宣纸',
-    description: '暖白纸感，最不抢眼的一套',
-    swatch: PRESET_PALETTES.paper.swatch,
-    light: { ...PRESET_PALETTES.paper.light, image: photo('paper', 0.4) },
-    dark: PRESET_PALETTES.paper.dark,
-  },
-  {
-    id: 'jade',
-    displayName: '青瓷',
-    description: '淡青瓷绿，安静偏冷',
-    swatch: PRESET_PALETTES.jade.swatch,
-    light: { ...PRESET_PALETTES.jade.light, image: photo('jade', 0.45) },
-    dark: PRESET_PALETTES.jade.dark,
-  },
-  {
-    id: 'ink',
-    displayName: '淡墨',
-    description: '极淡的水墨层次，克制',
-    swatch: PRESET_PALETTES.ink.swatch,
-    light: { ...PRESET_PALETTES.ink.light, image: photo('ink', 0.42) },
-    dark: PRESET_PALETTES.ink.dark,
-  },
-  {
-    id: 'amber',
-    displayName: '暖灯',
-    description: '暖琥珀与深棕，昏暗里的一盏灯',
-    swatch: PRESET_PALETTES.amber.swatch,
-    light: PRESET_PALETTES.amber.light,
-    dark: { ...PRESET_PALETTES.amber.dark, image: photo('amber', 0.5) },
+    id: 'plain',
+    displayName: '纯净极简',
+    description: '无插画净底 · 突出点阵游动鲸鱼与玻璃层次，最省电',
+    swatch: PRESET_PALETTES.plain.swatch,
+    light: PRESET_PALETTES.plain.light,
+    dark: PRESET_PALETTES.plain.dark,
   },
 ]
 
@@ -228,7 +174,11 @@ export function resolveAppearance(input: {
   readonly forceGradient?: boolean
 }): ResolvedAppearance {
   const mode = resolveMode(input.mode, input.systemPrefersDark ?? false)
-  const preset = (Object.hasOwn(PRESET_BY_ID, input.preset) ? PRESET_BY_ID[input.preset] : undefined) ?? PRESET_BY_ID.cobaltLace
+  const rawPreset = String(input.preset)
+  const normalizedId: PresetId = Object.hasOwn(PRESET_BY_ID, rawPreset)
+    ? (rawPreset as PresetId)
+    : (LEGACY_PRESET_FALLBACK[rawPreset] ?? 'cobaltLace')
+  const preset = PRESET_BY_ID[normalizedId] ?? PRESET_BY_ID.cobaltLace
   const palette = mode === 'dark' ? preset.dark : preset.light
   // 旧版可能保存了服务端文件名。没有读取 URL 时继续显示预设场景。
   const customImage = readCustomBackgroundImage(input.customBackground)
@@ -256,7 +206,7 @@ export function resolveAppearance(input: {
   return {
     fontFamily: input.fontFamily ?? DEFAULT_APPEARANCE_FONT.fontFamily,
     fontScale: input.fontScale ?? DEFAULT_APPEARANCE_FONT.fontScale,
-    preset: preset.id, mode, glass: input.glass, style, usesImage: image !== undefined,
+    preset: preset.id, mode, glass: 'full', style, usesImage: image !== undefined,
     customBackground: input.customBackground,
   }
 }

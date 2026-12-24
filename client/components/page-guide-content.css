@@ -1,7 +1,7 @@
 .dshc-root .dshc-guide-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--dshc-s-5);
+  gap: 16px;
   min-inline-size: 0;
   color: var(--dshc-fg-1);
   font: var(--dshc-fw-regular) var(--dshc-fs-14) / var(--dshc-lh-read) var(--dshc-font-ui);
@@ -11,22 +11,78 @@
 }
 
 .dshc-root .dshc-guide-content p,
-.dshc-root .dshc-guide-content ol {
+.dshc-root .dshc-guide-content ol,
+.dshc-root .dshc-guide-content figure {
   margin: 0;
 }
 
+/* 一句话大白话总览卡 */
+.dshc-root .dshc-guide-tldr {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 16px;
+  border-radius: var(--dshc-r-md, 14px);
+  background: linear-gradient(135deg, var(--dshc-bg-selected), color-mix(in srgb, var(--dshc-g2-fill) 78%, transparent));
+  border: 1px solid var(--dshc-bd-1);
+}
+
+.dshc-root .dshc-guide-tldr__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--dshc-fg-link);
+  background: color-mix(in srgb, var(--dshc-bg-raised) 86%, transparent);
+  border: 1px solid var(--dshc-bd-1);
+}
+
 .dshc-root .dshc-guide-content__intro {
+  font-size: 15px;
   font-weight: var(--dshc-fw-semibold);
+  line-height: 1.55;
+  color: var(--dshc-fg-1);
+}
+
+/* 带标题栏和白话图注的示意图画框 */
+.dshc-root .dshc-guide-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 13px;
+  border-radius: var(--dshc-r-lg, 16px);
+  background: color-mix(in srgb, var(--dshc-g3-fill) 82%, transparent);
+  border: 1px solid var(--dshc-bd-1);
+}
+
+.dshc-root .dshc-guide-figure__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dshc-fg-2);
+}
+
+.dshc-root .dshc-guide-figure__legend {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dshc-fg-3);
 }
 
 .dshc-root .dshc-guide-content__art {
   display: block;
   inline-size: 100%;
-  max-inline-size: 32rem;
+  max-inline-size: 36rem;
   block-size: auto;
-  justify-self: center;
+  align-self: center;
   aspect-ratio: 360 / 148;
-  border-radius: var(--dshc-r-lg);
+  border-radius: var(--dshc-r-md, 12px);
   background:
     radial-gradient(ellipse at 8% 10%, var(--dshc-amb-blob-1), transparent 68%),
     radial-gradient(ellipse at 98% 94%, var(--dshc-amb-blob-3), transparent 62%),
@@ -44,9 +100,29 @@
   letter-spacing: normal;
 }
 
+.dshc-root .dshc-guide-figure__caption {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dshc-fg-2);
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--dshc-bg-raised) 76%, transparent);
+  border: 1px dashed var(--dshc-bd-1);
+}
+
+/* 手把手步骤卡 */
+.dshc-root .dshc-guide-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--dshc-fg-1);
+}
+
 .dshc-root .dshc-guide-content__steps {
   display: grid;
-  gap: var(--dshc-s-4);
+  gap: 10px;
   padding: 0;
   list-style: none;
 }
@@ -54,24 +130,43 @@
 .dshc-root .dshc-guide-content__steps > li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--dshc-s-4);
+  gap: 12px;
   align-items: start;
   margin: 0;
-  padding: 0;
+  padding: 12px 14px;
+  border-radius: var(--dshc-r-md, 13px);
+  background: color-mix(in srgb, var(--dshc-g2-fill) 86%, transparent);
+  border: 1px solid var(--dshc-bd-1);
+  line-height: 1.65;
 }
 
 .dshc-root .dshc-guide-content__number {
   display: grid;
   place-items: center;
-  inline-size: 1.75em;
-  block-size: 1.75em;
-  margin-block-start: var(--dshc-s-1);
-  border-radius: var(--dshc-r-circle);
+  inline-size: 24px;
+  block-size: 24px;
+  margin-block-start: 1px;
+  border-radius: 999px;
+  color: #ffffff;
+  background: var(--dshc-fg-link);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--dshc-fg-link) 35%, transparent);
+}
+
+/* 步骤里自动高亮的按钮胶囊 「xxx」 */
+.dshc-root .dshc-guide-btn-chip {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 0 2px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--dshc-fg-link);
   background: var(--dshc-bg-selected);
-  font-size: var(--dshc-fs-12);
-  font-weight: var(--dshc-fw-semibold);
-  font-variant-numeric: tabular-nums;
+  border: 1px solid color-mix(in srgb, var(--dshc-fg-link) 25%, transparent);
+  line-height: 1.5;
 }
 
 .dshc-root .dshc-guide-content kbd {
@@ -86,24 +181,91 @@
   white-space: nowrap;
 }
 
+/* 小贴士 / 防踩坑提示卡 */
 .dshc-root .dshc-guide-content__note {
-  padding: var(--dshc-s-4) var(--dshc-s-5);
-  border-radius: var(--dshc-r-sm);
-  background: var(--dshc-bg-selected);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 15px;
+  border-radius: var(--dshc-r-md, 13px);
+  background: color-mix(in srgb, var(--dshc-cw-400, #f59e0b) 10%, var(--dshc-bg-raised));
+  border: 1px solid color-mix(in srgb, var(--dshc-cw-400, #f59e0b) 32%, transparent);
   color: var(--dshc-fg-1);
   font-size: var(--dshc-fs-13);
+  line-height: 1.6;
 }
 
-@media (max-width: 420px) {
+.dshc-root .dshc-guide-content__note-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dshc-cw-400, #d97706);
+}
+
+/* 给 DeepSeek Harness 等 AI 看的部署与操作直达卡 */
+.dshc-root .dshc-guide-ai-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 15px;
+  border-radius: var(--dshc-r-md, 13px);
+  background: linear-gradient(135deg, rgba(59, 130, 246, 0.09), rgba(99, 102, 241, 0.06));
+  border: 1px solid rgba(59, 130, 246, 0.24);
+}
+
+.dshc-root .dshc-guide-ai-box__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.dshc-root .dshc-guide-ai-box__title {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--dshc-fg-1);
+}
+
+.dshc-root .dshc-guide-ai-box__desc {
+  font-size: 12px;
+  color: var(--dshc-fg-2);
+  line-height: 1.5;
+}
+
+.dshc-root .dshc-guide-ai-box__btn {
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(59, 130, 246, 0.34);
+  background: var(--dshc-fg-link);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 150ms ease, transform 150ms ease;
+}
+
+.dshc-root .dshc-guide-ai-box__btn:hover {
+  opacity: 0.92;
+}
+
+.dshc-root .dshc-guide-ai-box__btn:active {
+  transform: scale(0.98);
+}
+
+@media (max-width: 480px) {
   .dshc-root .dshc-guide-content {
-    gap: var(--dshc-s-4);
+    gap: 12px;
   }
 
   .dshc-root .dshc-guide-content__steps > li {
-    gap: var(--dshc-s-3);
+    gap: 10px;
+    padding: 10px 12px;
   }
 
   .dshc-root .dshc-guide-content__art {
-    border-radius: var(--dshc-r-md);
+    border-radius: var(--dshc-r-sm);
   }
 }

@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { PanelApiError } from '../../api/transport.ts'
 import { Button } from '../../design-system/components/index.ts'
-import type { VersionStatus } from '../../../src/contracts/providers/version.ts'
+import { formatDisplayVersion, type VersionStatus } from '../../../src/contracts/providers/version.ts'
+
+function formatUpdatedAt(iso: string | undefined): string | undefined {
+  if (!iso) return undefined
+  const ms = Date.parse(iso)
+  if (!Number.isFinite(ms)) return undefined
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 const labels = {
   checking: '正在检查 GitHub 版本…',
@@ -73,14 +82,24 @@ export function VersionCheck({ read, apply, visible }: {
   const phase = status?.phase ?? 'checking'
   const ready = phase === 'ready'
   const working = busy || (!error && ['checking', 'downloading', 'applying'].includes(phase))
-  const note = status?.checkedAt ? '上次检查 ' + new Date(status.checkedAt).toLocaleTimeString() : undefined
+  const currentDisplay = status?.current ? formatDisplayVersion(status.current) : undefined
+  const latestDisplay = status?.latest ? formatDisplayVersion(status.latest) : undefined
+  const currentUpdated = formatUpdatedAt(status?.updatedAt)
+  const latestUpdated = formatUpdatedAt(status?.latestUpdatedAt)
+  const noteParts = [
+    currentUpdated ? `当前版本更新于 ${currentUpdated}` : undefined,
+    latestUpdated && latestDisplay && latestDisplay !== currentDisplay ? `最新版发布于 ${latestUpdated}` : undefined,
+    status?.checkedAt ? `上次检查 ${new Date(status.checkedAt).toLocaleTimeString()}` : undefined,
+  ].filter(Boolean)
+  const note = noteParts.length > 0 ? noteParts.join(' · ') : undefined
   return (
     <section className="dshc-version" aria-label="版本更新" data-phase={error ? 'failed' : phase}>
       <div className="dshc-version__text" title={note}>
         <span role="status">
-          {status?.current && <span className="dshc-version__number">v{status.current}</span>}
-          <span>{error || status?.message || labels[phase]}</span>
-          {status?.latest && status.latest !== status.current ? ' · v' + status.latest : ''}
+          {currentDisplay && <span className="dshc-version__number">v{currentDisplay}</span>}
+          {currentUpdated && <span className="dshc-version__updated"> · 更新于 {currentUpdated}</span>}
+          <span> · {error || status?.message || labels[phase]}</span>
+          {latestDisplay && latestDisplay !== currentDisplay ? ` · v${latestDisplay}${latestUpdated ? `（${latestUpdated.slice(0, 10)}）` : ''}` : ''}
         </span>
         {ready && <small>{status?.canApply ? '更新会重启服务，请先保存编辑。' : '此部署未启用一键安装。'}
           <a href="https://github.com/FeiYi-od/dsh-companion/releases/latest" rel="noopener noreferrer" target="_blank">发布说明</a>

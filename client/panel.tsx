@@ -11,9 +11,10 @@
  */
 
 import { InteractiveWhaleBackdrop } from './design-system/components/InteractiveWhaleBackdrop.tsx'
+import { DotMatrixWhaleBackdrop } from './design-system/components/DotMatrixWhaleBackdrop.tsx'
 import { readCookie } from './api/transport.ts'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Icon, Notice, Sidebar, Toolbar } from './design-system/components/index.ts'
+import { Button, Icon, Notice, Sidebar } from './design-system/components/index.ts'
 import { injectDesignSystemStyles } from './design-system/index.ts'
 import { applyModeAttributes, createPerfGuard, lowerTier, readDeviceCapability, readSystemPreferences, resolveInitialMode, watchSystemPreferences } from './design-system/accessibility/preferences.ts'
 import { GuideScope, PageGuide } from './components/PageGuide.tsx'
@@ -24,6 +25,7 @@ import { WorldviewPage } from './pages/worldview/WorldviewPage.tsx'
 import { createPersonaApi } from './api/persona.ts'
 import { IdentitiesPage } from './pages/identities/IdentitiesPage.tsx'
 import { RelationPage } from './pages/relation/RelationPage.tsx'
+import { GrowthPage } from './pages/persona/GrowthPage.tsx'
 import { StickersPage } from './pages/stickers/StickersPage.tsx'
 import { FileStoragePage } from './pages/storage/FileStoragePage.tsx'
 import { LifeCalendarPage } from './pages/life-calendar/LifeCalendarPage.tsx'
@@ -38,6 +40,7 @@ import { call as callExtension } from './api/transport.ts'
 import { SharingHistoryPage } from './pages/sharing-history/SharingHistoryPage.tsx'
 import { IntegrationsPage } from './pages/integrations/IntegrationsPage.tsx'
 import { PlatformsPage } from './pages/platforms/PlatformsPage.tsx'
+import { ConnectionAlertsPage } from './pages/platforms/ConnectionAlertsPage.tsx'
 import { SecurityDiagnosticsPage } from './pages/security-diagnostics/SecurityDiagnosticsPage.tsx'
 import { RuntimeLogsPage } from './pages/runtime-logs/RuntimeLogsPage.tsx'
 import { TokenUsagePage } from './pages/token-usage/TokenUsagePage.tsx'
@@ -71,6 +74,7 @@ const NAV_GROUPS = [
     { key: 'worldview', label: '世界观' },
     { key: 'novel', label: '设定提炼' },
     { key: 'relation', label: '亲密关系' },
+    { key: 'growth', label: '陪伴成长' },
     { key: 'stickers', label: '表情包' },
     { key: 'storage', label: '文件存储' },
   ] },
@@ -90,6 +94,7 @@ const NAV_GROUPS = [
     { key: 'platforms', label: '平台' },
     { key: 'identities', label: '平台身份' },
     { key: 'integrations', label: '外部服务' },
+    { key: 'connection-alerts', label: '掉线提醒' },
   ] },
   { key:'creative',label:'创作',icon:'projects',pages:[{key:'life-creative',label:'自主创作'}] },
   { key:'map',label:'地图',icon:'worldview',pages:[{key:'life-map',label:'生活地图'}] },
@@ -412,7 +417,8 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
         <span className="dshc-ambient__blob dshc-ambient__blob--1" />
         <span className="dshc-ambient__blob dshc-ambient__blob--2" />
       </div>
-      {/* 地图已有独立动效层，进入后释放背景鲸的 WebGL 资源和布局观察器。 */}
+      {/* 地图已有独立动效层，进入后释放背景鲸的资源和布局观察器。 */}
+      {active !== 'life-map' ? <DotMatrixWhaleBackdrop pageKey={active} /> : null}
       {active !== 'life-map' ? <InteractiveWhaleBackdrop /> : null}
       <div className="dshc-content">
         <div className="dshc-shell__frame">
@@ -436,14 +442,6 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
               {panelApi.versionStatus && panelApi.versionApply ?
                 <VersionCheck visible={active === 'overview'} read={panelApi.versionStatus} apply={panelApi.versionApply} /> : null}
               <PageGuide key={active} page={active} title={active === 'overview' ? '今日概览' : activePage.label} />
-              {active !== 'appearance' ? <Toolbar label="玻璃强度">
-                <Button variant="ghost" size="sm" disabled={appearanceSettings === undefined} aria-pressed={appearance.glass === 'full'} onClick={() => updateAppearance({ glass: 'full' })}>
-                  完整玻璃
-                </Button>
-                <Button variant="ghost" size="sm" disabled={appearanceSettings === undefined} aria-pressed={appearance.glass === 'reduced'} onClick={() => updateAppearance({ glass: 'reduced' })}>
-                  半透明
-                </Button>
-              </Toolbar> : null}
             </header>
             {activeGroup.pages.length > 1 ? (
               <nav className="dshc-shell__subnav dshc-glass dshc-glass--1" aria-label={activeGroup.label + '页面'}>
@@ -467,6 +465,7 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
               {active === 'worldview' ? <WorldviewPage api={personaApi} /> : null}
               {active === 'identities' ? <IdentitiesPage api={panelApi} /> : null}
               {active === 'relation' ? <RelationPage /> : null}
+              {active === 'growth' ? <GrowthPage transport={personaTransport} /> : null}
               {active === 'stickers' ? <StickersPage transport={appearanceTransport} /> : null}
               {active === 'life-calendar' ? <LifeCalendarPage api={panelApi} engineState={engineState} /> : null}
               {active === 'extensions' ? <ExtensionsPage state={extensionState} notice={extensionNotice} busy={extensionBusy} send={requestExtensions} open={navigate}/> : null}
@@ -478,6 +477,7 @@ export function ProbePanel({ css, hostTheme, onCleanupReport }: ProbePanelProps)
               {active === 'sharing-history' ? <SharingHistoryPage api={panelApi} /> : null}
               {active === 'platforms' ? <PlatformsPage transport={appearanceTransport} /> : null}
               {active === 'integrations' ? <IntegrationsPage transport={appearanceTransport} /> : null}
+              {active === 'connection-alerts' ? <ConnectionAlertsPage transport={appearanceTransport} /> : null}
               {active === 'capabilities' ? <CapabilitiesPage api={panelApi} onNavigate={navigate} /> : null}
               {active === 'models' ? <ModelSettingsPage /> : null}
               {active === 'vpn' ? <VpnSettingsPage transport={appearanceTransport} /> : null}

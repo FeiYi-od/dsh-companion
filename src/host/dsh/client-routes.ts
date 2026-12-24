@@ -179,9 +179,10 @@ const POST_READ_PATHS: ReadonlySet<string> = new Set([
 /**
  * 路径 → 是否写操作（GET 一律只读，路径本身也不该是写端点）。 */
 function isOwnerSettingsWrite(path: string): boolean {
-  if(path===PANEL_ROUTES.social||path===PANEL_ROUTES.extensions)return true
+  if(path===PANEL_ROUTES.social||path===PANEL_ROUTES.extensions||path===PANEL_ROUTES.companionGrowth)return true
   return path === PANEL_ROUTES.douyinProxy || path === PANEL_ROUTES.tiebaProxy || path === PANEL_ROUTES.versionApply || path === PANEL_ROUTES.languageChange || path === PANEL_ROUTES.identityOwnerBind || path === PANEL_ROUTES.identityOwnerUnbind ||
-    path === PANEL_ROUTES.platformsPluginsInstall || path === PANEL_ROUTES.platformsPluginsSource
+    path === PANEL_ROUTES.platformsPluginsInstall || path === PANEL_ROUTES.platformsPluginsSource ||
+    path === PANEL_ROUTES.platformsAlertsSave || path === PANEL_ROUTES.platformsAlertsTest
 }
 
 function isWritePath(path: string): boolean {
@@ -951,6 +952,9 @@ export interface PanelApi {
     status(): Promise<{ readonly items: readonly unknown[] }>
     requestQrcode(input: { readonly platform: unknown }): Promise<unknown>
     qrcodeStatus(input: { readonly ticket: unknown }): Promise<unknown>
+    alerts?(): unknown
+    saveAlerts?(patch: unknown): unknown
+    testAlerts?(input: unknown): Promise<unknown>
   }
   /**
    * 五组只读端口（m15）。**全部可选**：没装配时返回 200 + 空结构 + `reason`，
@@ -1086,6 +1090,8 @@ export interface PanelApi {
   readonly profileAutomation?: (body:unknown)=>Promise<unknown>
   readonly social?: (body:unknown)=>Promise<unknown>
   readonly extensions?: (body:unknown)=>Promise<unknown>
+  readonly companionGrowth?: (body:unknown)=>unknown
+  readonly growthPortrait?: (id:string)=>{mime:string,bytes:Uint8Array}|undefined
   readonly mapArt?: (key:string)=>Promise<{readonly bytes:Uint8Array;readonly mime:string}|undefined>
   readonly creativeEnabled?: ()=>boolean
   readonly personaAvatar?: {
@@ -1204,6 +1210,7 @@ const DEFAULT_MAX_BODY_BYTES = 256 * 1024
 const PATH_BODY_LIMITS: Readonly<Record<string, number>> = {
   // 仅主人可访问。8 MiB 语音经 base64 编码并带上少量 JSON 元数据。
   '/dsh-companion/extensions': 11 * 1024 * 1024,
+  '/dsh-companion/companion/growth': 768 * 1024,
   '/dsh-companion/knowledge/mount': 32 * 1024 * 1024,
   '/dsh-companion/persona/avatar/save': 3 * 1024 * 1024,
   '/dsh-companion/stickers/upload': 6 * 1024 * 1024,
@@ -1387,6 +1394,9 @@ export const PANEL_ROUTES = {
   // `status` / `qrcode/status` 是 GET 只读；`qrcode` 是 POST 但**只读语义**
   // （只申请一张二维码，ticket 只存在内存里，不落盘）→ 见 `POST_READ_PATHS`。
   platformsStatus: '/dsh-companion/platforms/status',
+  platformsAlerts: '/dsh-companion/platforms/alerts',
+  platformsAlertsSave: '/dsh-companion/platforms/alerts/save',
+  platformsAlertsTest: '/dsh-companion/platforms/alerts/test',
   systemResources: '/dsh-companion/system/resources',
   platformsPluginsCatalog: '/dsh-companion/platforms/plugins/catalog',
   platformsPluginsSource: '/dsh-companion/platforms/plugins/source',
@@ -1491,6 +1501,8 @@ export const PANEL_ROUTES = {
   profileAutomation: '/dsh-companion/persona/profile/automation',
   social: '/dsh-companion/platforms/social',
   extensions: '/dsh-companion/extensions',
+  companionGrowth: '/dsh-companion/companion/growth',
+  growthPortrait: '/dsh-companion/companion/portrait',
   mapArt: '/dsh-companion/extensions/art',
   personaAvatar: '/dsh-companion/persona/avatar',
   personaAvatarImage: '/dsh-companion/persona/avatar/image',
@@ -1703,7 +1715,7 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
     request.path === PANEL_ROUTES.xiaoheiheProxy || request.path === PANEL_ROUTES.bilibiliProxy) &&
     String((request.body as { path?: unknown } | undefined)?.path ?? '').startsWith('/login/')
   const activitySite = request.path === PANEL_ROUTES.zhihuProxy ? 'zhihu' : request.path === PANEL_ROUTES.douyinProxy ? 'douyin' : undefined
-  const ownerOnly = request.path === PANEL_ROUTES.mapArt || (logsContent && query.flow === '1') || !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
+  const ownerOnly = request.path === PANEL_ROUTES.growthPortrait || request.path === PANEL_ROUTES.mapArt || (logsContent && query.flow === '1') || !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
     (request.path === PANEL_ROUTES.sharingWatchQueueAdd && ((request.body as { retryId?: unknown } | undefined)?.retryId !== undefined ||
       (request.body as {nextId?:unknown}|undefined)?.nextId!==undefined)) ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||
@@ -2299,6 +2311,30 @@ async function dispatchPanelRequest(
         const result = await Promise.resolve(deps.api.platforms.status())
         return { status: 200, body: { data: result } }
       }
+      case PANEL_ROUTES.platformsAlerts: {
+        if (deps.api.platforms?.alerts === undefined) {
+          return errorBody(501, 'UNSUPPORTED_CAPABILITY', '连接提示未装配')
+        }
+        return { status: 200, body: { data: await Promise.resolve(deps.api.platforms.alerts()) } }
+      }
+      case PANEL_ROUTES.platformsAlertsSave: {
+        if (deps.api.platforms?.saveAlerts === undefined) {
+          return errorBody(501, 'UNSUPPORTED_CAPABILITY', '连接提示未装配')
+        }
+        try {
+          const data = await Promise.resolve(deps.api.platforms.saveAlerts(request.body))
+          return { status: 200, body: { data } }
+        } catch (error) {
+          return errorBody(400, 'INVALID_ARGUMENT', error instanceof Error ? error.message : '连接提示配置无效')
+        }
+      }
+      case PANEL_ROUTES.platformsAlertsTest: {
+        if (deps.api.platforms?.testAlerts === undefined) {
+          return errorBody(501, 'UNSUPPORTED_CAPABILITY', '连接提示未装配')
+        }
+        const data = await deps.api.platforms.testAlerts(request.body)
+        return { status: 200, body: { data } }
+      }
       case PANEL_ROUTES.platformsQrcodeStatus: {
         if (deps.api.platforms === undefined) {
           return errorBody(501, 'UNSUPPORTED_CAPABILITY', '平台集成未装配')
@@ -2515,6 +2551,15 @@ async function dispatchPanelRequest(
           return { status: 200, body: { data: { projects: [], reason: '生活引擎未启动或尚无项目线' } } }
         }
         return { status: 200, body: { data: deps.api.life.projects() } }
+      }
+      case PANEL_ROUTES.growthPortrait: {
+        const ref=typeof query.id==='string'&&query.id.length<=48?deps.api.growthPortrait?.(query.id):undefined
+        return ref?{status:200,body:null,raw:ref,headers:{'cache-control':'private, no-store','x-content-type-options':'nosniff'}}
+          :errorBody(404,'NOT_FOUND','当前人设没有这张参考图')
+      }
+      case PANEL_ROUTES.companionGrowth: {
+        if(!deps.api.companionGrowth)return errorBody(501,'UNSUPPORTED_CAPABILITY','陪伴成长未启动')
+        return {status:200,body:{data:deps.api.companionGrowth(request.body)},headers:{'cache-control':'no-store'}}
       }
       case PANEL_ROUTES.extensions: {
         if(!deps.api.extensions)return errorBody(501,'UNSUPPORTED_CAPABILITY','扩展服务未启动')

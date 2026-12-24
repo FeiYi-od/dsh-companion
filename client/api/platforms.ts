@@ -137,10 +137,100 @@ export interface QrCodeTicket {
   readonly reason?: string
 }
 
+export type AlertChannelKind = 'serverchan' | 'pushplus' | 'bark' | 'webhook' | 'telegram'
+
+export interface ConnectionAlertPublicConfig {
+  readonly enabled: boolean
+  readonly autoReconnectFirst: boolean
+  readonly notifyViaServerChan: boolean
+  readonly serverChanConfigured: boolean
+  readonly serverChanKeyMask?: string
+  readonly notifyViaPushPlus: boolean
+  readonly pushPlusConfigured: boolean
+  readonly pushPlusTokenMask?: string
+  readonly notifyViaBark: boolean
+  readonly barkConfigured: boolean
+  readonly barkUrlMask?: string
+  readonly notifyViaWebhook: boolean
+  readonly webhookConfigured: boolean
+  readonly webhookUrlMask?: string
+  readonly webhookProvider?: 'dingtalk' | 'wecom' | 'feishu' | 'generic'
+  readonly notifyViaTelegram: boolean
+  readonly telegramConfigured: boolean
+  readonly telegramTokenMask?: string
+  readonly telegramChatId?: string
+}
+
+export interface PlatformWatchRecord {
+  readonly platform: string
+  readonly everConnected: boolean
+  readonly lastState: 'connected' | 'disconnected' | 'unconfigured'
+  readonly consecutiveFailures: number
+  readonly reconnectAttempts: number
+  readonly lastConnectedAt?: string
+  readonly lastDisconnectedAt?: string
+  readonly alertedAt?: string
+  readonly openThreadMemoryId?: string
+  readonly lastReason?: string
+}
+
+export interface ConnectionAlertEvent {
+  readonly id: string
+  readonly at: string
+  readonly platform: string
+  readonly kind:
+    | 'reconnected'
+    | 'alerted-agent'
+    | 'alerted-serverchan'
+    | 'alerted-pushplus'
+    | 'alerted-bark'
+    | 'alerted-webhook'
+    | 'alerted-telegram'
+    | 'recovered'
+    | 'alert-failed'
+  readonly viaPlatform?: string
+  readonly summary: string
+}
+
+export interface ConnectionAlertSnapshot {
+  readonly config: ConnectionAlertPublicConfig
+  readonly platforms: readonly PlatformWatchRecord[]
+  readonly events: readonly ConnectionAlertEvent[]
+}
+
+export interface ConnectionAlertConfigPatch {
+  readonly enabled?: boolean
+  readonly autoReconnectFirst?: boolean
+  readonly notifyViaServerChan?: boolean
+  readonly serverChanKey?: string
+  readonly notifyViaPushPlus?: boolean
+  readonly pushPlusToken?: string
+  readonly notifyViaBark?: boolean
+  readonly barkUrl?: string
+  readonly notifyViaWebhook?: boolean
+  readonly webhookUrl?: string
+  readonly notifyViaTelegram?: boolean
+  readonly telegramBotToken?: string
+  readonly telegramChatId?: string
+}
+
+export interface ConnectionAlertTestInput {
+  readonly channel: AlertChannelKind
+  readonly serverChanKey?: string
+  readonly pushPlusToken?: string
+  readonly barkUrl?: string
+  readonly webhookUrl?: string
+  readonly telegramBotToken?: string
+  readonly telegramChatId?: string
+}
+
 export interface PlatformsApi {
   readonly status: () => Promise<PlatformsLoad>
   readonly qrcode: (platform: PlatformId) => Promise<QrCodeTicket>
   readonly qrcodeStatus: (ticket: string) => Promise<'waiting' | 'scanned' | 'confirmed' | 'expired' | 'failed' | 'unknown'>
+  readonly alerts: () => Promise<ConnectionAlertSnapshot | undefined>
+  readonly saveAlerts: (patch: ConnectionAlertConfigPatch) => Promise<ConnectionAlertPublicConfig>
+  readonly testAlerts: (input: ConnectionAlertTestInput) => Promise<{ readonly ok: boolean; readonly detail: string }>
 }
 
 export function createPlatformsApi(transport: AnyTransport): PlatformsApi {
@@ -193,6 +283,26 @@ export function createPlatformsApi(transport: AnyTransport): PlatformsApi {
         return 'unknown'
       } catch {
         return 'unknown'
+      }
+    },
+
+    async alerts() {
+      try {
+        return (await call(transport, 'platformsAlerts')) as ConnectionAlertSnapshot
+      } catch {
+        return undefined
+      }
+    },
+
+    async saveAlerts(patch) {
+      const raw = (await call(transport, 'platformsAlertsSave', patch)) as { config: ConnectionAlertPublicConfig }
+      return raw.config
+    },
+
+    async testAlerts(input) {
+      return (await call(transport, 'platformsAlertsTest', input)) as {
+        readonly ok: boolean
+        readonly detail: string
       }
     },
   }

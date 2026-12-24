@@ -37,17 +37,24 @@ export function RelatedKnowledge({ knowledgeApi, text, title = '相关知识', o
       return undefined
     }
     let cancelled = false
+    const timer = globalThis.setTimeout(() => {
+      if (!cancelled) setHits([])
+    }, 5_000)
     void knowledgeApi
       .search(query, { topK: 3 })
       .then((result) => {
         if (!cancelled) setHits(result.docs)
       })
       .catch(() => {
-        // 旧后端没有 search 端点 / 网络挂了：联想缺席不该打扰记忆页
+        // 旧后端没有 search 端点 / 向量服务离线 / 网络挂了：联想缺席不该打扰记忆页
         if (!cancelled) setHits([])
+      })
+      .finally(() => {
+        globalThis.clearTimeout(timer)
       })
     return () => {
       cancelled = true
+      globalThis.clearTimeout(timer)
     }
   }, [knowledgeApi, text])
 

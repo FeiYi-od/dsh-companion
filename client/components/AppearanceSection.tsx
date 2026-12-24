@@ -12,18 +12,13 @@
 import { DEFAULT_APPEARANCE_FONT, type AppearanceFontFamily, type AppearanceFontScale } from '../../src/contracts/appearance-typography.ts'
 import { useMemo } from 'react'
 import { Button, Notice, Panel, Segmented } from '../design-system/components/index.ts'
-import { PRESETS, readCustomBackgroundImage, resolveAppearance, type AppearanceMode, type GlassTierId } from '../design-system/themes/presets.ts'
+import { PRESETS, readCustomBackgroundImage, resolveAppearance, type AppearanceMode } from '../design-system/themes/presets.ts'
 import type { AppearanceLoadResult, AppearanceState } from '../design-system/appearance/appearance.ts'
 
 export interface AppearanceSectionProps {
   readonly settings?: AppearanceLoadResult & { readonly saving?: boolean }
   readonly onUpdate: (patch: Partial<AppearanceState>) => void
 }
-
-const GLASS_OPTIONS: ReadonlyArray<{ value: GlassTierId; label: string }> = [
-  { value: 'full', label: '完整玻璃' },
-  { value: 'reduced', label: '半透明' },
-]
 
 const MODE_OPTIONS: ReadonlyArray<{ value: AppearanceMode; label: string }> = [
   { value: 'light', label: '浅色' },
@@ -80,7 +75,7 @@ export function AppearanceSection({ settings, onUpdate }: AppearanceSectionProps
     >
       <div className="dshc-stack">
         <div>
-          <p className="dshc-read__meta">场景风格</p>
+          <p className="dshc-read__meta">场景风格（精选 6 套，与液态玻璃及点阵游动鲸鱼动效最佳匹配）</p>
           <div className="dshc-preset-grid">
             {previews.map(({ preset, lightStyle, darkStyle }) => {
               const active = state.preset === preset.id
@@ -106,7 +101,6 @@ export function AppearanceSection({ settings, onUpdate }: AppearanceSectionProps
 
         <div className="dshc-row">
           <Segmented label="明暗模式" value={state.mode} onChange={(next) => onUpdate({ mode: next as AppearanceMode })} options={[...MODE_OPTIONS]} />
-          <Segmented label="玻璃强度" value={state.glass} onChange={(next) => onUpdate({ glass: next as GlassTierId })} options={[...GLASS_OPTIONS]} />
         </div>
 
         <section className="dshc-stack" aria-label="字体与字号">
@@ -124,7 +118,7 @@ export function AppearanceSection({ settings, onUpdate }: AppearanceSectionProps
             </div>
           </div>
           <div className="dshc-font-preview dshc-glass dshc-glass--2" data-dshc-font={fontFamily} data-dshc-font-scale={fontScale}>
-            <strong>晴窗鲸蓝 · 字体预览</strong>
+            <strong>{(PRESETS.find((p) => p.id === state.preset)?.displayName ?? '晴窗鲸蓝')} · 字体预览</strong>
             <p>今天风很轻，窗边的光线落在书页上。</p>
             <span className="dshc-read__meta">09:36 · 100%</span>
           </div>

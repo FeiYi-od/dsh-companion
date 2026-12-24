@@ -1,4 +1,4 @@
-import type { JSX, ReactNode } from 'react'
+import { useState, type JSX, type ReactNode } from 'react'
 import { CHUNK_CHARS, MAX_CHUNKS, OVERLAP_CHARS } from '../../src/core/persona/novel-chunk.ts'
 
 interface Guide {
@@ -180,7 +180,7 @@ const guides: Record<string, Guide> = {
   },
   novel: {
     intro: '此页尚未接入提炼模型，目前只能在本地检查分片。',
-    alt: '相邻两片共享黄色部分。选人设并输入示例角色，点检查分片查看哪些片段含角色名',
+    alt: '相邻两片共享黄色部分。选人设并输入江迟，点检查分片查看哪些片段含角色名',
     draw: () => <>
       {box(12, 12, 179, 124)}
       {documentIcon(25, 21)}
@@ -192,7 +192,7 @@ const guides: Record<string, Guide> = {
       {label(102, 122, '重叠 ' + OVERLAP_CHARS + ' 字符', ink, true)}
       {box(201, 12, 147, 124)}
       {pill(211, 21, 66, '世界观')}{pill(282, 21, 55, '人设', true)}
-      {box(211, 54, 126, 25, paper, 6)}{label(220, 66, '示例角色')}{line('M249 60v13', link)}
+      {box(211, 54, 126, 25, paper, 6)}{label(220, 66, '江迟')}{line('M249 60v13', link)}
       {pill(211, 85, 100, '检查分片', true)}
       {check(220, 122)}{label(236, 122, '含角色名', link)}
       {pointer(302, 106)}
@@ -223,6 +223,26 @@ const guides: Record<string, Guide> = {
       '看好感进度条判断是否到顶。朋友、熟人、陌生人的上限分别是 80、55、30。',
     ],
     note: '降级会把超出的好感降到新上限。拉黑会让好感归零，角色也会停止主动联系。',
+  },
+  growth: {
+    intro: '在这里管理她能认出的形象，查看对话复盘和还没聊完的事。',
+    alt: '从形象库添加自己或熟人 AI 娘的形象，按日期查看复盘，完成或忽略话题',
+    draw: () => <>
+      {box(12, 12, 157, 124)}
+      {label(25, 31, '形象库')}{portrait(51, 66)}{portrait(121, 66, violet)}
+      {pill(26, 96, 128, '添加形象', true)}{pointer(137, 114)}
+      {box(179, 12, 169, 57)}
+      {documentIcon(191, 21, mint)}{label(233, 29, '每日复盘')}{select(232, 39, 103, '选择日期')}
+      {box(179, 77, 169, 59)}
+      {label(192, 92, '未完成的话题与承诺')}
+      {check(201, 117)}{label(215, 117, '完成', link)}{pill(267, 104, 67, '忽略')}
+    </>,
+    steps: [
+      '点「添加形象」，选择「她自己」或「熟人 AI 娘」，选图并填写名字。同一角色的不同造型可用版本区分。预览后点「保存形象」，内置形象仅供查看。',
+      '在「每日复盘」选择日期，查看摘要、发现和建议。点「停用这次复盘」可让这次建议停止生效。',
+      '话题和承诺处理好后点「完成」，不打算继续的点「忽略」。两种操作都会让它从未完成列表移出。时间按本机时区显示。',
+    ],
+    note: '图片在本机压缩为 JPEG 后提交给陪伴服务。开启「联网查找」后，遇到未知角色时只用文字搜索公开角色的特征，不向搜索引擎发送图片。',
   },
   stickers: {
     intro: '查看角色自带表情，管理 QQ 和微信的原生表情收藏。',
@@ -499,6 +519,23 @@ const guides: Record<string, Guide> = {
       '这里仅供查询，不能切换负责处理请求的服务。详情未展开时，可按提示查阅 DSH 日志。',
     ],
   },
+  'connection-alerts': {
+    intro: '管理已接入平台的掉线自愈与多渠道外部提醒，发现掉线即刻通知。',
+    alt: '上方查看已监控平台与双开关，下方配置方糖、PushPlus、Bark 等外部推送渠道',
+    draw: () => <>
+      {box(12, 12, 336, 124)}
+      {label(26, 34, '连接守护与掉线提醒')}
+      {toggle(210, 25, true)}{label(250, 34, '掉线提醒', muted, false, 11)}
+      {toggle(210, 52, true)}{label(250, 61, '自动重连', muted, false, 11)}
+      {check(34, 62)}{label(48, 62, 'QQ · 在线')}
+      {box(26, 84, 308, 40, paper, 9)}
+      {label(40, 104, '方糖 / PushPlus / Bark / 群机器人 / Telegram', muted, false, 11)}
+    </>,
+    steps: [
+      '无论「掉线提醒」是否开启，只要某平台掉线且未能自动重连，Agent 都会通过其他在线平台主动联系你并记入未完话头。',
+      '点击任意外部通道卡片底部的「一键获取」链接拿到 Key/Token，粘贴保存后点「测试」即可确认通路。',
+    ],
+  },
   'life-creative': {
     intro: '从已有的创作计划里选一项，试写新作或打磨旧稿。',
     alt: '选中作品计划，用继续打磨当前稿保留本期修改方向',
@@ -587,32 +624,28 @@ const guides: Record<string, Guide> = {
     ],
   },
   'life-voice': {
-    intro: '本机可朗读字幕、制作混音。接入本地声线工坊后，还能用授权音色说话或为干声换声。',
-    alt: '录音或选文件后开始识别，把结果填入合成文本再合成语音',
+    intro: '在首页调好声音，再分别设置她如何听、如何说。点歌时使用当前声线现场演唱。',
+    alt: '调节语速并保存，分别开启 QQ 和微信的听懂语音与自主发语音',
     draw: () => <>
       {box(12, 12, 154, 124)}
-      {box(30, 28, 15, 27, blue, 8, 'none')}
-      {line('M24 46a14 14 0 0 0 28 0M38 61v7M30 68h16', link, 2)}
-      {[10, 24, 15, 33, 21, 9, 30, 41, 20, 14, 8, 22, 12].map((h, i) =>
-        <g key={i}>{box(65 + i * 6.6, 49 - h / 2, 3.4, h, i < 7 ? mint : blue, 2, 'none')}</g>)}
-      {pill(31, 90, 113, '开始识别', true)}
-      {box(191, 12, 157, 124)}
-      {line('M156 72h42l-7-7m7 7-7 7', link, 2)}
-      {label(211, 34, '合成文本')}
-      {box(208, 51, 126, 28, paper, 7)}{label(217, 65, '今天过得好吗', muted)}
-      {pill(208, 90, 97, '合成语音')}
-      {line('M323 94v13m-5-5 5 5 5-5M315 109v4h16v-4', link, 2)}
+      {label(27, 34, '语速')}{label(116, 34, '1.2×', link)}
+      {line('M28 63h122', muted, 2)}{line('M28 63h74', link, 3)}
+      {box(96, 56, 14, 14, blue, 7, 'none')}
+      {pill(31, 90, 113, '保存语速', true)}
+      {box(182, 12, 166, 124)}
+      {label(197, 34, '私聊语音')}{label(294, 34, 'QQ', link)}
+      {label(197, 66, '听懂语音')}{label(197, 102, '自主发语音')}
+      {[56,92].map(y=><g key={y}>{box(293,y,38,20,blue,10,'none')}{box(312,y+3,14,14,paper,7,'none')}</g>)}
       {pointer(125, 108)}
     </>,
     steps: [
-      '输入文本后点「本机试听」，点字幕可跳到对应句子。可暂停、继续、单句重复或全文循环。',
-      '配置识别模型，选不超过 8 MiB 的音频，或点「开始录音」并在说完后停止。点「开始识别」才会提交音频。',
-      '把识别结果填入合成文本，或自己输入最多 1000 字。选声线后点「合成语音」，试听满意后下载。',
-      '在「个人声线」导入 3 至 15 秒授权录音，填写原文后保存。按工坊说明接入本地服务，检测通过后启用。修改模型设置后需重新启用。',
-      '打开「歌声工坊」，导入干声和可选伴奏，裁剪、对齐、试听。若本地服务提供歌声音色，可先授权换声，再生成混音。',
-      '将 1 至 50 秒的成品命名、授权并存入曲库。按需开启 QQ 或微信点歌，用绑定主人账号私聊「给我唱一首《歌名》」。',
+      '拖动语速并保存，再点「生成并试听」。模型支持的语言显示在语速旁边。',
+      '「听懂语音」和「自主发语音」互相独立。可以只听不说，也可以在收到文字时或主动问候时发语音。',
+      '打开「识别自检」后，拖入录音或选择文件，点击「开始识别」。聊天时无需打开自检。',
+      '「个人声线」可导入 3 至 15 秒授权录音。在支持克隆的服务上检测并启用。更换服务需要重新授权。',
+      '打开「歌声工坊」选择乐谱或按歌名试唱。主人私聊点歌需要同时打开「自主发语音」和「现场点歌」。',
     ],
-    note: '点歌仅发送已保存的片段。参考音和换声只走本地服务。普通识别与合成使用外部服务时需逐次授权。',
+    note: '歌声按谱生成。没有乐谱时，已配置的对话模型可根据歌名临时编谱，可能与原曲不同。可用自备简谱校正。',
   },
   capabilities: {
     intro: '在这里调整她什么时候主动联系你、怎样回复和学习。',
@@ -747,9 +780,10 @@ const guides: Record<string, Guide> = {
       {pointer(325, 73)}
     </>,
     steps: [
-      '点场景卡片，选浅色、深色或跟随系统，再调整玻璃强度。使用旧版自定义背景时，换场景会恢复预设插画。',
-      '切换字体和字号，对照下方预览。改动自动保存，留意页顶显示「已同步到后端」还是「仅保存在本机」。',
+      '点选上方精选的 6 套液态玻璃主题卡片，再选「浅色」「深色」或「跟随系统」。在页面久留时会有优雅的点阵蓝鲸缓缓游过。',
+      '在下方切换「字体风格」和「字号大小」，直接看预览框效果。所有改动会自动保存，顶部会提示「已同步到后端」或「仅保存在本机」。',
     ],
+    note: '如果觉得画面太花或想省电，直接点「纯净极简」主题，背景只保留极简净底与优雅的点阵游动鲸鱼。',
   },
   'security-diagnostics': {
     intro: '遇到记忆没写入或消息送达情况不明，可以来这里核对记录。',
@@ -794,24 +828,86 @@ const guides: Record<string, Guide> = {
   },
 }
 
+/** 把大白话步骤中的「按钮/选项名」自动渲染为醒目胶囊，新手照着点就行。 */
+function formatStepContent(step: ReactNode): ReactNode {
+  if (typeof step !== 'string') return step
+  const parts = step.split(/(「[^」]{1,24}」)/g)
+  if (parts.length === 1) return step
+  return parts.map((part, idx) =>
+    part.startsWith('「') && part.endsWith('」') ? (
+      <span key={idx} className="dshc-guide-btn-chip">{part.slice(1, -1)}</span>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  )
+}
+
+const AI_DEPLOY_PROMPT =
+  '请先阅读 dsh-companion 插件根目录下的 AGENT_GUIDE.md（面向 AI 智能体的部署与全功能操作手册），然后帮我一键完成陪伴插件的安装/体检/配置。'
+
 export function PageGuideContent({ page }: { page: string }) {
+  const [copied, setCopied] = useState(false)
   const guide = Object.hasOwn(guides, page) ? guides[page] : undefined
   if (!guide) return null
+
+  const copyAiPrompt = () => {
+    const text = AI_DEPLOY_PROMPT
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(() => {
+        setCopied(true)
+        window.setTimeout(() => setCopied(false), 2200)
+      }).catch(() => {})
+    }
+  }
+
   return (
     <div className="dshc-guide-content">
-      <p className="dshc-guide-content__intro">{guide.intro}</p>
-      <svg className="dshc-guide-content__art" viewBox="0 0 360 148" role="img" aria-label={guide.alt} focusable="false">
-        {guide.draw()}
-      </svg>
+      <div className="dshc-guide-tldr">
+        <span className="dshc-guide-tldr__badge">一秒看懂 · 这页干嘛用</span>
+        <p className="dshc-guide-content__intro">{guide.intro}</p>
+      </div>
+
+      <figure className="dshc-guide-figure">
+        <div className="dshc-guide-figure__bar">
+          <span>图解示范（照着蓝点指针操作）</span>
+          <span className="dshc-guide-figure__legend">蓝色高亮 = 可点击入口</span>
+        </div>
+        <svg className="dshc-guide-content__art" viewBox="0 0 360 148" role="img" aria-label={guide.alt} focusable="false">
+          {guide.draw()}
+        </svg>
+        <figcaption className="dshc-guide-figure__caption">
+          看图要点：{guide.alt}
+        </figcaption>
+      </figure>
+
+      <div className="dshc-guide-section-title">
+        <span>手把手跟着做（一步一步照着点）</span>
+      </div>
       <ol className="dshc-guide-content__steps" role="list">
         {guide.steps.map((step, index) => (
           <li key={index}>
             <span aria-hidden="true" className="dshc-guide-content__number">{index + 1}</span>
-            <span>{step}</span>
+            <span>{formatStepContent(step)}</span>
           </li>
         ))}
       </ol>
-      {guide.note && <p className="dshc-guide-content__note">{guide.note}</p>}
+
+      <div className="dshc-guide-content__note">
+        <span className="dshc-guide-content__note-title">新手小贴士 · 放心操作</span>
+        <span>{guide.note ?? '本页设置都可以随时修改或重新切换，改错了也不会弄坏已有聊天记忆，放心大胆点。'}</span>
+      </div>
+
+      <div className="dshc-guide-ai-box">
+        <div className="dshc-guide-ai-box__text">
+          <span className="dshc-guide-ai-box__title">不想自己折腾？让 DeepSeek Harness 等 AI 帮你一键搞定</span>
+          <span className="dshc-guide-ai-box__desc">
+            插件已内置面向 AI 智能体的说明书 <code>AGENT_GUIDE.md</code>，把指令发给 AI 即可自动部署、排错与配置。
+          </span>
+        </div>
+        <button type="button" className="dshc-guide-ai-box__btn" onClick={copyAiPrompt}>
+          {copied ? '已复制指令 ✓' : '复制 AI 一键指令'}
+        </button>
+      </div>
     </div>
   )
 }

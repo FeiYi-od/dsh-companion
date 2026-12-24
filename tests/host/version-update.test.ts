@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import test, { type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gzipSync } from 'node:zlib'
-import { compareVersions } from '../../src/contracts/providers/version.ts'
+import { bumpReleaseVersion, compareVersions, formatDisplayVersion } from '../../src/contracts/providers/version.ts'
 import { createVersionUpdate } from '../../src/host/dsh/version-update.ts'
 
 const archive = gzipSync('test package')
@@ -37,6 +37,19 @@ function setup(t: TestContext, current: string, network: typeof fetch, install =
 test('numeric milestones, stable, equal, ahead and invalid releases', async t => {
   assert.equal(compareVersions('v0.1.0-m11', '0.1.0-m9'), 1)
   assert.equal(compareVersions('0.1.0', version), 1)
+  assert.equal(compareVersions('1.0.0', '0.1.0-m195'), 1)
+  assert.equal(compareVersions('1.0.00', '1.0.0'), 0)
+  assert.equal(compareVersions('1.0.01', '1.0.00'), 1)
+  assert.equal(compareVersions('1.1.00', '1.0.99'), 1)
+  assert.equal(compareVersions('2.0.00', '1.9.99'), 1)
+  assert.equal(formatDisplayVersion('1.0.0'), '1.0.00')
+  assert.equal(formatDisplayVersion('v1.0.5'), '1.0.05')
+  assert.equal(formatDisplayVersion('1.2.12'), '1.2.12')
+  assert.equal(formatDisplayVersion('0.1.0-m195'), '0.1.0-m195')
+  assert.equal(bumpReleaseVersion('0.1.0-m195', 'patch'), '1.0.0')
+  assert.equal(bumpReleaseVersion('1.0.0', 'patch'), '1.0.1')
+  assert.equal(bumpReleaseVersion('1.0.5', 'minor'), '1.1.0')
+  assert.equal(bumpReleaseVersion('1.2.3', 'major'), '2.0.0')
   assert.equal(compareVersions('0.11.0', '0.2.9'), 1)
   assert.equal(compareVersions('0.11.0', '0.11.0'), 0)
   assert.equal(compareVersions('0.1.0-m9/../../', version), undefined)

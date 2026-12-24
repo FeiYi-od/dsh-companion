@@ -334,7 +334,7 @@ function buildFilter(
    *
    * 原来只在调用方显式传了 `personaId` 时才过滤 —— 而面板的 `memory/list`
    * **没有传**，于是换了人设之后，新角色会"继承"上一个角色的记忆：
-   * 林栖的「在修复室加到八点」会出现在新角色的记忆列表里。
+   * 江迟的「在修复室加到八点」会出现在新角色的记忆列表里。
    *
    * 那不是"数据没隔离"，那是**换角色之后她记得别人的事** —— 最伤沉浸感的一种 bug。
    *
@@ -812,7 +812,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     const panelAudience: AudienceContext = {
       sessionId: 'panel',
       // 角色/世界 id 由装配侧注入（`character.json` 的真实值），不再写死 `default`——
-      // 写死会出现"写入用 sample-char、读取用 default"这类不一致（2026-11-06 核对项）。
+      // 写死会出现"写入用 jiang-chi、读取用 default"这类不一致（2026-11-06 核对项）。
       personaId: ids.personaId,
       worldId: ids.worldId,
       platform: 'panel',
@@ -1405,13 +1405,14 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     const db = options.getDb()
     const limit = Math.floor(pageSize(page))
     const memoryRows = memoryBoundary === '-' ? [] : db.prepare(
-      `select id, mem_uid, substr(content, 1, 25) as label, scope,
+      `select id, mem_uid, substr(content, 1, 25) as label, substr(content, 1, 2000) as content_full, scope,
               kind, status, archived, confidence, importance, created_at, session_id, scope_owner_id
        from memory where ${filter.where} and id > ? order by id limit ?`,
     ).all(...filter.args, Number(memoryBoundary), limit + 1) as unknown as {
       id: number
       mem_uid: string
       label: string
+      content_full: string
       scope: MemoryScope
       kind: string
       status: string
@@ -1430,7 +1431,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
      * ## 为什么要单独查
      *
      * `memory` 只存 `session_id`（DSH 会话 ID），平台和目标在 `platform_session`：
-     * `conversation` 是 `bilibili:dm:100000002` 这种键。星图详情页要回答
+     * `conversation` 是 `bilibili:dm:10002` 这种键。星图详情页要回答
      * 「她这句话是在哪儿听说的」，就得把这条链补上。
      *
      * ## 为什么不用 `platform_session.platform`
@@ -1486,7 +1487,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
        * 两种键都查：
        * ```text
        * person_id in (...)    → 正常情况（owner 就是 person_id）
-       * platform_uid in (...) → 老数据里 owner 是裸平台 id（`100000001`）
+       * platform_uid in (...) → 老数据里 owner 是裸平台 id（`10001`）
        *                         —— 迁移 006 之前写进去的，没带 `p-` 前缀
        * ```
        * 少了第二种，那批记忆的平台永远是空的。
@@ -1515,7 +1516,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     /**
      * 从 owner id 本身反推平台。
      *
-     * 迁移 006 建的孤立身份用的是 `p-<platform>-<uid>`（`p-qq-snowluma-100000001`），
+     * 迁移 006 建的孤立身份用的是 `p-<platform>-<uid>`（`p-qq-snowluma-10001`），
      * 它们没有对应的 `companion_person_link` 记录 —— 于是查表查不到平台。
      * 但 id 里就写着平台，直接拆出来比显示"未知"准确。
      */
@@ -1560,7 +1561,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
        * 三个字段各管一件事，不要混（2026-11-22）：
        * ```text
        * platform    来自哪个平台   → 'bilibili / qq'（并列表可能）
-       * target      跟谁的对话     → '私聊 100000001'；追不到会话就缺省
+       * target      跟谁的对话     → '私聊 10001'；追不到会话就缺省
        * ownerLabel  记忆归谁       → '主人'；挂在某人名下就有值
        * ```
        * 用户的要求是"每一条记忆都能看来自哪个平台、哪个目标"——
@@ -1575,6 +1576,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
         id: row.mem_uid,
         kind: 'memory',
         label: row.label.length > 24 ? `${row.label.slice(0, 22)}…` : row.label,
+        ...(typeof row.content_full === 'string' && row.content_full.length > 0 ? { contentFull: row.content_full } : {}),
         visibility: row.scope,
         memoryKind: row.kind,
         ...(row.archived || row.status === 'archived' ? { archived: true } : {}),
