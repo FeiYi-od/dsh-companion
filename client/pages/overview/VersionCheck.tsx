@@ -3,13 +3,13 @@ import { PanelApiError } from '../../api/transport.ts'
 import { Button } from '../../design-system/components/index.ts'
 import { formatDisplayVersion, type VersionStatus } from '../../../src/contracts/providers/version.ts'
 
-function formatUpdatedAt(iso: string | undefined): string | undefined {
+function formatReleaseDate(iso: string | undefined): string | undefined {
   if (!iso) return undefined
   const ms = Date.parse(iso)
   if (!Number.isFinite(ms)) return undefined
   const d = new Date(ms)
   const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
 const labels = {
@@ -84,11 +84,11 @@ export function VersionCheck({ read, apply, visible }: {
   const working = busy || (!error && ['checking', 'downloading', 'applying'].includes(phase))
   const currentDisplay = status?.current ? formatDisplayVersion(status.current) : undefined
   const latestDisplay = status?.latest ? formatDisplayVersion(status.latest) : undefined
-  const currentUpdated = formatUpdatedAt(status?.updatedAt)
-  const latestUpdated = formatUpdatedAt(status?.latestUpdatedAt)
+  const currentReleaseDate = formatReleaseDate(status?.updatedAt)
+  const latestReleaseDate = formatReleaseDate(status?.latestUpdatedAt)
   const noteParts = [
-    currentUpdated ? `当前版本更新于 ${currentUpdated}` : undefined,
-    latestUpdated && latestDisplay && latestDisplay !== currentDisplay ? `最新版发布于 ${latestUpdated}` : undefined,
+    currentReleaseDate ? `当前版本迭代日期 ${currentReleaseDate}` : undefined,
+    latestReleaseDate && latestDisplay && latestDisplay !== currentDisplay ? `新版迭代日期 ${latestReleaseDate}` : undefined,
     status?.checkedAt ? `上次检查 ${new Date(status.checkedAt).toLocaleTimeString()}` : undefined,
   ].filter(Boolean)
   const note = noteParts.length > 0 ? noteParts.join(' · ') : undefined
@@ -96,10 +96,13 @@ export function VersionCheck({ read, apply, visible }: {
     <section className="dshc-version" aria-label="版本更新" data-phase={error ? 'failed' : phase}>
       <div className="dshc-version__text" title={note}>
         <span role="status">
-          {currentDisplay && <span className="dshc-version__number">v{currentDisplay}</span>}
-          {currentUpdated && <span className="dshc-version__updated"> · 更新于 {currentUpdated}</span>}
-          <span> · {error || status?.message || labels[phase]}</span>
-          {latestDisplay && latestDisplay !== currentDisplay ? ` · v${latestDisplay}${latestUpdated ? `（${latestUpdated.slice(0, 10)}）` : ''}` : ''}
+          {currentDisplay && (
+            <span className="dshc-version__number">
+              v{currentDisplay}{currentReleaseDate ? `（${currentReleaseDate}）` : ''}
+            </span>
+          )}
+          <span>{error || status?.message || labels[phase]}</span>
+          {latestDisplay && latestDisplay !== currentDisplay ? ` · v${latestDisplay}${latestReleaseDate ? `（${latestReleaseDate}）` : ''}` : ''}
         </span>
         {ready && <small>{status?.canApply ? '更新会重启服务，请先保存编辑。' : '此部署未启用一键安装。'}
           <a href="https://github.com/FeiYi-od/dsh-companion/releases/latest" rel="noopener noreferrer" target="_blank">发布说明</a>
