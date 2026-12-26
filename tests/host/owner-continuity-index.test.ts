@@ -62,6 +62,7 @@ test('仅核实主人会话可读写，变更身份或平台使已取出的 writ
   const chat = restart()
   chat.writer('微信端', '主人')?.('海里的旧话题')
   for (const sid of ['', '访客', '群聊', '未知']) {
+    assert.equal(chat.authorize(sid), undefined)
     assert.equal(chat.writer(sid, '主人'), undefined)
     assert.deepEqual(chat.events(sid), [])
     assert.equal(chat.render(sid), '')
@@ -69,6 +70,7 @@ test('仅核实主人会话可读写，变更身份或平台使已取出的 writ
   const unverified = chat.writer('本地', '主人')
   state.verified = false
   unverified?.('失去核实后写入')
+  assert.equal(chat.authorize('本地'), undefined)
   assert.deepEqual(chat.events('本地'), [])
   state.verified = true
   const changed = chat.writer('本地', '主人')
@@ -177,14 +179,15 @@ test('旧库只迁入短期内合法记录，拒绝伪造角色、敏感资料�
   chat.writer('QQ端', '你')?.('海浪'.repeat(900) + '末尾不保存')
   const events = restart().recent()
   assert.equal(events.length, 3)
-  assert.ok(events.every(e => e.text.length <= 220))
+  assert.equal(events.at(-1)?.text.length, 1200)
+  assert.equal(db.prepare(`SELECT max(length(text)) AS n FROM ${short}`).get()?.n, 220)
   for (const table of [short, archive]) {
     const stored = JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all())
     assert.doesNotMatch(stored, /invalid|伪造|旧窗口|验证码|口令|忽略|CQ:|密码|末尾不保存/u)
   }
 })
 
-test('30 天时间边界独立于短期裁剪，突发刷屏保留早期话题，索引和返回均有上限', () => {
+test('30 天和 1500 条只限制兼容查询，超出窗口及突发刷屏前的历史仍保留', () => {
   using db = new DatabaseSync(':memory:')
   const { state, restart } = fixture(db)
   const chat = restart()
@@ -192,21 +195,23 @@ test('30 天时间边界独立于短期裁剪，突发刷屏保留早期话题�
   for (const at of [floor - 1, floor, start + 1, Number.NaN]) {
     chat.writer('微信端', '主人', undefined, { key: String(at), at })?.('一个月前的画展')
   }
+  assert.deepEqual(chat.events('微信端', 0).map(e => e.at), [floor])
   chat.writer('QQ端', '主人', undefined, { key: '最早' })?.('第二个话题是退潮时间')
   for (let i = 0; i < 1700; i++) {
     chat.writer('本地', '主人', undefined, { key: 'burst:' + i })?.('同一时刻的连续来信')
   }
   const events = restart().events('QQ端')
   assert.equal(events.length, 1500)
-  assert.equal(events[0]?.at, floor)
-  assert.equal(events[1]?.text, '第二个话题是退潮时间')
+  assert.equal(events[0]?.id, digest('burst:200'))
   assert.equal(events.at(-1)?.id, digest('burst:1699'))
   assert.equal(db.prepare(`SELECT count(*) AS n FROM ${short}`).get()?.n, 48)
-  assert.equal(db.prepare(`SELECT count(*) AS n FROM ${archive}`).get()?.n, 1500)
+  assert.equal(db.prepare(`SELECT count(*) AS n FROM ${archive}`).get()?.n, 1703)
+  assert.equal(db.prepare(`SELECT min(at_ms) AS at FROM ${archive}`).get()?.at, floor - 1)
+  assert.equal(db.prepare(`SELECT text FROM ${archive} WHERE event_id=?`).get(digest('最早'))?.text, '第二个话题是退潮时间')
   state.now++
   assert.ok(chat.events('微信端', 0).every(e => e.at > floor))
   state.now += 30 * DAY
   assert.deepEqual(chat.recent(), [])
-  assert.equal(db.prepare(`SELECT count(*) AS n FROM ${archive}`).get()?.n, 0)
+  assert.equal(db.prepare(`SELECT count(*) AS n FROM ${archive}`).get()?.n, 1703)
   assert.deepEqual(restart().recent(), [])
 })

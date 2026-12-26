@@ -6,7 +6,7 @@ export function recallMemoryByTopic(
   queries: readonly string[], lookup: (text: string) => RecallOutcome,
   budget = { maxItems: 5, maxChars: 640 },
 ): RecallOutcome {
-  const results = [...new Set(queries.map(q => q.trim()).filter(Boolean))].slice(0, 5).map(lookup)
+  const results = [...new Set(queries.map(q => q.trim()).filter(Boolean))].slice(0, 8).map(lookup)
   const hits: RecallOutcome['hits'][number][] = []
   const candidates: ScoredCandidate[] = []
   const ids = new Set<string>()

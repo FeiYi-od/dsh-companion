@@ -45,7 +45,25 @@ export function createShareContext(db:DatabaseSync){
   db.exec('CREATE TABLE IF NOT EXISTS companion_share_source (intent TEXT PRIMARY KEY, identity TEXT NOT NULL, material TEXT NOT NULL, at_ms INTEGER NOT NULL)')
   db.exec('CREATE INDEX IF NOT EXISTS companion_share_source_recent ON companion_share_source(identity,at_ms DESC)')
   const add=db.prepare('INSERT OR IGNORE INTO companion_share_source VALUES (?,?,?,?)')
+  // Keep the minimum proof of an acknowledged delivery after the live outbox rotates.
+  // No draft, sender alias, credentials or conversation id is copied into the archive.
+  db.exec(`CREATE TABLE IF NOT EXISTS companion_archive_share (
+    intent TEXT PRIMARY KEY, identity TEXT NOT NULL, channel TEXT NOT NULL, route TEXT NOT NULL,
+    text TEXT NOT NULL, material TEXT NOT NULL, at_ms INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_archive_share_recent ON companion_archive_share(identity,at_ms);`)
+  const saveProof=db.prepare(`INSERT OR IGNORE INTO companion_archive_share
+    (intent,identity,channel,route,text,material,at_ms) VALUES (?,?,?,?,?,?,?)`)
   const expire=db.prepare('DELETE FROM companion_share_source WHERE at_ms < ?')
+  const routeHash=(id:string)=>createHash('sha256').update(id).digest('hex')
+  function seal(entry:OutboxEntry,identity:string,material:string) {
+    const at=Date.parse(entry.receipt.updatedAt)
+    const body=clean(entry.preview??'')
+    if(!body||!Number.isSafeInteger(at)||at<0||entry.receipt.state!=='acked'||!identity)return
+    saveProof.run(String(entry.intent.intentKey),identity,canonicalPlatform(String(entry.intent.platform??'qq')),
+      routeHash(entry.intent.conversationId),body,clean(material),at)
+  }
+  let bootstrapped:string|undefined
+  const lookup=db.prepare('SELECT material FROM companion_share_source WHERE identity=? AND intent=?')
   const rows=db.prepare('SELECT intent,material FROM companion_share_source WHERE identity=? AND at_ms>=? AND at_ms<=? AND intent<>\'\' ORDER BY at_ms DESC,rowid DESC LIMIT 512')
   // An old preview alone cannot establish which character said it. Import only a
   // unique title supported by this character’s own earlier browsing records.
@@ -64,6 +82,35 @@ export function createShareContext(db:DatabaseSync){
     add.run('','','',Number.MAX_SAFE_INTEGER)
   }
   return {
+    // At startup only inspect the bounded restored outbox. In normal operation
+    // delivered() persists the proof synchronously with the final receipt.
+    bootstrap(input:Omit<ContextInput,'query'>) {
+      const {identity,box,target,verified}=input
+      if(!box||!identity||bootstrapped===identity)return
+      recover({...input,query:''})
+      for(const entry of box.list()){
+        if(!ownerEntry(entry,target,verified)||Date.parse(entry.receipt.updatedAt)>input.now)continue
+        const row=lookup.get(identity,String(entry.intent.intentKey))
+        if(row)seal(entry,identity,String(row.material))
+      }
+      bootstrapped=identity
+    },
+    readProof(row:Record<string,unknown>,box:Outbox|undefined,
+      allowed:(platform:string,route:string)=>boolean):RecallEvent|undefined{
+      if(!box||!row.intent||!row.channel||!row.route)return
+      const channel=String(row.channel)
+      const route=String(row.route)
+      const entry=box.get(String(row.intent))
+      if(entry && (entry.receipt.state!=='acked'||entry.intent.producedBy!=='proactive'||
+        entry.intent.targetContactId!=='p-owner'||routeHash(entry.intent.conversationId)!==route||
+        canonicalPlatform(String(entry.intent.platform??'qq'))!==channel))return
+      if(!allowed(channel,route))return
+      const text=clean(String(row.text??''))
+      if(!text)return
+      const source=clean(String(row.material??''))
+      return {id:'share:'+routeHash(String(row.intent)),at:Number(row.at_ms),role:'share',platform:channel,text,
+        ...(source?{source}:{})}
+    },
     /** Sources can be saved before dispatch. Only an acknowledged owner receipt proves a share. */
     events(input:Omit<ContextInput,'query'>):RecallEvent[]{
       const {box,identity,target,verified,now}=input
@@ -84,8 +131,9 @@ export function createShareContext(db:DatabaseSync){
     delivered(intent:string,identity:string,box:Outbox,target:string,verified?:ContextInput['verified']){
       const entry=box.get(intent)
       if(!entry||!ownerEntry(entry,target,verified))return
-      const row=db.prepare('SELECT material FROM companion_share_source WHERE identity=? AND intent=?').get(identity,intent)
+      const row=lookup.get(identity,intent)
       if(!row)return
+      seal(entry,identity,String(row.material))
       return [clean(entry.preview??''),clean(String(row.material))].filter(Boolean).join(' · ')
     },
     remember(intent:string,identity:string,material:string,now:number){
@@ -94,6 +142,9 @@ export function createShareContext(db:DatabaseSync){
       add.run(intent,identity,clean(material),now)
     },
     clear(only?:string){
+      if(only !== undefined)db.prepare('DELETE FROM companion_archive_share WHERE identity=?').run(only)
+      else db.exec('DELETE FROM companion_archive_share')
+      bootstrapped=undefined
       if(only !== undefined) db.prepare("DELETE FROM companion_share_source WHERE intent<>'' AND identity=?").run(only)
       else db.exec("DELETE FROM companion_share_source WHERE intent<>''")
       add.run('','','',Number.MAX_SAFE_INTEGER)

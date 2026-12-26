@@ -82,6 +82,13 @@ test('成长说明区分交流和事项，用实例讲清六层记忆及跨渠�
   assert.doesNotMatch(render('sharing-history'), /六层记忆/)
 })
 
+test('成长说明介绍按日分层召回、当前调整和单项撤销', () => {
+  const text = render('growth').replace(/<[^>]+>/g, '')
+  for (const term of ['长期记忆概览', '7 个有记录的活动日', '脱敏摘要', '行为调整', '不随复盘日期切换',
+    '观察中', '试行中', '已保留', '已减弱', '已撤销', '确认撤销', '取消']) assert.ok(text.includes(term), term)
+  assert.match(text, /先查每日摘要索引.*按需读取匹配日期的相关片段.*不会把全部历史放进对话/)
+})
+
 test('小说说明对应本地分片与当前预览控件', () => {
   const html = render('novel')
   const text = html.replace(/<[^>]+>/g, '')

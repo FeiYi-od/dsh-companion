@@ -1,5 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {createDailyReflection} from './daily-reflection.ts'
+import {archivePreview,behaviorGuidance,createBehaviorLearning,type BehaviorPreferences} from './behavior-learning.ts'
+import type {ArchiveOverview} from './growth-types.ts'
 import {answersQuestion,createOpenTopics} from './open-topics.ts'
 import type {RecallEvent} from './continuity-types.ts'
 import {createCharacterRecognition,type ImageContext,type ImageCorrection} from './character-recognition.ts'
@@ -12,6 +14,7 @@ type Opt=Parameters<typeof createCharacterRecognition>[1]&{
   checkAnswer?:(prompt:string)=>Promise<string>
   /** Only the active persona/world's verified private messages and confirmed deliveries. */
   recent?:()=>readonly RecallEvent[]
+  archive?:()=>ArchiveOverview
 }
 const defaults={recognition:true,search:true,review:true,topics:true}
 type Settings=typeof defaults
@@ -26,9 +29,23 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
   }
   const vision=createCharacterRecognition(db,opt)
   const review=createDailyReflection(db,opt.offset)
+  const learning=createBehaviorLearning(db)
   const topics=createOpenTopics(db,opt.offset,opt.recent)
   let closed=false,epoch=0
   const warn=()=>opt.trace?.('陪伴成长暂不可用，保留原对话')
+  function learned(persona:string,at:number,config:Settings){
+    if(config.review)try{
+      const {adjustments,preferences}=learning.snapshot(persona,scope,at)
+      return {preferences,adjustments:config.recognition?adjustments:adjustments.filter(i=>i.kind!=='vision')}
+    }catch{warn()}
+    return {preferences:{},adjustments:[]}
+  }
+  function guidance(persona:string,at:number,cfg:Settings,proactive:boolean){
+    if(!cfg.review)return ''
+    const {adjustments}=learned(persona,at,cfg)
+    const superseded=adjustments.filter(i=>i.status!=='observing').map(i=>i.kind)
+    return [review.context(persona,scope,at,superseded),behaviorGuidance(adjustments,proactive)].filter(Boolean).join('\n')
+  }
   // An answer must be present in the actual delivered text. No promise, action or
   // reminder can be closed by this semantic check, even with a hostile reply.
   async function covered(persona:string,id:string,answer:string,at:number){
@@ -57,21 +74,26 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
     try{
       const persona=opt.identity(),config=settings()
       if(!config.review&&!config.topics)return
+      // Register before any write so a failure in one subsystem cannot orphan
+      // another subsystem's evidence when the original message is withdrawn.
+      signal?.addEventListener('abort',()=>{
+        if(closed||!db.isOpen)return
+        forget(persona,id)
+      },{once:true})
       const row={persona,scope,at,id,text}
-      if(config.review)review.record({...row,role})
+      if(config.review){
+        try{review.record({...row,role})}catch{warn()}
+        try{learning.record({...row,role,recognition:config.recognition})}catch{warn()}
+      }
       const accepted=role!=='failure'&&config.topics?topics.record({...row,role}):undefined
       if(role==='assistant'&&accepted)void covered(persona,id,accepted,at).catch(warn)
-      if(signal){
-        signal.addEventListener('abort',()=>{
-          if(closed||!db.isOpen)return
-          forget(persona,id)
-        },{once:true})
-      }
     }catch{warn()}
   }
   function forget(persona:string,id:string){
     epoch++
-    try{topics.forget(persona,scope,id,opt.now());review.forget(persona,scope,id)}catch{warn()}
+    try{learning.forget(persona,scope,id,opt.now())}catch{warn()}
+    try{topics.forget(persona,scope,id,opt.now())}catch{warn()}
+    try{review.forget(persona,scope,id)}catch{warn()}
   }
   function context(text:string){
     if(closed)return ''
@@ -79,13 +101,14 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
       const persona=opt.identity(),at=opt.now(),cfg=settings()
       const context=cfg.topics?topics.context({persona,scope,at,text}):''
       if(closed||persona!==opt.identity())return ''
-      return [context,cfg.review?review.context(persona,scope,at):''].filter(Boolean).join('\n')
+      return [context,guidance(persona,at,cfg,false)].filter(Boolean).join('\n')
     }catch{warn();return ''}
   }
   async function tick(at:number){
     if(closed)return
     try{
       const persona=opt.identity(),cfg=settings(),serial=epoch
+      try{learning.tick(persona,scope,at)}catch{warn()}
       if(!cfg.review)return
       const openTopics=cfg.topics?topics.items(persona,scope,at):[]
       await review.tick({persona,scope,at,day:opt.day(at),openTopics,generate:async(prompt)=>{
@@ -96,19 +119,20 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
   }
   function handle(body:unknown){
     const fail=(reason:string)=>({ok:false,reason})
-    if(closed||!body||typeof body!=='object')return fail('请求无效')
+    if(closed||!db.isOpen||!body||typeof body!=='object')return fail('请求无效')
     const q=body as Record<string,unknown>,persona=opt.identity(),at=opt.now()
     switch(q.action){
       case 'view':break
       case 'settings':{
         const config=settings()
-        const recognition=config.recognition
+        const {recognition,review:wasReviewing}=config
         for(const k of keys)if(Object.hasOwn(q,k)){
           if(typeof q[k]!=='boolean')return fail('请检查开关设置')
           config[k]=q[k]
         }
         db.prepare('INSERT OR REPLACE INTO companion_growth_settings VALUES(?,?,?,?,?)').run(persona,...keys.map(k=>Number(config[k])))
         if(recognition&&!config.recognition)vision.reset(persona)
+        if(wasReviewing&&!config.review)try{learning.pause(persona,scope,at)}catch{warn()}
         epoch++
         break
       }
@@ -119,6 +143,12 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
       }
       case 'removeRef':
         if(typeof q.id!=='string'||!vision.remove(q.id))return fail('仅可撤销当前角色的自定义图片或候选')
+        try{learning.forget(persona,scope,'visual:'+q.id,at)}catch{warn()}
+        break
+      case 'dismissAdjustment':
+        if(typeof q.id!=='string'||!settings().review)return fail('调整建议已失效')
+        try{if(!learning.dismiss(persona,scope,q.id,at))return fail('调整建议已失效')}
+        catch{warn();return fail('暂时无法撤销调整')}
         break
       case 'dismissReview':
         if(typeof q.day!=='string'||!review.dismiss(persona,scope,q.day))return fail('纠正建议已失效')
@@ -130,27 +160,62 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
     }
     const config=settings()
     const recent=config.topics?topics.recent(persona,scope,at):[]
-    if(closed||opt.identity()!==persona)return fail('角色已切换，请刷新')
+    let archive:ArchiveOverview|undefined
+    if(opt.archive)try{archive=archivePreview(opt.archive(),opt.day(at))}catch{warn()}
+    if(closed||!db.isOpen||opt.identity()!==persona)return fail('角色已切换，请刷新')
     return {ok:true,settings:config,refs:vision.list(),topics:config.topics?topics.items(persona,scope,at):[],
-      recent,reviews:review.list(persona,scope,at)}
+      recent,reviews:review.list(persona,scope,at),adjustments:learned(persona,at,config).adjustments,...(archive?{archive}:{})}
   }
   return {
     identify:(image:Uint8Array,owner:boolean,context?:ImageContext)=>closed?undefined:vision.prepare(image,owner===true,settings,context),
     // The caller must verify the owner and pass only the original private message.
-    correctImage(input:ImageCorrection):string|undefined{
+    correctImage(input:ImageCorrection,eventId?:string):string|undefined{
       if(closed||!db.isOpen)return
-      try{return settings().recognition?vision.correct(input):undefined}catch{warn();return}
+      try{
+        const config=settings()
+        if(!config.recognition)return
+        const corrected=()=>vision.list().filter(r=>!r.builtin&&r.source.startsWith('主人纠错'))
+        const candidate=config.review&&input.text.length<=100&&/是|叫/u.test(input.text)&&
+          (input.replyTo||/^\s*(?:这|图中|图里|刚才那张)/u.test(input.text))
+        const before=candidate?new Set(corrected().map(r=>r.id)):undefined
+        const result=vision.correct(input)
+        if(before&&result)try{
+          const ref=corrected().find(r=>!before.has(r.id))
+          if(ref)learning.correction(opt.identity(),scope,ref.id,input.at,eventId)
+        }catch{warn()}
+        return result
+      }catch{warn();return}
     },
     handle,record,context,tick,portrait:vision.portrait,
     forget(id:string){
       if(closed)return
       forget(opt.identity(),id)
     },
-    guidance:()=>settings().review?review.context(opt.identity(),scope,opt.now()):'',
-    clear(){
+    preferences():BehaviorPreferences{
+      if(closed||!db.isOpen)return {}
+      try{return learned(opt.identity(),opt.now(),settings()).preferences}catch{warn();return {}}
+    },
+    guidance(){
+      if(closed||!db.isOpen)return ''
+      try{return guidance(opt.identity(),opt.now(),settings(),true)}catch{warn();return ''}
+    },
+    clear(mode?:'all'){
       epoch++
       vision.reset()
-      try{const p=opt.identity();topics.clear(p,scope,opt.now());review.clear(p,scope);vision.clearLearned(p)}catch{warn()}
+      if(closed||!db.isOpen)return
+      const current=opt.identity(),at=opt.now()
+      try{learning.clear(current,scope,at,mode==='all')}catch{warn()}
+      try{
+        const identities=new Set([current])
+        if(mode==='all'){
+          for(const row of db.prepare(`SELECT persona FROM companion_open_topic UNION SELECT persona FROM companion_recent_exchange
+            UNION SELECT persona FROM companion_reflection_event UNION SELECT persona FROM companion_daily_reflection
+            UNION SELECT persona FROM companion_reflection_clock UNION SELECT persona FROM companion_appearance_ref`).all()){
+            identities.add(String(row.persona))
+          }
+        }
+        for(const p of identities){topics.clear(p,scope,at);review.clear(p,scope);vision.clearLearned(p)}
+      }catch{warn()}
     },
     close(){closed=true;epoch++;vision.reset()},
   }

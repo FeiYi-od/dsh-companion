@@ -262,11 +262,12 @@ export function createDailyReflection(db: DatabaseSync, offsetMinutes = 480) {
     if (focus && db.isOpen) update.run(focus.join(','), persona, yesterday, job.token, persona, yesterday)
   }
 
-  function context(persona: string, scope: string, at: number): string {
+  function context(persona: string, scope: string, at: number, superseded: readonly string[] = []): string {
     if (!owner(persona, scope) || !validTime(at)) return ''
     const row = latest.get(persona) as unknown as Row | undefined
     if (!row || !active(row, at)) return ''
-    return '【近期私聊复盘】仅作临时表达参考，遵守原有权限和当前明确意愿。\n' + codes(row).map(key => tips[key]).join('\n')
+    const applicable = codes(row).filter(key => !superseded.includes(key))
+    return applicable.length ? '【近期私聊复盘】仅作临时表达参考，遵守原有权限和当前明确意愿。\n' + applicable.map(key => tips[key]).join('\n') : ''
   }
 
   function list(persona: string, scope: string, at: number): Reflection[] {

@@ -110,7 +110,8 @@ function parse(id:StudioId,q:Record<string,unknown>):StudioJob{
 }
 
 /** 任务由主人显式触发。每个模块只有一个执行槽，结果仅在内存保留一分钟。 */
-export function createMediaStudio(directory:string,identity:()=>string,request:typeof requestMedia=requestMedia,arranger?:()=>Arrange|undefined){
+export function createMediaStudio(directory:string,identity:()=>string,request:typeof requestMedia=requestMedia,
+  arranger?:()=>Arrange|undefined,chatRate?:()=>number|undefined){
   const jobs=new Map<StudioId,Task>(),seen=new Map<string,number>()
   const library=createVoiceLibrary(directory,identity)
   let voiceEpoch=new AbortController()
@@ -295,7 +296,11 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
           if(job.kind==='transcribe'&&mode!=='speak')return request(p.local,job,stop)
           if(job.kind==='speak'&&(mode==='reply'||mode==='speak')){
             const reference=library.reference(p)
-            return request(p.local,reference?{...job,reference}:{kind:'speak',text:job.text},stop)
+            const factor=chatRate?.()
+            const target=factor!==undefined&&factor>=.9&&factor<=1.1
+              ? {...p.local,speed:Math.max(.5,Math.min(2,Math.round((p.local.speed??1)*factor*100)/100))}
+              : p.local
+            return request(target,reference?{...job,reference}:{kind:'speak',text:job.text},stop)
           }
         }}
     }catch{return}

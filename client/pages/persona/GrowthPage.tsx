@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { requestGrowth, type GrowthAction, type GrowthReview, type GrowthTopic, type GrowthView } from '../../api/growth.ts'
+import { requestGrowth, type Adjustment, type GrowthAction, type GrowthReview, type GrowthTopic, type GrowthView } from '../../api/growth.ts'
 import { PanelApiError, type AnyTransport } from '../../api/transport.ts'
 import { Button, Icon, Notice, Panel, useDshcId } from '../../design-system/components/index.ts'
 import { GrowthLibrary } from './GrowthLibrary.tsx'
+import { BehaviorAdjustments, GrowthArchive } from './GrowthLearning.tsx'
 import { GrowthTimeline } from './GrowthTimeline.tsx'
 
 const switches = [
@@ -13,7 +14,7 @@ const localTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeSt
 
 type Controls = { busy: boolean; send: (action: GrowthAction) => Promise<boolean> }
 
-function Reviews({ reviews, busy, send }: Controls & { reviews: GrowthReview[] }) {
+function Reviews({ reviews, adjustments, busy, send }: Controls & { reviews: GrowthReview[]; adjustments: Adjustment[] | undefined }) {
   const [day, setDay] = useState('')
   const days = [...reviews].sort((a, b) => b.day.localeCompare(a.day))
   const review = days.find(item => item.day === day) ?? days[0]
@@ -35,6 +36,8 @@ function Reviews({ reviews, busy, send }: Controls & { reviews: GrowthReview[] }
           <ul>{entries.map((text, index) => <li key={index}>{text}</li>)}</ul>
         </div>)}
     </article>}
+    {adjustments && <BehaviorAdjustments items={adjustments} busy={busy}
+      dismiss={id => void send({ action: 'dismissAdjustment', id })}/>}
   </Panel>
 }
 
@@ -86,10 +89,18 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
     } catch (err) {
       if (inFlight.current !== request) return false
       const denied = err instanceof PanelApiError && ['UNAUTHORIZED', 'FORBIDDEN_SCOPE', 'ROLE_TOO_LOW', 'CSRF_FAILED'].includes(err.code)
-      if (denied || (err instanceof Error && err.message.includes('角色已切换'))) {
+      const message = err instanceof Error ? err.message : ''
+      const changed = /(?:角色|人设|世界|身份|权限|授权|会话)(?:已)?(?:切换|变|更换|过期|失效|撤销)|解绑|未绑定|未授权|无权|权限不足|仅(?:限|允许)?(?:授权)?主人|非主人|访客|群聊/u.test(message)
+      if (denied || changed) {
         setSnapshot(null)
+        setError(body.action === 'dismissAdjustment' ? '访问权限已变化，请重新读取。'
+          : message.includes('角色已切换') ? '角色已切换，请重新读取。' : '权限已失效，请重新读取。')
+      } else if (body.action === 'dismissAdjustment') {
+        setSnapshot(null)
+        setError('未能确认撤销结果，请重新读取后核对。')
+      } else {
+        setError(message || '无法读取陪伴成长数据。')
       }
-      setError(err instanceof Error ? err.message : '无法读取陪伴成长数据。')
       return false
     } finally {
       if (inFlight.current === request) {
@@ -122,14 +133,17 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
         <small id={privacy}><Icon name="security"/>联网查找只用公开的文字特征检索虚构角色，不向搜索引擎发送图片或聊天记录。</small>
       </div>
       <div className="dshc-growth-columns">
-        {view.settings.topics
-          ? <GrowthTimeline events={view.recent ?? []}/>
-          : <Panel variant="glass" title="最近交流与分享" icon={<Icon name="sharing"/>} flush>
-              <p className="dshc-growth-empty">话题跟进已关闭</p>
-            </Panel>}
+        <div className="dshc-growth-aside">
+          {view.archive && <GrowthArchive archive={view.archive}/>}
+          {view.settings.topics
+            ? <GrowthTimeline events={view.recent ?? []}/>
+            : <Panel variant="glass" title="最近交流与分享" icon={<Icon name="sharing"/>} flush>
+                <p className="dshc-growth-empty">话题跟进已关闭</p>
+              </Panel>}
+        </div>
         <div className="dshc-growth-aside">
           <TopicList topics={view.topics} send={send} busy={busy}/>
-          <Reviews reviews={view.reviews} send={send} busy={busy}/>
+          <Reviews reviews={view.reviews} adjustments={view.adjustments} send={send} busy={busy}/>
         </div>
       </div>
       <GrowthLibrary refs={view.refs} send={send} busy={busy}/>

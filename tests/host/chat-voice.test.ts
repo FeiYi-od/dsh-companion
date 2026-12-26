@@ -25,13 +25,15 @@ wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeU
 const trace=()=>{}
 function setup(t:TestContext,isOwner?:Parameters<typeof createChatVoice>[0]['isOwner']){
   const data=mkdtempSync(join(tmpdir(),'dsh-voice-'))
-  const s={active:true,who:'first',requests:[] as string[],failing:false,waiting:false}
+  const s={active:true,who:'first',requests:[] as string[],failing:false,waiting:false,
+    factor:undefined as number|undefined,rate:undefined as number|undefined}
   const studio=createMediaStudio(data,()=>s.who,async(target,job,signal)=>{
     s.requests.push(target.baseUrl+'/'+job.kind)
+    s.rate=target.speed
     if(s.waiting)await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}))
     if(s.failing)return {ok:false,reason:'failed',fallback:true}
     return {ok:true,value:job.kind==='transcribe'?'今天吃什么？':'data:audio/wav;base64,'+wav.toString('base64')}
-  })
+  },undefined,()=>s.factor)
   const voice=createChatVoice({studio,isOwner,active:()=>s.active,scope:()=>s.who})
   const defaults=emptyMediaProfile()
   const local={...defaults.local,enabled:true,asr:'asr',model:'tts',voice:'default',baseUrl:'http://127.0.0.1:9001'}
@@ -44,6 +46,16 @@ function setup(t:TestContext,isOwner?:Parameters<typeof createChatVoice>[0]['isO
   t.after(()=>{studio.stop('voice');rmSync(data,{recursive:true,force:true})})
   return {s,studio,voice,save,local}
 }
+test('对话语速反馈作用于当前配置，撤销后恢复原速，不叠加也不改写音色配置',async t=>{
+  const {save,s,studio,local}=setup(t)
+  save({qq:'reply'},{...local,speed:1.2})
+  const channel=studio.chat('qq')!
+  for(const [factor,rate] of [[1.1,1.32],[1.1,1.32],[.9,1.08],[undefined,1.2],[3,1.2]] as const){
+    s.factor=factor
+    await channel.invoke({kind:'speak',text:'早上好'},new AbortController().signal)
+    assert.equal(s.rate,rate)
+  }
+})
 test('聊天语音必须按平台开启，群聊、异账号和跨联系人的混合输入均不下载',async t=>{
   const {s,voice,save,local}=setup(t)
   const load=async()=>{throw Error('unexpected fetch')}

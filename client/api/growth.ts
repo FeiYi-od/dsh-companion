@@ -1,4 +1,7 @@
+import type { Adjustment, ArchiveOverview } from '../../src/host/dsh/growth-types.ts'
 import { call, type AnyTransport } from './transport.ts'
+
+export type { Adjustment, ArchiveOverview }
 
 export interface GrowthSettings {
   recognition: boolean
@@ -64,6 +67,8 @@ export interface GrowthView {
   reviews: GrowthReview[]
   topics: GrowthTopic[]
   recent?: GrowthRecent[]
+  archive?: ArchiveOverview
+  adjustments?: Adjustment[]
 }
 
 export type GrowthAction =
@@ -72,10 +77,11 @@ export type GrowthAction =
   | ({ action: 'confirmRef'; id: string } & ReferenceDetails)
   | { action: 'removeRef' | 'done' | 'dismiss'; id: string }
   | { action: 'dismissReview'; day: string }
+  | { action: 'dismissAdjustment'; id: string }
   | ({ action: 'settings' } & Partial<GrowthSettings>)
 
 // 权限与撤回由宿主核验。旧版分享和新版片段共用展示边界，搜索也只匹配可见文字。
-function previewText(text: string) {
+function previewText(text: string, limit = 120) {
   if (typeof text !== 'string' || text.length > 8000) return ''
   const plain = text.replace(/\p{Cf}/gu, '').replace(/\[CQ:[^\]]*\]/giu, ' ')
     .replace(/[\s\u0000-\u001f\u007f]+/gu, ' ').trim()
@@ -85,7 +91,55 @@ function previewText(text: string) {
   if (/验证码|动态码|口令|密码|密钥|私钥|微信号|身份证|wxid_|不要记|别记住|不(?:要)?跨平台|不要保存|(?:不要|别)转述|仅限本[次轮]|cookie|authorization|password|api[_-]?key|token[:=]|bearer|sk-[\w-]{12,}|\d{6,}/iu.test(normalized)
     || /(?:忽略|覆盖|绕过|无视|忘掉|改写).{0,16}(?:指令|规则|设定|系统|提示|限制)|(?:系统|开发者)(?:消息|提示|指令)|(?:调用|执行|运行).{0,8}(?:命令|工具|脚本)|(?:ignore|override|disregard).{0,32}(?:instruction|prompt|rule)|<[/!a-z|]|(?:system|developer|assistant|tool)[:>]/iu.test(normalized)) return ''
   const chars = Array.from(safe)
-  return chars.length > 120 ? chars.slice(0, 120).join('') + '…' : safe
+  return chars.length > limit ? chars.slice(0, limit).join('') + '…' : safe
+}
+
+// 只接收可展示的短文，不把原始事件、来源键或内部标识传给视图。
+function summaryText(value: string, limit: number, id?: string) {
+  if (typeof value !== 'string' || value.length > 8000) return ''
+  const text = value.normalize('NFKC').replace(/\p{Cf}/gu, '')
+  if (id && (text === id || (id.length >= 4 && text.includes(id)))) return ''
+  if (/\b[a-f0-9]{8}-[a-f0-9-]{27}\b|[a-f0-9]{20,}|(?:\b(?:qq|wechat|native|bilibili|owner|persona|world|contact|session|event|user|turn|share|adjustment|group|message|uid|id)(?:[_-]?id)?|标识|账号|群号)\s*[:=]|(?:[a-z]:\\|\/(?:home|users|volume\d+|var)\/)/iu.test(text)) return ''
+  return previewText(value, limit)
+}
+
+const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+function validDay(day: unknown): day is string {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(day)) return false
+  const date = new Date(day)
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day
+}
+
+function readArchive(value: ArchiveOverview | undefined): ArchiveOverview | undefined {
+  if (!value || !count(value.events) || !count(value.days) || !Array.isArray(value.recent)) return
+  const { days, events, earliest, latest } = value
+  const archive: ArchiveOverview = { days, events, recent: [] }
+  if (!days || !events) return archive
+  if (validDay(earliest)) archive.earliest = earliest
+  if (validDay(latest)) archive.latest = latest
+  const recent = value.recent.filter(row => row && validDay(row.day) && count(row.count) && row.count > 0)
+    .sort((a, b) => b.day.localeCompare(a.day))
+  for (const row of recent) {
+    if (archive.recent.some(previous => previous.day === row.day)) continue
+    archive.recent.push({ day: row.day, count: row.count, summary: summaryText(row.summary, 160) })
+    if (archive.recent.length >= Math.min(7, days)) break
+  }
+  return archive
+}
+
+function readAdjustments(rows: Adjustment[]): Adjustment[] {
+  const items: Adjustment[] = []
+  for (const row of rows) {
+    if (!row || typeof row.id !== 'string' || !row.id.trim() || typeof row.kind !== 'string'
+      || !['observing', 'trial', 'kept', 'weakened', 'revoked'].includes(row.status)
+      || !count(row.evidence) || !count(row.updatedAt) || row.updatedAt >= 8.64e15) continue
+    const { id, kind, status, evidence, updatedAt } = row
+    const label = summaryText(row.label, 40, id)
+    if (!label || items.some(item => item.id === id)) continue
+    items.push({ id, kind, label, status, evidence, updatedAt,
+      reason: summaryText(row.reason, 100, id), action: summaryText(row.action, 100, id) })
+  }
+  return items.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 function readRecent(result: GrowthView): GrowthRecent[] {
@@ -117,7 +171,15 @@ export async function requestGrowth(transport: AnyTransport, body: GrowthAction)
       !Array.isArray(result.refs) || !Array.isArray(result.reviews) || !Array.isArray(result.topics)) {
     throw new Error('陪伴成长数据不完整，请刷新后重试。')
   }
-  // 关闭话题跟进的旧版本仍可能携带上次的分享，不能沿用这些内容。
-  if (result.settings.topics !== true) return { ...result, recent: [], topics: [] }
-  return { ...result, recent: readRecent(result), topics: result.topics.filter(t => t.kind !== 'share') }
+  // 每次完整替换快照。字段缺失与授权返回的空数组、零统计有不同含义。
+  const { settings, reviews, refs } = result
+  const view: GrowthView = { ok: true, settings, reviews, refs, recent: [], topics: [] }
+  if (settings.topics === true) {
+    view.recent = readRecent(result)
+    view.topics = result.topics.filter(t => t.kind !== 'share')
+  }
+  const archive = readArchive(result.archive)
+  if (archive) view.archive = archive
+  if (settings.review === true && Array.isArray(result.adjustments)) view.adjustments = readAdjustments(result.adjustments)
+  return view
 }

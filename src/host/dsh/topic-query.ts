@@ -4,6 +4,7 @@ import type { TopicQuery } from './continuity-types.ts'
 const MIN = 60_000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
+const MAX_QUERIES = 8
 type Window = { start: number; end: number }
 const span = (start: number, length: number): Window => ({ start, end: start + length })
 
@@ -20,6 +21,81 @@ const week = /(?:(上上|上|本|这)个?(?:周|星期|礼拜)|(?:周|星期|礼
 const dayName = /大前天|前天|前晚|昨天|昨日|昨晚|昨夜|昨早|今早|今天|今日|今晚|今夜/u
 const period = /凌晨|清晨|早晨|早上|今早|昨早|上午|中午|下午|傍晚|晚上|夜里|昨晚|昨夜|前晚|今晚|今夜|深夜/u
 const clock = /(?<![\d第])(\d{1,2}|[零〇一二两三四五六七八九十]{1,3})(?:\s*:\s*(\d{2})(?!\d)|[点时](半|一刻|三刻|\d{1,2}|[零〇一二两三四五六七八九十]{1,3})?分?)/u
+
+// Keep extraction and keyword removal on the same calendar grammar. A bare four/eight digit
+// number is never a date. A month without an explicit year refers to its latest occurrence.
+const quantity = /(?:\d{1,3}|[零〇一二两三四五六七八九十]{1,3})/u.source
+const yearCue = /(?:大前年|前年|去年|今年|[零〇一二三四五六七八九\d]{4}\s*年|(?:半|几|\d{1,3}|[一二两三四五六七八九十]{1,3})年[之以]?前)/u.source
+const monthCue = /(?:上上?个?月|本月|这个?月|前几个月|(?:几|\d{1,3}|[一二两三四五六七八九十]{1,3})个?月[之以]?前)/u.source
+const namedMonth = quantity + '\\s*月份?'
+const calendar = new RegExp('(?<![\\d零〇一二两三四五六七八九十])(?:' +
+  /(?<iso>\d{4}[./-]\d{1,2}(?:[./-]\d{1,2})?)(?!\d)/u.source +
+  '|(?:(?<year>' + yearCue + ')(?:\\s*(?:的\\s*)?(?<month>' + namedMonth + '))?' +
+  '|(?<shift>' + monthCue + ')|(?<bare>' + namedMonth + '))' +
+  '(?:\\s*(?:的\\s*)?(?<day>' + quantity + ')\\s*[日号])?)', 'u')
+const rangeJoin = /^\s*(?:到|至|~|—|–|-)\s*/u
+const looseTime = /上一次|上一回|上次|上回|很久以前|很久之前|很久前|之前|以前|前阵子|前一阵|前段时间|先前|那天|当时|从前|曾经/u
+const timeTokens = new RegExp([calendar, ago, week, dayName, period, clock, looseTime,
+  /前几天|前些天|前两天|最近几天|这几天|刚才|刚刚|方才/u].map(r => r.source).join('|'), 'gu')
+
+// Only fold full-width date characters here. NFKC can change offsets in unrelated words.
+const foldDate = (s: string) => s.replace(/[０-９／－．：～]/gu, c => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+
+/** Use on query terms, never as a privacy filter. Quoted work names are literal even when they contain dates. */
+export function stripTopicTime(text: string): string {
+  const shadow = foldDate(mask(text))
+  let result = '', cursor = 0
+  for (const m of shadow.matchAll(timeTokens)) {
+    if (m[0] === '一点' && !period.test(shadow) && !/一点(?:钟|左右|多|时)/u.test(shadow)) continue
+    const gap = text.slice(cursor, m.index)
+    if (!cursor || !/^\s*(?:到|至|~|～|—|–|-)\s*$/u.test(gap)) result += gap
+    result += ' '
+    cursor = m.index + m[0].length
+  }
+  return (result + text.slice(cursor)).trim()
+}
+
+// An empty interval preserves question numbering while making a malformed date impossible to match.
+const invalid = (): Window => ({ start: 0, end: 0 })
+function calendarWindow(match: RegExpExecArray, local: Date, offset: number): Window {
+  const { iso, year, month, bare, shift, day } = match.groups!
+  const currentYear = local.getUTCFullYear(), currentMonth = local.getUTCMonth() + 1
+  const at = (y: number, m = 1, d = 1) => Date.UTC(y, m - 1, d) - offset
+  let y = currentYear, m: number | undefined, d = day ? numberOf(day) : undefined
+  if (iso) {
+    const [a, b, c] = iso.split(/[./-]/u)
+    y = Number(a)
+    m = Number(b)
+    if (c !== undefined) d = Number(c)
+  } else if (shift || year?.startsWith('半')) {
+    const first = at(y, currentMonth)
+    if (shift?.includes('几')) return { start: at(y, currentMonth - 6), end: first }
+    const delta = !shift ? 6 : shift.startsWith('上上') ? 2 : shift.startsWith('上') ? 1 :
+      /^(?:本|这)/u.test(shift) ? 0 : numberOf(shift.split(/个?月/u)[0]!)
+    const target = new Date(at(y, currentMonth - delta) + offset)
+    y = target.getUTCFullYear()
+    m = target.getUTCMonth() + 1
+  } else {
+    if (year?.startsWith('几')) return { start: at(y - 5), end: at(y) }
+    if (year) {
+      if (year.endsWith('前')) y -= numberOf(year.split('年')[0]!)
+      else if (year === '去年') y--
+      else if (year === '前年') y -= 2
+      else if (year === '大前年') y -= 3
+      else if (year !== '今年') y = numberOf(year.slice(0, -1).trim())
+    }
+    const named = month ?? bare
+    if (named) m = numberOf(named.split('月')[0]!.trim())
+    if (bare && m && (m > currentMonth || m === currentMonth && d && d > local.getUTCDate())) y--
+  }
+  if (y < 100 || y > 9999) return invalid()
+  if (m === undefined) return d === undefined ? { start: at(y), end: at(y + 1) } : invalid()
+  if (m < 1 || m > 12) return invalid()
+  const end = at(y, m + 1)
+  if (d === undefined) return { start: at(y, m), end }
+  const start = at(y, m, d)
+  return d >= 1 && start < end ? span(start, DAY) : invalid()
+}
 
 function timeOfDay(s: string, part: string): Window | undefined {
   const pm = /下午|傍晚|晚上|夜里|昨晚|昨夜|前晚|今晚|今夜|深夜/u.test(part)
@@ -47,6 +123,32 @@ function timeOfDay(s: string, part: string): Window | undefined {
 
 function timeWindow(s: string, now: number, offset: number): Window | undefined {
   const today = Math.floor((now + offset) / DAY) * DAY - offset
+  const calendarMatch = calendar.exec(s)
+  if (calendarMatch) {
+    const local = new Date(now + offset)
+    const rest = s.slice(calendarMatch.index + calendarMatch[0].length)
+    const join = rangeJoin.exec(rest)
+    const second = join && calendar.exec(rest.slice(join[0].length))
+    let first = calendarWindow(calendarMatch, local, offset)
+    if (second?.index === 0) {
+      let last = calendarWindow(second, local, offset)
+      // In "去年12月到1月" the omitted year follows the first endpoint. With no year
+      // on either side, anchor the end to its latest occurrence and work backwards.
+      if (calendarMatch.groups?.bare && last.start < last.end) {
+        first = calendarWindow(calendarMatch, new Date(last.end - 1 + offset), offset)
+      } else if (second.groups?.bare && first.start < first.end) {
+        const from = new Date(first.start + offset)
+        const month = numberOf(second.groups.bare.split('月')[0]!.trim())
+        const y = from.getUTCFullYear() + Number(month <= from.getUTCMonth())
+        last = calendarWindow(second, new Date(Date.UTC(y, 11, 31)), offset)
+      }
+      if (first.start === first.end) return invalid()
+      return last.start >= first.start && last.end > last.start ? { start: first.start, end: last.end } : invalid()
+    }
+    if (first.end - first.start !== DAY) return first
+    const clockTime = timeOfDay(s, period.exec(s)?.[0] ?? '')
+    return clockTime ? { start: first.start + clockTime.start, end: first.start + clockTime.end } : first
+  }
   let date: number | undefined
   const relative = ago.exec(s)
   if (relative) {
@@ -68,11 +170,6 @@ function timeWindow(s: string, now: number, offset: number): Window | undefined 
   }
   if (/前几天|前些天|前两天/u.test(s)) return span(today - 7 * DAY, 7 * DAY)
   if (/最近几天|这几天/u.test(s)) return { start: today - 6 * DAY, end: now + 1 }
-  if (/上个?月/u.test(s)) {
-    const local = new Date(now + offset)
-    const y = local.getUTCFullYear(), m = local.getUTCMonth()
-    return { start: Date.UTC(y, m - 1, 1) - offset, end: Date.UTC(y, m, 1) - offset }
-  }
 
   const day = dayName.exec(s)?.[0]
   const weekday = week.exec(s)
@@ -94,7 +191,6 @@ function timeWindow(s: string, now: number, offset: number): Window | undefined 
   }
   if (date !== undefined) return span(date, DAY)
   if (/刚才|刚刚|方才|刚(?:在|发|说|聊|分享|推荐)/u.test(s)) return { start: now - 3 * HOUR, end: now + 1 }
-  if (/上次|上回|上一次|上一回|之前|前阵子|前段时间|先前|那天/u.test(s)) return { start: now - 30 * DAY, end: now + 1 }
   return
 }
 
@@ -159,11 +255,14 @@ const compare = /区别|关系|有关|关联|差别|比较|对比|相比|共同�
 const question = /什么|怎么|为何|为什么|哪[儿里个本部种些一]|谁|多少|如何|叫啥|几[点时]|[吗呢嘛]$/u
 const divider = /[。；;！？!?]+|[，,]\s*(?:另外|还有|以及|顺便(?:问下|问一下)?|和|与)?|另外|还有|以及|顺便(?:问下|问一下)?|[、和与跟]/gu
 const continuation = /^(?:然后呢|后来呢|接着呢|还有吗|还有呢|谁写的|叫什么(?:名字)?|有(?:没有)?后续吗?|你还记得吗|能再说一遍吗|怎么了)$/u
+const dated = (s: string) => calendar.test(s) || dayName.test(s) || week.test(s) || ago.test(s) ||
+  /刚才|刚刚|前几天|前些天|前两天|最近几天|这几天/u.test(s)
 
 function separates(left: string, right: string, sep: string, sentence: string) {
   if (!left || !right || /(?:还记得吗|还记得|我想问|你知道|你记得|想问一下|我们|我|你)$/u.test(left)) return false
   if (continuation.test(right) || /^(?:后续|类似的|别的吗|原话|出处|作者|名字|书名|主角|标题|链接|怎么样|什么进展|哪一|是不是|就是|对吗|在哪个平台)/u.test(right)) return false
   const list = /[、和与跟]|以及/u.test(sep)
+  if (dated(left) && (dated(right) || list && looseTime.test(right))) return true
   if ((list || /^[和与跟]/u.test(right)) && compare.test(sentence)) return false
   if (list && /^[我你](?:聊|谈|讨论|说|讲|提)/u.test(right) && !object.test(left)) return false
   if (list && /分别|各自|各是|各叫/u.test(sentence)) return true
@@ -171,24 +270,24 @@ function separates(left: string, right: string, sep: string, sentence: string) {
   // A date or a subject before a pause belongs to the following object. An ordinal after a set
   // ("上周那两本书，第二本叫什么") narrows that set instead of introducing another topic.
   const hasTopic = object.test(left) || question.test(left) || order.test(left) ||
-    /[\p{L}\p{N}]{2}/u.test(left.replace(channel, '').replace(ago, '').replace(week, '').replace(dayName, '')
+    /[\p{L}\p{N}]{2}/u.test(left.replace(channel, '').replace(calendar, '').replace(looseTime, '').replace(ago, '').replace(week, '').replace(dayName, '')
       .replace(period, '').replace(anchor, '').replace(clock, '').replace(speech, '')
       .replace(/[在的上里我你说聊过了]/gu, ''))
   if (!hasTopic) return false
   if (order.test(right)) return list || order.test(left) || question.test(left)
-  if (anchor.test(right) || channel.test(right) || speech.test(right)) return true
+  if (anchor.test(right) || calendar.test(right) || looseTime.test(right) || channel.test(right) || speech.test(right)) return true
   if (/另外|还有|顺便/u.test(sep)) return right.length >= 2 && !/^(?:吗|呢|啥|么|多[少久]|什么|印象|没有)/u.test(right)
   if (list && object.test(left) && object.test(right)) return true
   // Parallel named topics can be bare nouns. Keep short pairs and comparisons together.
   const noun = right.replace(/(?:呢|吗|怎么样了?|还记得吗)$/u, '')
-  if (list && /、|以及|还记得|聊过|聊到|讨论|上次|之前/u.test(sentence) &&
+  if (list && (calendar.test(sentence) || /、|以及|还记得|聊过|聊到|讨论|上次|之前/u.test(sentence)) &&
       /[\p{L}\p{N}]{3,}$/u.test(left) && /^[\p{L}\p{N}]{3,16}$/u.test(noun) &&
       !/^(?:[我你它]|这个|那个|这本|这条|主角|内容|细节)|怎么|如何|为什么/u.test(noun)) return true
   return question.test(left) && question.test(right) && object.test(right)
 }
 
 function splitLine(line: string) {
-  const shadow = mask(line)
+  const shadow = foldDate(mask(line))
   const parts: { text: string; parallel: boolean }[] = []
   let start = 0, parallel = false
   function push(end: number) {
@@ -206,9 +305,28 @@ function splitLine(line: string) {
     push(hard ? next : pos)
     start = next
     parallel = hard ? /^(?:还有|以及|那另外)/u.test(right) : /[、和与跟]|以及|还有/u.test(sep)
-    if (parts.length === 5) return parts
+    if (parts.length === MAX_QUERIES) break
   }
-  push(line.length)
+  if (parts.length < MAX_QUERIES) push(line.length)
+  // In a single date list, "去年五月和六月" shares the year, but "去年五月和今年六月" does not.
+  for (let i = 1; i < parts.length; i++) {
+    const item = parts[i]!, previous = parts[i - 1]!.text
+    if (!item.parallel || stripTopicTime(previous)) continue
+    const from = calendar.exec(foldDate(previous))?.groups
+    const to = calendar.exec(foldDate(item.text))
+    if (to?.index !== 0 || !to.groups?.bare) continue
+    const prefix = from?.iso ? from.iso.slice(0, 4) + '年' : from?.month && from.year
+    if (prefix) item.text = prefix + item.text
+  }
+  // A bare date in "去年五月和前年六月我们聊了什么" needs the shared question for overview ranking.
+  // Keep it local to the same list and never copy another item's time, speaker or channel.
+  for (let i = parts.length - 2; i >= 0; i--) {
+    const item = parts[i]!, next = parts[i + 1]!
+    if (!dated(item.text) || stripTopicTime(item.text) || !dated(next.text)) continue
+    const tail = stripTopicTime(next.text)
+    if (/^(?:我们|咱们)?(?:分别|都)?(?:聊|说|讨论|谈|分享|发生|做)(?:过|了)?(?:些|过)?(?:什么|啥|哪些)(?:话题|内容|事)?[吗呢？?。]*$/u.test(tail))
+      item.text += tail
+  }
   return parts
 }
 
@@ -220,7 +338,10 @@ export function topicQueries(text: string, now: number, offsetMinutes: number): 
       Math.abs(offsetMinutes) > 14 * 60 || text.length > 8000) return []
   const input = text.replace(/[\p{Cf}\u0000-\u0008\u000b\u000c\u000e-\u001f]/gu, '').trim()
   const normalized = input.normalize('NFKC')
-  if (!safeForPrivateContext(normalized) || directive.test(normalized.replace(/\s/gu, '')) ||
+  // The shared privacy filter rejects all standalone 4–8 digit strings. Exempt only the year
+  // position of a delimited date. Other numbers, opt-outs and directives still gate the entire input.
+  const checked = normalized.replace(/(?<![\d./-])(?:19|20)\d{2}(?=\s*年|[./-]\d{1,2}(?:[./-]\d{1,2})?(?![\d./-]))/gu, '年')
+  if (!safeForPrivateContext(checked) || directive.test(normalized.replace(/\s/gu, '')) ||
       /\d{9,}|wxid_|微信号|身份证|不要跨平台|别转述|不要保存|仅限本轮|\S+@\S+\.\S+/iu.test(normalized)) return []
   const result: TopicQuery[] = []
   for (const line of input.split(/[\r\n\u2028\u2029]+/u)) {
@@ -228,7 +349,7 @@ export function topicQueries(text: string, now: number, offsetMinutes: number): 
     for (const part of splitLine(line)) {
       const s = mask(part.text).normalize('NFKC')
       const window = timeWindow(s, now, offsetMinutes * MIN)
-      const shared = part.parallel && !window ? previous : undefined
+      const shared = part.parallel && !window && !looseTime.test(s) ? previous : undefined
       const places = platformsOf(s)
       const platform = places.platform || shared?.platform
       const role = speaker(s) ?? (/(?:聊|讨论|谈)(?:过|的|到|了)/u.test(s) ? undefined : shared?.role)
@@ -244,10 +365,10 @@ export function topicQueries(text: string, now: number, offsetMinutes: number): 
       if (places.sourcePlatform) query.sourcePlatform = places.sourcePlatform
       if (role) query.role = role
       if (ordinal) query.ordinal = ordinal
-      if (ordinal || reference.test(s) || speech.test(s) || shared?.followup) query.followup = true
+      if (ordinal || reference.test(s) || looseTime.test(s) || speech.test(s) || shared?.followup) query.followup = true
       result.push(query)
       previous = query
-      if (result.length === 5) return result
+      if (result.length === MAX_QUERIES) return result
     }
   }
   return result

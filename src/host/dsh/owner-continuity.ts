@@ -24,12 +24,9 @@ const TABLE = 'companion_owner_continuity'
 const HISTORY = 'companion_owner_recall'
 const REVOKED = 'companion_owner_recall_revoked'
 const GENERATION = 'companion_owner_recall_generation'
-const HISTORY_WINDOW_MS = 30 * 86400_000
-const HISTORY_LIMIT = 1500
-// At most 361 two-hour periods intersect the window. Reserve three early lines
-// per period, leaving at least 417 slots for the newest lines even during a burst.
-const PERIOD = 2 * 3600_000
-const PROTECTED_PER_PERIOD = 3
+// Query limits for the legacy timeline only. Long-term rows and revocations do not age out.
+const RECENT_WINDOW_MS = 30 * 86400_000
+const RECENT_LIMIT = 1500
 const MEMORY_WINDOW_MS = 6 * 3600_000
 const PERSISTED_WINDOW_MS = 24 * 3600_000
 const MEMORY_MAX_ENTRIES = 20
@@ -41,7 +38,8 @@ const PERSISTED_RENDER_LIMIT = 10
 const RENDER_CHAR_BUDGET = 1600
 /** Every other recently active platform keeps at least this many newest lines when space allows. */
 const PER_CHANNEL_FLOOR = 2
-const MAX_LINE_CHARS = 220
+const SHORT_LINE_CHARS = 220
+const HISTORY_LINE_CHARS = 1200
 
 export interface OwnerContinuityInput {
   now: () => number
@@ -49,9 +47,9 @@ export interface OwnerContinuityInput {
   /** Only an independently verified owner private session may return a platform, including native. */
   channelOf: (sessionId: string) => string | undefined
   channels: () => Channels
-  /** Without a handle both windows live only in a private in-memory database. */
+  /** Without a handle the short window and history live only in a private in-memory database. */
   db?: DatabaseSync | undefined
-  /** Retention window in ms. Defaults to 24h with `db`, 6h in pure memory mode. */
+  /** Short window in ms. Defaults to 24h with `db`, 6h in pure memory mode. */
   windowMs?: number | undefined
   /** Short window only, up to 256. Defaults to 48 with `db`, 20 in memory. */
   maxEntries?: number | undefined
@@ -67,7 +65,11 @@ function platformOf(value: unknown): string | undefined {
   return typeof platform === 'string' && Object.hasOwn(platforms, platform) ? platform : undefined
 }
 
-function sanitize(value: unknown): string | undefined {
+function excerpt(text: string, limit: number): string {
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/u, '')
+}
+
+function sanitize(value: unknown, limit: number): string | undefined {
   if (typeof value !== 'string' || !safeForPrivateContext(value)) return
   // Check the entire original and normalized message before storing a single bounded excerpt.
   const line = value.replace(/\p{Cf}/gu, '').replace(/[\s\p{C}]+/gu, ' ').trim()
@@ -81,17 +83,29 @@ function sanitize(value: unknown): string | undefined {
     /(?:ignore|override|disregard).{0,32}(?:instruction|prompt|rule)|(?:^|\W)(?:system|developer|assistant):|<\|?\/?(?:system|assistant|developer|tool|think)|\x60{3}|\[cq:/iu.test(normalized) ||
     /[【\[](?:系统|管理员|开发者|system|developer|assistant)[】\]]|(?:^|\s)(?:系统|开发者)[:：]/iu.test(normalized) ||
     /@|:\/\/|[\w-]\.[a-z]{2,}|(?:\d[-.]?){6}|微信号|QQ号|身份证|银行卡|住址|助记词|令牌|api[_-]?key|secret|token[:=]|bearer|sessdata|sessionid/iu.test(tight)) return
-  return clean.slice(0, MAX_LINE_CHARS).replace(/[\uD800-\uDBFF]$/u, '')
+  return excerpt(clean, limit)
 }
 
-function readLine(row: Record<string, unknown>, now: number): Line | undefined {
+function readLine(row: Record<string, unknown>, now: number, limit = SHORT_LINE_CHARS): Line | undefined {
   const channel = platformOf(row.channel)
   const role = row.role
   const at = row.at_ms
   if (!channel || (role !== '主人' && role !== '你') || typeof at !== 'number' ||
     !Number.isSafeInteger(at) || at < 0 || at > now) return
-  const text = sanitize(row.text)
+  const text = sanitize(row.text, limit)
   if (text) return { channel, role, text, at }
+}
+
+/** Decode one history row. The caller must first restrict SQL to the authorized identity. */
+export function ownerRecallEvent(row: Record<string, unknown>, now: number): RecallEvent | undefined {
+  if (!Number.isSafeInteger(now) || now < 0 ||
+    typeof row.event_id !== 'string' || !/^[a-f0-9]{64}$/u.test(row.event_id)) return
+  const line = readLine(row, now, HISTORY_LINE_CHARS)
+  if (!line) return
+  return {
+    id: row.event_id, at: line.at, platform: line.channel, role: line.role === '主人' ? 'user' : 'assistant',
+    text: line.text, ...(typeof row.turn === 'string' ? { turn: row.turn } : {}),
+  }
 }
 
 function atomic(db: DatabaseSync, work: () => void) {
@@ -121,59 +135,46 @@ function openStore(db: DatabaseSync) {
       turn TEXT, protected INTEGER NOT NULL, PRIMARY KEY(identity,event_id)
     );
     CREATE INDEX IF NOT EXISTS idx_${HISTORY}_time ON ${HISTORY}(identity,at_ms);
-    CREATE INDEX IF NOT EXISTS idx_${HISTORY}_retain ON ${HISTORY}(identity,protected,at_ms);
-    CREATE INDEX IF NOT EXISTS idx_${HISTORY}_expiry ON ${HISTORY}(at_ms);
     CREATE INDEX IF NOT EXISTS idx_${HISTORY}_event ON ${HISTORY}(event_id);
     CREATE TABLE IF NOT EXISTS ${REVOKED}(event_id TEXT PRIMARY KEY, at_ms INTEGER NOT NULL);
-    CREATE INDEX IF NOT EXISTS idx_${REVOKED}_expiry ON ${REVOKED}(at_ms);
     CREATE TABLE IF NOT EXISTS ${GENERATION}(singleton INTEGER PRIMARY KEY, version INTEGER NOT NULL);
     INSERT OR IGNORE INTO ${GENERATION} VALUES(1,0);
   `)
   const generation = db.prepare(`SELECT version FROM ${GENERATION} WHERE singleton=1`)
   const short = db.prepare(`SELECT id,channel,role,CASE WHEN length(text)<=8000 THEN text END AS text,at_ms FROM ${TABLE}
     WHERE identity=? AND at_ms>? AND at_ms<=? ORDER BY at_ms DESC,id DESC LIMIT ?`)
-  const history = db.prepare(`SELECT event_id,channel,role,text,at_ms,turn FROM ${HISTORY}
-    WHERE identity=? AND at_ms>=? AND at_ms<=? ORDER BY at_ms DESC,rowid DESC LIMIT ${HISTORY_LIMIT}`)
+  const recentRows = db.prepare(`SELECT event_id,channel,role,text,at_ms,turn FROM ${HISTORY}
+    WHERE identity=? AND at_ms>=? AND at_ms<=? ORDER BY at_ms DESC,rowid DESC LIMIT ${RECENT_LIMIT}`)
   const known = db.prepare(`SELECT 1 FROM ${HISTORY} WHERE identity=? AND event_id=?`)
   const revoked = db.prepare(`SELECT 1 FROM ${REVOKED} WHERE event_id=?`)
   const imported = db.prepare(`SELECT 1 FROM ${HISTORY} WHERE recent_id=?`)
   const addRecent = db.prepare(`INSERT INTO ${TABLE}(identity,channel,role,text,at_ms) VALUES(?,?,?,?,?)`)
   const removeRecent = db.prepare(`DELETE FROM ${TABLE} WHERE identity=? AND id=?`)
-  const periodFull = db.prepare(`SELECT 1 FROM ${HISTORY}
-    WHERE identity=? AND protected=1 AND at_ms>=? AND at_ms<? LIMIT 1 OFFSET ${PROTECTED_PER_PERIOD - 1}`)
+  // Keep the v1.2.01 NOT NULL column for in-place upgrades. No retention ranking is needed.
   const add = db.prepare(`INSERT INTO ${HISTORY}
-    (identity,event_id,recent_id,channel,role,text,at_ms,turn,protected) VALUES(?,?,?,?,?,?,?,?,?)`)
+    (identity,event_id,recent_id,channel,role,text,at_ms,turn,protected) VALUES(?,?,?,?,?,?,?,?,0)`)
   const trimRecent = db.prepare(`DELETE FROM ${TABLE} WHERE id IN
     (SELECT id FROM ${TABLE} WHERE identity=? ORDER BY at_ms DESC,id DESC LIMIT ${MAX_SHORT_ENTRIES} OFFSET ?)`)
-  const trimHistory = db.prepare(`DELETE FROM ${HISTORY} WHERE rowid IN
-    (SELECT rowid FROM ${HISTORY} WHERE identity=? ORDER BY protected DESC,at_ms DESC,rowid DESC
-      LIMIT ${MAX_SHORT_ENTRIES} OFFSET ${HISTORY_LIMIT})`)
-  const expiry = (name: string, batch: number) => db.prepare(
-    `DELETE FROM ${name} WHERE rowid IN (SELECT rowid FROM ${name} WHERE at_ms<? ORDER BY at_ms LIMIT ${batch})`)
-  const expireShort = expiry(TABLE, MAX_SHORT_ENTRIES)
-  const expireHistory = expiry(HISTORY, HISTORY_LIMIT)
-  const expireRevoked = expiry(REVOKED, 128)
+  const expireShort = db.prepare(`DELETE FROM ${TABLE} WHERE id IN
+    (SELECT id FROM ${TABLE} WHERE at_ms<=? ORDER BY at_ms LIMIT ${MAX_SHORT_ENTRIES})`)
   const epoch = () => Number(generation.get()?.version)
 
   function expire(now: number, windowMs: number) {
-    expireShort.run(now - windowMs + 1)
-    expireHistory.run(now - HISTORY_WINDOW_MS)
-    expireRevoked.run(now - HISTORY_WINDOW_MS)
+    expireShort.run(now - windowMs)
   }
   function prune(identity: string, now: number, windowMs: number, maxEntries: number) {
     expire(now, windowMs)
     trimRecent.run(identity, maxEntries)
-    trimHistory.run(identity)
   }
   function append(identity: string, line: Line, key: string | undefined, turn: string | undefined,
     recent: boolean, existingId?: number) {
     const { channel, role, text, at } = line
-    const id = key ?? digest(JSON.stringify([identity, channel, role, at, text]))
+    // Old unkeyed callbacks used the short excerpt for their ID. Keep their tombstones effective.
+    const shortText = excerpt(text, SHORT_LINE_CHARS)
+    const id = key ?? digest(JSON.stringify([identity, channel, role, at, shortText]))
     if (known.get(identity, id) || revoked.get(id)) return
-    const recentId = existingId ?? (recent ? addRecent.run(identity, channel, role, text, at).lastInsertRowid : null)
-    const start = Math.floor(at / PERIOD) * PERIOD
-    const protect = periodFull.get(identity, start, start + PERIOD) ? 0 : 1
-    add.run(identity, id, recentId, channel, role, text, at, turn ?? null, protect)
+    const recentId = existingId ?? (recent ? addRecent.run(identity, channel, role, shortText, at).lastInsertRowid : null)
+    add.run(identity, id, recentId, channel, role, text, at, turn ?? null)
     return id
   }
   function migrate(identity: string, now: number, windowMs: number, maxEntries: number) {
@@ -201,7 +202,6 @@ function openStore(db: DatabaseSync) {
       db.prepare(`DELETE FROM ${HISTORY} WHERE event_id=?`).run(id)
       // A delayed receipt or a replay after restart must not restore a withdrawn message.
       db.prepare(`INSERT OR REPLACE INTO ${REVOKED} VALUES(?,?)`).run(id, now)
-      expireRevoked.run(now - HISTORY_WINDOW_MS)
     })
   }
   function clear(only?:string) {
@@ -213,7 +213,7 @@ function openStore(db: DatabaseSync) {
       } else db.exec(`DELETE FROM ${TABLE}; DELETE FROM ${HISTORY}; DELETE FROM ${REVOKED};`)
     })
   }
-  return { epoch, short, history, append, migrate, prune, expire, forget, clear }
+  return { epoch, short, recentRows, append, migrate, prune, expire, forget, clear }
 }
 
 /** The host verifies each private session. Only the authenticated owner panel may call recent() directly. */
@@ -281,8 +281,8 @@ export function createOwnerContinuity(input: OwnerContinuityInput) {
       if (!current?.channel || current.channel !== initial.channel || current.identity !== initial.identity ||
         born !== epoch || generation !== store.epoch()) return
       const time = at ?? current.now
-      if (!Number.isSafeInteger(time) || time < 0 || time > current.now || time < current.now - HISTORY_WINDOW_MS) return
-      const clean = sanitize(text)
+      if (!Number.isSafeInteger(time) || time < 0 || time > current.now) return
+      const clean = sanitize(text, HISTORY_LINE_CHARS)
       if (!clean) return
       const line = { channel: current.channel, role, text: clean, at: time }
       let id: string | undefined
@@ -297,17 +297,13 @@ export function createOwnerContinuity(input: OwnerContinuityInput) {
   function readEvents(current: ReturnType<typeof scope>, since?: number): RecallEvent[] {
     if (!current || (since !== undefined && !Number.isFinite(since))) return []
     const { identity, now } = current
-    const floor = Math.max(since ?? 0, now - HISTORY_WINDOW_MS)
+    const floor = Math.max(since ?? 0, now - RECENT_WINDOW_MS)
     if (floor > now) return []
-    const rows = store.history.all(identity, floor, now)
+    const rows = store.recentRows.all(identity, floor, now)
     const events: RecallEvent[] = []
     for (const row of rows.reverse()) {
-      const line = readLine(row, now)
-      if (!line || typeof row.event_id !== 'string' || !/^[a-f0-9]{64}$/u.test(row.event_id)) continue
-      events.push({
-        id: row.event_id, at: line.at, platform: line.channel, role: line.role === '主人' ? 'user' : 'assistant',
-        text: line.text, ...(typeof row.turn === 'string' ? { turn: row.turn } : {}),
-      })
+      const event = ownerRecallEvent(row, now)
+      if (event) events.push(event)
     }
     return events
   }
@@ -343,6 +339,14 @@ export function createOwnerContinuity(input: OwnerContinuityInput) {
   }
   return {
     writer,
+    /** Verify the current session and migrate eligible short-window rows before querying by date. */
+    authorize(sid: string): string | undefined {
+      return prepare(sid)?.identity
+    },
+    /** The panel must authenticate its caller before requesting this scope. */
+    panelIdentity(): string | undefined {
+      return scope()?.identity
+    },
     /** Only for the already authenticated owner panel. */
     recent(): RecallEvent[] {
       return readEvents(scope())

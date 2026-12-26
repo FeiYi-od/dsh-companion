@@ -47,7 +47,11 @@ export function createContinuityTurns(identity:()=>string, now:()=>number, offse
     const targeted = topics.length > 1 || topics.some(t => t.explicitTime || t.followup || t.platform || t.sourcePlatform || t.role)
     const exclude = new Set(batches.map(b=>b.id))
     const quotes = batches.flatMap(b=>b.quotes).map(q=>q.replace(/\s+/gu,'')).filter(q=>q.length >= 4)
-    return {raw,topics,at,targeted,exclude,quotes}
+    const identityAtClaim=identity()
+    const sameTurn=()=>identityAtClaim===identity() && current(sid).length===batches.length &&
+      current(sid).every((b,i)=>b===batches[i])
+    const signals=batches.flatMap(b=>b.signal?[b.signal]:[])
+    return {raw,topics,at,targeted,exclude,quotes,sameTurn,signals}
   }
   return {
     enqueue,claim,query,
