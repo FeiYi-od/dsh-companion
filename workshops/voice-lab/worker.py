@@ -1,4 +1,5 @@
-"""One isolated, short-lived inference process. No HTTP or token handling."""
+"""Isolated inference process. No HTTP or token handling."""
+from functools import lru_cache
 import importlib.util
 import json
 from pathlib import Path
@@ -16,11 +17,16 @@ def offline(event, args):
         raise PermissionError("offline")
 
 
-def transcribe(model_dir, device, job, options):
+@lru_cache(maxsize=1)
+def _whisper(model_dir, device):
     from faster_whisper import WhisperModel
 
-    model = WhisperModel(model_dir, device=device, local_files_only=True,
+    return WhisperModel(model_dir, device=device, local_files_only=True,
                          compute_type="int8" if device == "cpu" else "float16")
+
+
+def transcribe(model_dir, device, job, options):
+    model = _whisper(model_dir, device)
     segments, _ = model.transcribe(str(job / "input.wav"), language=options["language"])
     pieces = []
     length = 0
@@ -32,18 +38,23 @@ def transcribe(model_dir, device, job, options):
     (job / "result.txt").write_text("".join(pieces).strip(), encoding="utf-8")
 
 
-def clone(model_dir, device, job, options):
-    import numpy as np
+@lru_cache(maxsize=1)
+def _qwen(model_dir, device):
     import torch
     from qwen_tts import Qwen3TTSModel
 
     dtype = torch.float32
     if device == "cuda":
         dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-    model = Qwen3TTSModel.from_pretrained(
+    return Qwen3TTSModel.from_pretrained(
         model_dir, device_map="cuda:0" if device == "cuda" else "cpu",
         dtype=dtype, local_files_only=True, use_safetensors=True, trust_remote_code=False,
     )
+
+
+def clone(model_dir, device, job, options):
+    import numpy as np
+    model = _qwen(model_dir, device)
     with wave.open(str(job / "input.wav"), "rb") as source:
         ref = np.frombuffer(source.readframes(source.getnframes()), dtype="<i2")
         reference = (ref.astype(np.float32) / 32768, source.getframerate())

@@ -7,12 +7,12 @@ import { performance } from 'node:perf_hooks'
 interface GpuDevice {
   readonly name: string
   readonly vendor?: string
-  readonly utilizationPercent?: number
-  readonly memoryUsedBytes?: number
-  readonly memoryTotalBytes?: number
-  readonly temperatureC?: number
-  readonly currentFrequencyMhz?: number
-  readonly maxFrequencyMhz?: number
+  readonly utilizationPercent?: number | undefined
+  readonly memoryUsedBytes?: number | undefined
+  readonly memoryTotalBytes?: number | undefined
+  readonly temperatureC?: number | undefined
+  readonly currentFrequencyMhz?: number | undefined
+  readonly maxFrequencyMhz?: number | undefined
 }
 
 export type GpuStatus =
@@ -81,7 +81,50 @@ async function probeGpu(signal: AbortSignal): Promise<GpuStatus> {
   }
 }
 
-const sumCpuTimes = (cpus: readonly os.CpuInfo[]) => cpus.reduce((sum, { times }) => ({
+// The panel and scheduler observe the same local devices. Keep a single short
+// snapshot and cancel an in-flight OS probe only when the last reader leaves.
+type LocalProbe = { controller: AbortController; readers: number; result: Promise<GpuStatus> }
+export function createSharedGpuProbe(
+  detect: (signal: AbortSignal) => Promise<GpuStatus>, now: () => number = () => performance.now(),
+) {
+  let active: LocalProbe | undefined
+  let cache: { until: number; status: GpuStatus } | undefined
+  const cancelled: GpuStatus = { available: false, reason: 'GPU probe cancelled' }
+  return function read(signal: AbortSignal): Promise<GpuStatus> {
+    if (signal.aborted) return Promise.resolve(cancelled)
+    if (cache && now() < cache.until) return Promise.resolve(cache.status)
+    if (!active) {
+      const controller = new AbortController()
+      // Keep process creation off the synchronous budget read path.
+      const result = Promise.resolve().then(() => controller.signal.aborted ? cancelled : detect(controller.signal))
+        .then(status => {
+          if (!controller.signal.aborted) cache = { until: now() + 12_000, status }
+          return status
+        }).finally(() => {
+          if (active?.controller === controller) active = undefined
+        })
+      active = { controller, result, readers: 0 }
+    }
+    const probe = active
+    probe.readers++
+    return new Promise<GpuStatus>(resolve => {
+      const cancel = () => {
+        if (--probe.readers === 0 && active === probe) {
+          active = undefined
+          probe.controller.abort()
+        }
+        resolve(cancelled)
+      }
+      signal.addEventListener('abort', cancel, { once: true })
+      void probe.result.then(resolve, () => resolve({ available: false, reason: 'GPU probe failed' }))
+        .finally(() => signal.removeEventListener('abort', cancel))
+    })
+  }
+}
+
+export const probeLocalGpu = createSharedGpuProbe(probeGpu)
+
+export const sumCpuTimes = (cpus: readonly os.CpuInfo[]) => cpus.reduce((sum, { times }) => ({
   total: sum.total + times.user + times.nice + times.sys + times.idle + times.irq,
   idle: sum.idle + times.idle,
 }), { total: 0, idle: 0 })
@@ -115,7 +158,7 @@ export function createResourceMonitor(options: {
       gpuTimer = setTimeout(() => controller.abort(), 2_000)
       gpuTimer.unref()
     })
-    gpuProbe = Promise.race([timeout, Promise.resolve().then(() => (options.probeGpu ?? probeGpu)(controller.signal))])
+    gpuProbe = Promise.race([timeout, Promise.resolve().then(() => (options.probeGpu ?? probeLocalGpu)(controller.signal))])
       .then((result) => { if (!disposed) gpu = result }, () => { if (!disposed) gpu = unavailable('GPU probe failed') })
       .finally(() => {
         clearTimeout(gpuTimer)

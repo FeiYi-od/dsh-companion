@@ -54,7 +54,7 @@ export const ROUTES = {
   memoryViewers: { path: 'memory/viewers', method: 'GET' },
   egressReceipts: { path: 'egress/receipts', method: 'GET', queryKeys: ['uncertainOnly', 'states'] },
   logsRecent: { path: 'logs/recent', method: 'GET', queryKeys: ['level', 'category', 'q', 'before', 'limit'] },
-  tokenUsage: { path: 'models/usage', method: 'GET', queryKeys: ['days'] },
+  tokenUsage: { path: 'models/usage', method: 'GET', queryKeys: ['days', 'live'] },
   providersHealth: { path: 'providers/health', method: 'GET' },
   providersConflicts: { path: 'providers/conflicts', method: 'GET' },
   // ── m15 起可用的只读面板接口（五页接线用） ──

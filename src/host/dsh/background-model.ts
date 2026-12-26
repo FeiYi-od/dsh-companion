@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 
-type Purpose = 'coverage' | 'proactive' | 'repair' | 'creative' | 'diary' | 'memory' | 'video'
+type Purpose = 'coverage' | 'proactive' | 'repair' | 'creative' | 'diary' | 'memory' | 'video' | 'review' | 'schedule'
 
 // Some native adapters use sessionId to route the request. A background job
 // gets an opaque ID per call, never the private conversation or contact ID.
@@ -13,7 +13,7 @@ export function backgroundSession(purpose: Purpose) {
 export type GenerationIssue = '服务拒绝' | '超时或取消' | '输出截断' | '返回了工具调用' | '没有有效正文'
 export async function isolatedAnswer(
   stream:(options:GenerateOptions)=>AsyncIterable<StreamChunk>,
-  purpose:'coverage'|'proactive'|'repair',
+  purpose:'coverage'|'proactive'|'repair'|'review'|'schedule',
   input:{provider:string;model:string;system:string;user:string;signal:AbortSignal;maxTokens:number},
   issue:(reason:GenerationIssue)=>void,
 ) {

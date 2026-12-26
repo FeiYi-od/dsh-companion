@@ -72,6 +72,7 @@ export const unreadAttachment = (name: string, kind: AttachmentFinding['kind'], 
   ({ name: chatAttachmentName(name), kind, status })
 
 export function createChatAttachments(options: {
+  readonly run?: import('./compute-runtime.ts').RunCompute
   readonly identify?: (input:Uint8Array,owner:boolean,context?:ImageContext)=>ReturnType<ReturnType<typeof createCharacterRecognition>['prepare']>
   readonly route: () => ModelRoutePolicy | undefined
   readonly comicLearning?: () => boolean
@@ -81,7 +82,13 @@ export function createChatAttachments(options: {
   readonly llm: () => VisionLlm | undefined
   readonly usage?: CustomUsageObserver
 }) {
-  async function describe(
+  function describe(...args:Parameters<typeof describeNow>){
+    if(!options.run)return describeNow(...args)
+    const mode=args[4]
+    return options.run(mode==='video'?'video':'vision',()=>describeNow(...args),
+      {interactive:!mode,signal:args[3]})
+  }
+  async function describeNow(
     input: AttachmentInput,
     mediaType: ImageType,
     question: string,

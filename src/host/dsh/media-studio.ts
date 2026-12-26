@@ -5,6 +5,7 @@ import {readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs'
 import {isIP} from 'node:net'
 import {emptyMediaProfile,type MediaProfile,type MediaReply,type MediaRoute,type MediaTarget,type StudioId} from '../../contracts/media.ts'
 import {requestMedia,type MediaJob} from './media-http.ts'
+import type {RunCompute} from './compute-runtime.ts'
 import {publicAddress} from './public-web.ts'
 import {createVoiceLibrary,clipSeconds} from './voice-library.ts'
 import {allowedVoice,convertVoice,inspectVoice,inspectDevice} from './voice-inference.ts'
@@ -110,8 +111,41 @@ function parse(id:StudioId,q:Record<string,unknown>):StudioJob{
 }
 
 /** 任务由主人显式触发。每个模块只有一个执行槽，结果仅在内存保留一分钟。 */
-export function createMediaStudio(directory:string,identity:()=>string,request:typeof requestMedia=requestMedia,
-  arranger?:()=>Arrange|undefined,chatRate?:()=>number|undefined){
+export function createMediaStudio(directory:string,identity:()=>string,invoke:typeof requestMedia=requestMedia,
+  arranger?:()=>Arrange|undefined,chatRate?:()=>number|undefined,run?:RunCompute,
+  usage?:import('./token-usage.ts').TokenUsageStore){
+  const request=(target:Parameters<typeof requestMedia>[0],job:MediaJob,signal:AbortSignal,local=true)=>{
+    const task=job.kind==='transcribe'?'asr':job.kind==='speak'?'tts':'image'
+    const work=async()=>{
+      let metrics:import('@deepseek-ai/dsh-llm').TokenUsage|undefined
+      const result=await invoke(target,job,signal,value=>{metrics=value})
+      if(result.ok){
+        // Binary audio and Comfy responses usually have no token meter.
+        // Count the request once; never derive a price from file duration.
+        const model=job.kind==='transcribe'?target.asr:target.model
+        try{usage?.record(local?'local-media':'media-api',model,metrics,task)}catch{/* Optional accounting. */}
+      }
+      return result
+    }
+    if(!run)return work()
+    return run(task,work,{gpu:local,interactive:task!=='image',signal})
+  }
+  function models(){
+    const result:{tts?:string,asr?:string,image?:string}={}
+    for(const id of ['voice','selfie'] as const){
+      try{
+        const p=read(id)
+        for(const target of [p.local,p.api]){
+          if(!target.enabled)continue
+          if(id==='voice'){
+            if(target.model)result.tts??=target.model
+            if(target.asr)result.asr??=target.asr
+          }else if(target.model)result.image??=target.model
+        }
+      }catch{/* A missing profile must not obscure the other routes. */}
+    }
+    return result
+  }
   const jobs=new Map<StudioId,Task>(),seen=new Map<string,number>()
   const library=createVoiceLibrary(directory,identity)
   let voiceEpoch=new AbortController()
@@ -210,7 +244,9 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
         if(t.abort.signal.aborted||t.who!==identity())break
         t.route=route
         const target=p[route]
-        const r=job.kind==='convert'?await convertVoice(target,job,t.abort.signal):await request(target,job,t.abort.signal)
+        const r=job.kind==='convert'
+          ?await (run?run('tts',()=>convertVoice(target,job,t.abort.signal),{gpu:true,signal:t.abort.signal}):convertVoice(target,job,t.abort.signal))
+          :await request(target,job,t.abort.signal,route==='local')
         if(t.abort.signal.aborted||t.who!==identity())break
         if(r.ok)return finish(id,t,{status:'done',route,value:r.value})
         if(!r.fallback||route===options.at(-1))return finish(id,t,{reason:r.reason})
@@ -412,5 +448,5 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
       return result
     }catch{return {reason:'操作未完成，请核对歌曲名、音频时长、音量和存储状态。'}}
   }
-  return {handle,stop,chat,photo,gpu,archive,song,lab}
+  return {handle,stop,chat,photo,gpu,archive,song,lab,models}
 }

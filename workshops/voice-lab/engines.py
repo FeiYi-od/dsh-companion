@@ -132,6 +132,11 @@ def presets(root):
 class Engines:
     def __init__(self, config):
         self.config = config
+        self.gpu = None
+        idle = getattr(config, "gpu_idle_seconds", 0)
+        if idle and config.device == "cuda":
+            from owned_cuda import OwnedCuda
+            self.gpu = OwnedCuda(idle, child_env)
         self.asr_dir = self.base_dir = self.ffmpeg = None
         self.cpu_dirs = (None, None)
         self.install_available = False
@@ -278,6 +283,12 @@ class Engines:
                 "vits": vits, "speakers": VITS_SPEAKERS + extra if vits else 0, "paraformer": paraformer,
                 **({"fishy": extra} if extra else {})}
 
+    def _inference(self, job, args, options):
+        if self.gpu is not None and args[0] in ("asr", "clone") and args[2] == "cuda":
+            self.gpu.run(job, args, options)
+        else:
+            run_worker(sys.executable, job, job, args, options)
+
     def transcribe(self, recording, language, selector=None):
         _, paraformer_dir = self.cpu_dirs
         if selector == "paraformer" or (not selector and not self.asr_dir and paraformer_dir):
@@ -293,7 +304,7 @@ class Engines:
             codec = Codec(self.ffmpeg, child_env(job))
             pcm = codec.normalize(recording, ASR_SECONDS, 16000, recording=True)
             (job / "input.wav").write_bytes(pcm_wav(pcm, 16000))
-            run_worker(sys.executable, job, job, args, {"language": language})
+            self._inference(job, args, {"language": language})
             return read_limited(job / "result.txt", 128 * 1024).decode("utf-8")
 
     def vits(self, text, speed, sid):
@@ -328,9 +339,8 @@ class Engines:
             codec = Codec(self.ffmpeg, child_env(job))
             pcm = codec.normalize(reference, REF_SECONDS)
             (job / "input.wav").write_bytes(pcm_wav(pcm))
-            run_worker(sys.executable, job, job,
-                       ["clone", str(self.base_dir), self.config.device],
-                       {"input": text, "reference_text": reference_text})
+            self._inference(job, ["clone", str(self.base_dir), self.config.device],
+                            {"input": text, "reference_text": reference_text})
             return codec.mp3(read_limited(job / "output.wav", 12 * MIB), speed)
 
     def convert(self, audio, voice, pitch):
@@ -350,6 +360,8 @@ class Engines:
                            {"base": str(base) if base else None, "pitch": pitch})
             else:
                 pth, index = self.voices[voice]
+                if self.gpu is not None:
+                    self.gpu.close()  # leave room for the separate Applio interpreter
                 run_worker(self.config.applio_python, self.config.applio_dir, job, [
                     "infer", "--input-path", str(source), "--output-path", str(target),
                     "--pth-path", str(pth), "--index-path", str(index), "--pitch", str(pitch),

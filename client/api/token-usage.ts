@@ -11,6 +11,7 @@
  *     为 0 时只能显示「—」，不能当成 0% 来报。
  */
 
+import { COMPUTE_TASKS, type ComputeFeature, type ComputeSnapshot, type ComputeTask } from '../../src/contracts/compute.ts'
 import { call, PanelApiError, type AnyTransport } from './transport.ts'
 
 export type TokenUsageDays = 1 | 7 | 30
@@ -44,6 +45,76 @@ export interface TokenUsageSnapshot {
   readonly since: string
   readonly until: string
   readonly models: readonly TokenUsageModel[]
+  readonly features?: readonly ComputeFeature[]
+  readonly compute?: ComputeSnapshot
+}
+
+// 新版字段可整段缺省。出现时只读取契约内的字段，未知数值不能按零展示。
+function invalidCompute(): never {
+  throw new PanelApiError('BACKEND_ERROR', '功能用量或算力数据格式有误，请刷新后重试。')
+}
+
+function object(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalidCompute()
+  return value as Record<string, unknown>
+}
+
+function rows<T>(value: unknown, parse: (row: Record<string, unknown>) => T): T[] {
+  if (!Array.isArray(value)) invalidCompute()
+  return value.map(item => parse(object(item)))
+}
+
+function task(value: unknown): ComputeTask {
+  return COMPUTE_TASKS.find(name => name === value) ?? invalidCompute()
+}
+
+function metric(value: unknown): number {
+  return isRate(value) ? value : invalidCompute()
+}
+
+function nullableMetric(value: unknown): number | null {
+  return value === null ? null : metric(value)
+}
+
+function parseFeatures(value: unknown): ComputeFeature[] {
+  return rows(value, row => ({
+    task: task(row.task), calls: metric(row.calls), input: metric(row.input), output: metric(row.output),
+    cacheRead: metric(row.cacheRead), cacheWrite: metric(row.cacheWrite),
+    costUsd: nullableMetric(row.costUsd), unpricedCalls: metric(row.unpricedCalls),
+  }))
+}
+
+function parseCompute(value: unknown): ComputeSnapshot {
+  const snapshot = object(value)
+  const budget = object(snapshot.budget)
+  const queue = object(snapshot.queue)
+  const { tier, pressure } = budget
+  if ((tier !== 'compact' && tier !== 'balanced' && tier !== 'performance') || typeof pressure !== 'boolean') {
+    invalidCompute()
+  }
+  return {
+    ...(snapshot.live === true ? { live: true } : {}),
+    budget: {
+      tier, pressure, cpuCores: metric(budget.cpuCores), cpuPercent: nullableMetric(budget.cpuPercent),
+      totalMiB: metric(budget.totalMiB), availableMiB: metric(budget.availableMiB),
+      gpuTotalMiB: nullableMetric(budget.gpuTotalMiB), gpuFreeMiB: nullableMetric(budget.gpuFreeMiB),
+      parallel: metric(budget.parallel), gpuSlots: metric(budget.gpuSlots), cacheMiB: metric(budget.cacheMiB),
+    },
+    queue: {
+      running: metric(queue.running), waiting: metric(queue.waiting), gpuRunning: metric(queue.gpuRunning),
+      rows: rows(queue.rows, row => ({
+        task: task(row.task), running: metric(row.running), waiting: metric(row.waiting),
+        completed: metric(row.completed), failed: metric(row.failed),
+        avgMs: metric(row.avgMs), avgWaitMs: metric(row.avgWaitMs),
+      })),
+    },
+    routes: rows(snapshot.routes, row => {
+      if (typeof row.model !== 'string') invalidCompute()
+      // 路由只展示模型名，不能回显私有端点、查询串或凭据。
+      const model = /:\/\/|[?@=#]|(?:bearer\s|\bsk-)/iu.test(row.model) ? '已隐藏' : row.model.trim()
+      return { task: task(row.task), model }
+    }),
+  }
 }
 
 const NUMBER_FIELDS = [
@@ -69,7 +140,7 @@ export function parseTokenUsage(raw: unknown): TokenUsageSnapshot {
   if (typeof raw !== 'object' || raw === null || !Array.isArray((raw as { models?: unknown }).models)) {
     throw new PanelApiError('BACKEND_ERROR', '模型用量接口没有返回模型列表。')
   }
-  const record = raw as { since?: unknown; until?: unknown; models: unknown[] }
+  const record = raw as { since?: unknown; until?: unknown; models: unknown[]; features?: unknown; compute?: unknown }
   if (typeof record.since !== 'string' || typeof record.until !== 'string') {
     throw new PanelApiError('BACKEND_ERROR', '模型用量接口缺少统计时间范围。')
   }
@@ -116,9 +187,25 @@ export function parseTokenUsage(raw: unknown): TokenUsageSnapshot {
       priceSource: priceSource as PriceSource | null,
     }
   })
-  return { since: record.since, until: record.until, models }
+  return {
+    since: record.since, until: record.until, models,
+    ...(record.features === undefined ? {} : { features: parseFeatures(record.features) }),
+    ...(record.compute === undefined ? {} : { compute: parseCompute(record.compute) }),
+  }
 }
 
 export async function readTokenUsage(transport: AnyTransport, days: TokenUsageDays): Promise<TokenUsageSnapshot> {
   return parseTokenUsage(await call<unknown>(transport, 'tokenUsage', undefined, { days }))
+}
+
+export async function readLiveCompute(transport: AnyTransport): Promise<ComputeSnapshot> {
+  return parseCompute(await call<unknown>(transport, 'tokenUsage', undefined, { live: 1 }))
+}
+
+export function usageAccessDenied(error: unknown): boolean {
+  // call 将 HTTP 401/403 转为面板错误码；IPC 也可能直接返回宿主的鉴权错误码。
+  return error instanceof PanelApiError &&
+    ['UNAUTHORIZED', 'UNAUTHENTICATED', 'FORBIDDEN', 'FORBIDDEN_SCOPE', 'ROLE_TOO_LOW',
+      'IPC_SENDER_REJECTED', 'IPC_NONCE_INVALID', 'ORIGIN_NOT_ALLOWED', 'CSRF_FAILED',
+      'SESSION_EXPIRED', 'AUTH_REQUIRED', '401', '403'].includes(error.code)
 }

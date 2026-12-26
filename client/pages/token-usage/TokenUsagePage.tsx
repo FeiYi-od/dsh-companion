@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
-import { readTokenUsage, type PriceSource, type TokenUsageDays, type TokenUsageModel, type TokenUsageSnapshot } from '../../api/token-usage.ts'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { readTokenUsage, usageAccessDenied, type PriceSource, type TokenUsageDays, type TokenUsageModel, type TokenUsageSnapshot } from '../../api/token-usage.ts'
 import { PanelApiError, type AnyTransport } from '../../api/transport.ts'
 import { Button, Notice, Panel } from '../../design-system/components/index.ts'
 import { GuideDetail } from '../../components/PageGuide.tsx'
+import { FeatureUsage } from './ComputeUsage.tsx'
+import { LiveCompute } from './LiveCompute.tsx'
+import { dollars, number } from './format.ts'
 
 const COST_SOURCE: Readonly<Record<PriceSource, string>> = {
   'mistral-list': '厂商标价',
@@ -11,9 +14,6 @@ const COST_SOURCE: Readonly<Record<PriceSource, string>> = {
   configured: '自定义价目',
 }
 
-const number = (value: number) => value.toLocaleString('zh-CN')
-const dollars = (value: number) => value > 0 && value < 0.000001 ? '<$0.000001' :
-  '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
 const rate = (read: number, known: number) => known > 0 ? (read / known * 100).toFixed(1) + '%' : '—'
 
 function modelMetrics(model: TokenUsageModel) {
@@ -67,32 +67,47 @@ function PriceList({ models }: { readonly models: readonly TokenUsageModel[] }) 
 }
 
 interface LoadState {
+  readonly transport: AnyTransport
   readonly days: TokenUsageDays
   readonly pending: boolean
   readonly data?: TokenUsageSnapshot
   readonly error?: string
 }
 
+const deniedMessage = '访问权限已失效，请确认登录和查看权限后刷新。'
+
 export function TokenUsagePage({ transport }: { readonly transport: AnyTransport }) {
   const [days, setDays] = useState<TokenUsageDays>(1)
   const [revision, setRevision] = useState(0)
   const [state, setState] = useState<LoadState | undefined>(undefined)
+  // 切换统计范围时旧面板会卸载，仍需等它的在途请求结束才能再发下一次。
+  const busy = useRef(false)
+  const onDenied = useCallback((source: NonNullable<TokenUsageSnapshot['compute']>) => {
+    setState(previous => previous?.data?.compute === source
+      ? { transport: previous.transport, days: previous.days, pending: false, error: deniedMessage }
+      : previous)
+  }, [])
 
   useEffect(() => {
     let active = true
-    setState((previous) => previous?.days === days && previous.data !== undefined
-      ? { days, pending: true, data: previous.data }
-      : { days, pending: true })
+    setState((previous) => previous?.transport === transport && previous.days === days && previous.data !== undefined
+      ? { transport, days, pending: true, data: previous.data }
+      : { transport, days, pending: true })
     readTokenUsage(transport, days).then((data) => {
-      if (active) setState({ days, data, pending: false })
+      if (active) setState({ transport, days, data, pending: false })
     }).catch((error: unknown) => {
+      if (!active) return
+      if (usageAccessDenied(error)) {
+        setState({ transport, days, pending: false, error: deniedMessage })
+        return
+      }
       const message = error instanceof PanelApiError ? error.message : '无法读取模型用量。'
-      if (active) setState((previous) => ({ ...previous, days, pending: false, error: message }))
+      setState((previous) => ({ ...previous, transport, days, pending: false, error: message }))
     })
     return () => { active = false }
   }, [transport, days, revision])
 
-  const current = state?.days === days ? state : undefined
+  const current = state?.transport === transport && state.days === days ? state : undefined
   const data = current?.data
   const models = data?.models ?? []
   const totals = models.reduce((sum, model) => ({
@@ -135,11 +150,14 @@ export function TokenUsagePage({ transport }: { readonly transport: AnyTransport
           <dl className="dshc-token-usage__stats">
             <div className="dshc-token-usage__stat"><dt>总 Token</dt><dd>{totals.measured === 0 ? '—' : number(totals.tokens)}</dd><span className="dshc-read__meta">实测 {number(totals.measured)} / {number(totals.calls)} 次请求</span></div>
             <div className="dshc-token-usage__stat"><dt>缓存命中率</dt><dd>{rate(totals.read, totals.known)}</dd><span className="dshc-read__meta">{totals.known > 0 ? number(totals.read) + ' / ' + number(totals.known) + ' 已知输入' : '暂无缓存数据'}</span></div>
-            <div className="dshc-token-usage__stat"><dt>估算金额</dt><dd>{totals.priced === 0 ? '未估价' : dollars(totals.price)}</dd><span className="dshc-read__meta">{totals.priced} / {models.filter(m => m.calls > 0).length} 个已调用模型有估价</span></div>
+            <div className="dshc-token-usage__stat"><dt>已知费用估算</dt><dd>{totals.priced === 0 ? '未估价' : dollars(totals.price)}</dd><span className="dshc-read__meta">{totals.priced} / {models.filter(m => m.calls > 0).length} 个已调用模型有估价</span></div>
           </dl>
         )}
       </Panel>
 
+      {data?.compute ? <LiveCompute initial={data.compute} transport={transport} busy={busy}
+        enabled={!current?.pending && !current?.error} onDenied={onDenied} /> : null}
+      {data?.features ? <FeatureUsage features={data.features} /> : null}
       {data === undefined ? null : <Panel title="模型明细" variant="read">
         {models.length === 0 ? <p className="dshc-read__meta">这个区间还没有记录。用量从插件升级后开始采集。</p> : <>
           <div className="dshc-token-usage__table-wrap">

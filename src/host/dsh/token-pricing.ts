@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { validUsageModel, type ModelUsage, type TokenUsageStore } from './token-usage.ts'
+import { COMPUTE_TASKS, type ComputeFeature, type ComputeTask } from '../../contracts/compute.ts'
+import { usageTask } from './compute-usage.ts'
+import { validUsageModel, type ModelUsage, type TaskModelUsage, type TokenUsageStore } from './token-usage.ts'
 import { CUSTOM_PROVIDER, type ModelRouteStore } from './model-routing.ts'
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 
@@ -130,9 +132,39 @@ export async function configuredVisionModels(routes: Pick<ModelRouteStore, 'read
   return result
 }
 
+const modelKey = (row: ModelUsage) => JSON.stringify([row.provider, row.model])
+
+function usageCosts(rows: readonly TaskModelUsage[], prices: ReadonlyMap<string, TokenRates>) {
+  const totals = new Map<ComputeTask, ComputeFeature>()
+  const byModel = new Map<string, number>()
+  for (const row of rows) {
+    if (row.calls === 0) continue
+    const task = usageTask(row.task)
+    const feature = totals.get(task) ?? {
+      task, calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, costUsd: null, unpricedCalls: 0,
+    }
+    feature.calls += row.calls
+    feature.input += row.inputTokens
+    feature.output += row.outputTokens
+    feature.cacheRead += row.cacheReadTokens
+    feature.cacheWrite += row.cacheWriteTokens
+    // Both views retain only priced buckets. A known zero is distinct from no estimate.
+    const { estimatedUsd } = modelCost(row, prices)
+    if (estimatedUsd !== null) {
+      feature.costUsd = (feature.costUsd ?? 0) + estimatedUsd
+      const key = modelKey(row)
+      byModel.set(key, (byModel.get(key) ?? 0) + estimatedUsd)
+    }
+    feature.unpricedCalls += estimatedUsd === null ? row.calls : row.calls - row.measuredCalls
+    totals.set(task, feature)
+  }
+  return { byModel, features: COMPUTE_TASKS.flatMap(task => totals.get(task) ?? []) }
+}
+
 export function reportTokenUsage(store: TokenUsageStore, dataDir: string, days: number, vision: readonly VisionInfo[] = []) {
-  const report = store.report(days)
+  const { taskModels, ...report } = store.report(days, true)
   const prices = configuredRates(dataDir)
+  const { byModel, features } = usageCosts(taskModels ?? report.models.map(row => ({ ...row, task: 'other' as const })), prices)
   // Keep real counts (including old models) and add missing primary routes only in this view.
   const models: (ModelUsage & Partial<VisionInfo>)[] = [...report.models]
   for (const row of vision) {
@@ -141,5 +173,13 @@ export function reportTokenUsage(store: TokenUsageStore, dataDir: string, days: 
     else models.push({ ...row, calls: 0, measuredCalls: 0, inputTokens: 0, outputTokens: 0,
       cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 0, cacheKnownInputTokens: 0 })
   }
-  return { ...report, models: models.map(model => ({ ...model, ...modelCost(model, prices) })) }
+  const priced = models.map(model => {
+    // Keep the original single conversion for a fully priced model (no per-bucket rounding).
+    const cost = modelCost(model, prices)
+    const estimatedUsd = cost.estimatedUsd ?? byModel.get(modelKey(model)) ?? null
+    // Old rows can predate identifier validation. Retain their counts without exposing unsafe labels.
+    const labels = validUsageModel(model.provider, model.model) ? {} : { provider: 'unknown', model: 'unknown' }
+    return { ...model, ...labels, ...cost, estimatedUsd }
+  })
+  return { ...report, models: priced, features }
 }

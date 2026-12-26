@@ -216,7 +216,7 @@ function tokenCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
-function parseCustomUsage(payload: unknown): TokenUsage | undefined {
+export function parseCustomUsage(payload: unknown): TokenUsage | undefined {
   if (typeof payload !== 'object' || payload === null) return undefined
   const usage = (payload as { usage?: unknown }).usage
   if (typeof usage !== 'object' || usage === null) return undefined

@@ -1,5 +1,6 @@
 import { requestComfy } from './comfy-local.ts'
 import { cleanPng } from './png-privacy.ts'
+import {parseCustomUsage} from './model-custom.ts'
 
 export type MediaJob =
   | { kind: 'image'; prompt: string; size: string; refs: Buffer[] }
@@ -127,7 +128,8 @@ function audioURL(bytes: Buffer): string | undefined {
   }
 }
 
-export async function requestMedia(target: Target, job: MediaJob, signal: AbortSignal): Promise<Result> {
+export async function requestMedia(target: Target, job: MediaJob, signal: AbortSignal,
+  measured?: (usage:ReturnType<typeof parseCustomUsage>)=>void): Promise<Result> {
   const cancelled = () => failure('多媒体请求已取消或超时。')
   if (signal.aborted) return cancelled()
   if (job.kind === 'image' && target.comfy) return requestComfy(target, job, signal)
@@ -161,6 +163,17 @@ export async function requestMedia(target: Target, job: MediaJob, signal: AbortS
     } else {
       const json = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
       if (json && !json.error) {
+        const u=json.usage
+        if(measured && u && typeof u==='object'){
+          const usage=parseCustomUsage({usage:{
+            prompt_tokens:u.prompt_tokens??u.input_tokens,
+            completion_tokens:u.completion_tokens??u.output_tokens,
+            total_tokens:u.total_tokens,
+            prompt_tokens_details:u.prompt_tokens_details??u.input_tokens_details,
+            prompt_cache_hit_tokens:u.prompt_cache_hit_tokens,
+          }})
+          try{measured(usage)}catch{/* Reporting cannot affect the media response. */}
+        }
         if (job.kind === 'image' && Array.isArray(json.data)) value = imageURL(json.data[0]?.b64_json)
         if (job.kind === 'transcribe' && typeof json.text === 'string') value = json.text.trim()
       }

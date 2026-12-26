@@ -652,30 +652,39 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
         readonly viewer_count: number
       }[]
 
-      // 可选补充人名与平台线索（companion_person / companion_person_link 在单测空库里可能不存在，安全兜底）
+      // 只补齐当前人设和世界实际列出的对象。旧记录可能用裸平台 ID，也可能带 p- 前缀。
+      const visibleRows = rows.filter(({ viewer_id }) => typeof viewer_id === 'string' && /^[A-Za-z0-9_:-]{1,160}$/u.test(viewer_id))
+      if (!visibleRows.length) return ok({ items: [] })
+      const lookupIds = new Set<string>()
+      for (const { viewer_id: id } of visibleRows) {
+        const bare = id.startsWith('p-') ? id.slice(2) : id
+        lookupIds.add(bare)
+        lookupIds.add(`p-${bare}`)
+      }
+      const keys = [...lookupIds]
+      const viewerKeys = `with viewer_keys(id) as (values ${keys.map(() => '(?)').join(',')})`
       const personLabels = new Map<string, string>()
       const personPlatforms = new Map<string, string>()
       try {
-        const people = db.prepare('select person_id, display_name from companion_person').all() as {
-          readonly person_id?: unknown
-          readonly display_name?: unknown
-        }[]
+        const people = db.prepare(`${viewerKeys}
+          select person_id, display_name from companion_person
+          where person_id in (select id from viewer_keys)`).iterate(...keys)
         for (const row of people) {
           if (typeof row.person_id === 'string' && typeof row.display_name === 'string' && row.display_name.trim().length > 0) {
             personLabels.set(row.person_id, row.display_name.trim())
           }
         }
-        const links = db.prepare('select person_id, platform, platform_uid from companion_person_link order by created_at asc').all() as {
-          readonly person_id?: unknown
-          readonly platform?: unknown
-          readonly platform_uid?: unknown
-        }[]
+        // 一个对象可能绑定很多账号。按原创建顺序逐行读取，只保留所需键的首个有效平台。
+        const links = db.prepare(`${viewerKeys}
+          select person_id, platform, platform_uid from companion_person_link
+          where person_id in (select id from viewer_keys) or platform_uid in (select id from viewer_keys)
+          order by created_at asc`).iterate(...keys)
         for (const row of links) {
           if (typeof row.platform !== 'string' || row.platform.trim().length === 0 || row.platform === 'unknown') continue
-          if (typeof row.person_id === 'string' && !personPlatforms.has(row.person_id)) {
+          if (typeof row.person_id === 'string' && lookupIds.has(row.person_id) && !personPlatforms.has(row.person_id)) {
             personPlatforms.set(row.person_id, row.platform)
           }
-          if (typeof row.platform_uid === 'string' && !personPlatforms.has(row.platform_uid)) {
+          if (typeof row.platform_uid === 'string' && lookupIds.has(row.platform_uid) && !personPlatforms.has(row.platform_uid)) {
             personPlatforms.set(row.platform_uid, row.platform)
           }
         }
@@ -685,8 +694,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
 
       const seen = new Set<string>()
       const items: MemoryPanelViewer[] = []
-      for (const row of rows) {
-        if (!/^[A-Za-z0-9_:-]{1,160}$/u.test(row.viewer_id)) continue
+      for (const row of visibleRows) {
         const key = `${row.viewer_kind}:${row.viewer_id}`
         if (seen.has(key)) continue
         seen.add(key)

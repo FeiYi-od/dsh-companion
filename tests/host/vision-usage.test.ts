@@ -35,7 +35,7 @@ test('独立视觉模型零调用可见，跨天合并实测量，识图跳过�
     store.record(provider, vision.model, { inputTokens: 3, outputTokens: 2, cacheReadTokens: 1 })
     assert.equal(reportTokenUsage(store, dir, 1, rows).models[0]?.estimatedUsd, (3 * 0.834 + 2 * 2.501 + 0.042) / 1e6)
     store.record(provider, vision.model, { inputTokens: 3, outputTokens: 2, cacheWriteTokens: 1 })
-    assert.equal(reportTokenUsage(store, dir, 1, rows).models[0]?.estimatedUsd, null)
+    assert.equal(reportTokenUsage(store, dir, 1, rows).models[0]?.estimatedUsd, (3 * 0.834 + 2 * 2.501 + 0.042) / 1e6)
     writeFileSync(join(dir, 'token-prices.json'), JSON.stringify({ 'opencode-go/hy4-preview': { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 } }))
     assert.equal(reportTokenUsage(store, dir, 1, rows).models[0]?.estimatedUsd, 21 / 1e6)
     store.record('other', vision.model, { inputTokens: 42, outputTokens: 10 })

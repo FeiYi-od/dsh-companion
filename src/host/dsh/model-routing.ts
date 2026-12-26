@@ -48,7 +48,7 @@ import { normalizeCustomBaseUrl } from './model-custom.ts'
  *
  * 图片、视频和写作路由只能由各自的功能选用。
  */
-export const MODEL_TASKS = ['chat', 'memory', 'life', 'proactive', 'vision', 'visionDetail', 'video', 'writing'] as const
+export const MODEL_TASKS = ['chat', 'memory', 'life', 'proactive', 'vision', 'visionDetail', 'video', 'writing', 'review', 'repair', 'schedule'] as const
 export type ModelTask = (typeof MODEL_TASKS)[number]
 
 /** 一条 provider/model 对。 */

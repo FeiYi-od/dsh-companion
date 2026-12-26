@@ -289,6 +289,12 @@ class Server(ThreadingHTTPServer):
         self.inference = threading.Lock()
         super().__init__(address, Handler)
 
+    def server_close(self):
+        super().server_close()  # drain request threads before closing the owned worker
+        gpu = getattr(self.engines, "gpu", None)
+        if gpu is not None:
+            gpu.close()
+
     def process_request(self, request, address):
         if self.slots.acquire(blocking=False):
             super().process_request(request, address)
@@ -311,12 +317,16 @@ def arguments(argv=None):
     parser.add_argument("--host", default="127.0.0.1", type=ipaddress.IPv4Address)
     parser.add_argument("--port", default=8765, type=int)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    parser.add_argument("--gpu-idle-seconds", type=int, default=0,
+                        help="0: exit after each job (default). 1-600: reuse one private CUDA ASR or clone worker until idle.")
     parser.add_argument("--install-dir", type=lambda value: Path(value).absolute(),
                         help="显式允许安装 cpu-zh 的本地目录，默认禁用下载")
     for option in ("asr-dir", "tts-dir", "reference-wav", "applio-dir", "applio-python",
                    "voices-dir", "ffmpeg", "vits-dir", "paraformer-dir"):
         parser.add_argument("--" + option, type=lambda value: Path(value).absolute())
     args = parser.parse_args(argv)
+    if not 0 <= args.gpu_idle_seconds <= 600 or (args.gpu_idle_seconds and args.device != "cuda"):
+        parser.error("--gpu-idle-seconds requires --device cuda and a value from 0 to 600")
     if args.vits_dir and (args.tts_dir or args.reference_wav):
         parser.error("--vits-dir 与 --tts-dir、--reference-wav 互斥")
     return args

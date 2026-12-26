@@ -596,6 +596,7 @@ export interface PanelApi {
     diagnose(action: RuntimeCheckReport['action']): RuntimeCheckReport | undefined
   }
   readonly tokenUsage?: (days: number) => unknown
+  readonly liveCompute?: () => unknown
   /**
    * 日程预览端口（P1-C）：给一个（可选）人设补丁，返回按它推导的一周日程。
    * **纯读** —— 不写库、不推时钟、不改快照；面板用它做「改人设 → 立刻看见日程变化」。
@@ -1784,6 +1785,9 @@ async function dispatchPanelRequest(
   try {
     switch (request.path) {
       case PANEL_ROUTES.tokenUsage: {
+        if(query.live==='1'&&deps.api.liveCompute){
+          return {status:200,body:{data:deps.api.liveCompute()},headers:{'cache-control':'no-store'}}
+        }
         const days = query.days ?? '7'
         if (days !== '1' && days !== '7' && days !== '30') return errorBody(400, 'INVALID_ARGUMENT', '用量周期只能选 1、7 或 30 天')
         if (deps.api.tokenUsage === undefined) return errorBody(501, 'UNSUPPORTED_CAPABILITY', '模型用量未装配')

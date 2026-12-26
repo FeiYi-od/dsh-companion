@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Context } from '@deepseek-ai/cordis'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { ComputeTask } from '../../contracts/compute.ts'
+import { currentUsageTask, usageTask } from './compute-usage.ts'
 
 export interface ModelUsage {
   readonly provider: string
@@ -15,9 +17,16 @@ export interface ModelUsage {
   readonly cacheKnownInputTokens: number
 }
 
+export type TaskModelUsage = ModelUsage & { readonly task: ComputeTask }
+
 export interface TokenUsageStore {
-  record(provider: string, model: string, usage?: TokenUsage): void
-  report(days: number): { readonly since: string; readonly until: string; readonly models: readonly ModelUsage[] }
+  record(provider: string, model: string, usage?: TokenUsage, task?: ComputeTask): void
+  report(days: number, byTask?: boolean): {
+    readonly since: string
+    readonly until: string
+    readonly models: readonly ModelUsage[]
+    readonly taskModels?: readonly TaskModelUsage[]
+  }
 }
 
 function validCount(count: unknown): count is number {
@@ -25,8 +34,12 @@ function validCount(count: unknown): count is number {
 }
 
 export function validUsageModel(provider: string, model: string) {
-  return /^[\w.-]{1,96}$/u.test(provider) && model.length > 0 && model.length <= 256 &&
-    !/[\u0000-\u001f\u007f]|:\/\//u.test(model)
+  if (typeof provider !== 'string' || typeof model !== 'string' ||
+      !/^[\w.-]{1,96}$/u.test(provider) || !model.trim() || model.length > 256) return false
+  // Pricing needs the catalog ID, never a request URL, local path, credential or session label.
+  const privateId = /(?:^|[^\w])(?:sk-[\w-]{10,}|ghp_\w+|bearer\s+|(?:api[_-]?key|token|authorization|cookie|password)\s*[:=])|^companion-(?:[a-z]+-)?[a-f\d-]{32,36}$/iu
+  return !/[\p{C}\\?]|:\/\/|^\/|[\w.+-]+@[\w.-]+\.\w+/u.test(model) &&
+    !privateId.test(provider) && !privateId.test(model)
 }
 
 function normalize(usage: TokenUsage | undefined) {
@@ -49,6 +62,8 @@ function normalize(usage: TokenUsage | undefined) {
 const utcDay = (timestamp: number) => new Date(timestamp).toISOString().slice(0, 10)
 
 export function createTokenUsageStore(db: DatabaseSync, now: () => number = Date.now): TokenUsageStore {
+  // The old table stays intact. Each new call updates exactly one task bucket.
+  // Separate cache writes so a missing write rate cannot hide prices for other calls.
   db.exec(`
     CREATE TABLE IF NOT EXISTS companion_token_usage (
       day TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
@@ -57,11 +72,20 @@ export function createTokenUsageStore(db: DatabaseSync, now: () => number = Date
       cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
       total INTEGER NOT NULL, cache_known_input INTEGER NOT NULL,
       PRIMARY KEY (day, provider, model)
+    ) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS companion_token_usage_task (
+      day TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+      task TEXT NOT NULL, wrote_cache INTEGER NOT NULL,
+      calls INTEGER NOT NULL, measured INTEGER NOT NULL,
+      input INTEGER NOT NULL, output INTEGER NOT NULL,
+      cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
+      total INTEGER NOT NULL, cache_known_input INTEGER NOT NULL,
+      PRIMARY KEY (day, provider, model, task, wrote_cache)
     ) WITHOUT ROWID
   `)
   const insert = db.prepare(`
-    INSERT INTO companion_token_usage VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(day, provider, model) DO UPDATE SET
+    INSERT INTO companion_token_usage_task VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(day, provider, model, task, wrote_cache) DO UPDATE SET
       calls = calls + 1,
       measured = measured + excluded.measured,
       input = input + excluded.input,
@@ -71,30 +95,40 @@ export function createTokenUsageStore(db: DatabaseSync, now: () => number = Date
       total = total + excluded.total,
       cache_known_input = cache_known_input + excluded.cache_known_input
   `)
-  const select = db.prepare(`
-    SELECT provider, model, SUM(calls) AS calls, SUM(measured) AS measuredCalls,
+  const columns = 'day, provider, model, calls, measured, input, output, cache_read, cache_write, total, cache_known_input'
+  const aggregate = (byTask: boolean) => db.prepare(`
+    SELECT ${byTask ? 'task,' : ''} provider, model, SUM(calls) AS calls, SUM(measured) AS measuredCalls,
       SUM(input) AS inputTokens, SUM(output) AS outputTokens,
       SUM(cache_read) AS cacheReadTokens, SUM(cache_write) AS cacheWriteTokens,
       SUM(total) AS totalTokens, SUM(cache_known_input) AS cacheKnownInputTokens
-    FROM companion_token_usage
+    FROM (
+      SELECT 'other' AS task, ${columns} FROM companion_token_usage
+      UNION ALL
+      SELECT task, ${columns} FROM companion_token_usage_task
+    )
     WHERE day BETWEEN ? AND ?
-    GROUP BY provider, model
+    GROUP BY provider, model ${byTask ? ', task, (cache_write > 0)' : ''}
     ORDER BY totalTokens DESC, provider, model
   `)
+  const select = aggregate(false)
+  const selectTasks = aggregate(true)
   return {
-    record(provider, model, usage) {
+    record(provider, model, usage, task = currentUsageTask()) {
       if (!validUsageModel(provider, model)) return
       const counts = normalize(usage)
-      insert.run(utcDay(now()), provider, model, counts === undefined ? 0 : 1,
+      insert.run(utcDay(now()), provider, model, usageTask(task), counts?.write ? 1 : 0, counts === undefined ? 0 : 1,
         counts?.input ?? 0, counts?.output ?? 0, counts?.read ?? 0,
         counts?.write ?? 0, counts?.total ?? 0, counts?.known ?? 0)
     },
-    report(days) {
+    report(days, byTask = false) {
       const time = now()
       const length = days === 1 || days === 30 ? days : 7
       const since = utcDay(time - (length - 1) * 86_400_000)
       const until = utcDay(time)
-      return { since, until, models: select.all(since, until) as unknown as ModelUsage[] }
+      return {
+        since, until, models: select.all(since, until) as unknown as ModelUsage[],
+        ...(byTask ? { taskModels: selectTasks.all(since, until) as unknown as TaskModelUsage[] } : {}),
+      }
     },
   }
 }
@@ -106,6 +140,7 @@ export function installTokenUsageObserver(ctx: Context, store: Pick<TokenUsageSt
     const { provider, model } = options
     const at = Date.now()
     const sid = String(options.sessionId ?? '')
+    const task = currentUsageTask(sid)
     if (sid) { try { observe?.(sid, model) } catch { /* Diagnostic only. */ } }
     let usage: TokenUsage | undefined
     try {
@@ -114,7 +149,7 @@ export function installTokenUsageObserver(ctx: Context, store: Pick<TokenUsageSt
         yield chunk
       }
     } finally {
-      try { store.record(provider, model, usage) } catch { /* Model responses remain usable if accounting is unavailable. */ }
+      try { store.record(provider, model, usage, task) } catch { /* Model responses remain usable if accounting is unavailable. */ }
       if (sid) { try { observe?.(sid, model, Date.now() - at, usage?.totalTokens) } catch { /* Diagnostic only. */ } }
     }
   })

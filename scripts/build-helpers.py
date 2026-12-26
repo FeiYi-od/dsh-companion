@@ -23,7 +23,7 @@ def bundle(name, root, files):
 
 
 if __name__ == "__main__":
-    bundle("voice-lab", ROOT / "workshops/voice-lab", ['README.md', 'audio_io.py', 'engines.py', 'server.py', 'worker.py', 'hardware.py', 'model_setup.py', 'start.py', 'install_fishy.py', 'fishy_singing.py', 'test_offline.py', 'test_hardware.py', 'test_model_setup.py'])
+    bundle("voice-lab", ROOT / "workshops/voice-lab", ['README.md', 'audio_io.py', 'engines.py', 'server.py', 'worker.py', 'hardware.py', 'owned_cuda.py', 'model_setup.py', 'start.py', 'install_fishy.py', 'fishy_singing.py', 'test_offline.py', 'test_hardware.py', 'test_model_setup.py'])
     bundle("dsh-models", ROOT / "workshops/dsh-models", ['install.py', 'README.md', '模型来源.md', 'dsh_models/__init__.py', 'dsh_models/helper.py', 'dsh_models/catalog.json'])
     with TemporaryDirectory(dir=ROOT / "scripts") as tmp:
         folder = Path(tmp)

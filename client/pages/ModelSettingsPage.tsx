@@ -103,7 +103,22 @@ const TASKS: readonly {
   {
     id: 'writing',
     name: '独立写作',
-    purpose: '适用于手动和自动日记，下次写作生效。',
+    purpose: '用于日记和自主创作。',
+  },
+  {
+    id: 'review',
+    name: '每日复盘',
+    purpose: '用低成本推理模型整理每日行为。留空沿用聊天模型。',
+  },
+  {
+    id: 'schedule',
+    name: '日程与地图',
+    purpose: '常规日程由本地规则处理。需要模型匹配地图时，留空沿用主动分享模型。',
+  },
+  {
+    id: 'repair',
+    name: '脚本修复',
+    purpose: '用于隔离沙箱中的代码修复。留空沿用写作模型，其次是聊天模型。',
   },
   {
     id: 'proactive',
@@ -358,7 +373,8 @@ export function ModelSettingsPage(): JSX.Element {
         const isCustom = policy?.provider === CUSTOM_PROVIDER
         const isVision = task.id === 'vision' || task.id === 'visionDetail' || task.id === 'video'
         const isWriting = task.id === 'writing'
-        const supportsCustom = task.id === 'memory' || isWriting || isVision
+        const supportsCustom = task.id === 'memory' || isWriting || isVision ||
+          task.id === 'review' || task.id === 'repair' || task.id === 'schedule'
         const legacy = isWriting ? routes.life : undefined
         const placeholder = task.id === 'video' ? '（沿用原有文字和识图设置）' :
           task.id === 'visionDetail' ? '（沿用图片识别模型）' : isVision ? '（关闭独立图片识别）' :

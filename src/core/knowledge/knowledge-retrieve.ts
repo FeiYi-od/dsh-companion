@@ -206,28 +206,37 @@ export function tokenize(text: string): readonly string[] {
  * 长度差异不大，而归一化会把长段的绝对命中数压没，反而不利于"资料多的段"。
  */
 function keywordRank(query: string, chunks: readonly KnowledgeChunk[]): readonly { chunk: KnowledgeChunk; score: number }[] {
-  const queryTokens = [...new Set(tokenize(query))]
-  if (queryTokens.length === 0) return []
+  // 每个查询词只保留命中的 [段序号, 词频] 对，不为全库每段常驻一张完整词频表。
+  const postings = new Map<string, number[]>()
+  for (const token of tokenize(query)) {
+    if (!postings.has(token)) postings.set(token, [])
+  }
+  if (postings.size === 0) return []
 
-  const docFreq = new Map<string, number>()
-  const chunkTokens = chunks.map((chunk) => {
-    const counts = new Map<string, number>()
-    for (const token of tokenize(chunk.text)) counts.set(token, (counts.get(token) ?? 0) + 1)
-    for (const token of counts.keys()) docFreq.set(token, (docFreq.get(token) ?? 0) + 1)
-    return counts
+  chunks.forEach((chunk, index) => {
+    for (const token of tokenize(chunk.text)) {
+      const pairs = postings.get(token)
+      if (pairs === undefined) continue
+      const end = pairs.length
+      if (end > 0 && pairs[end - 2] === index) pairs[end - 1] = pairs[end - 1]! + 1
+      else pairs.push(index, 1)
+    }
   })
 
-  const total = Math.max(1, chunks.length)
+  // 仍用全部候选计算文档频率，按原查询词顺序累加，确保浮点分数及同分排序不变。
+  const scores = new Float64Array(chunks.length)
+  for (const pairs of postings.values()) {
+    const df = pairs.length / 2
+    if (df === 0) continue
+    const idf = Math.log(1 + chunks.length / df)
+    for (let i = 0; i < pairs.length; i += 2) {
+      const index = pairs[i]!
+      scores[index] = scores[index]! + idf * pairs[i + 1]!
+    }
+  }
   const scored: { chunk: KnowledgeChunk; score: number }[] = []
   chunks.forEach((chunk, index) => {
-    const counts = chunkTokens[index] ?? new Map<string, number>()
-    let score = 0
-    for (const token of queryTokens) {
-      const tf = counts.get(token) ?? 0
-      if (tf === 0) continue
-      const df = docFreq.get(token) ?? 1
-      score += Math.log(1 + total / df) * tf
-    }
+    const score = scores[index]!
     if (score > 0) scored.push({ chunk, score })
   })
 
