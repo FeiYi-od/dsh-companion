@@ -143,7 +143,7 @@ test('多平台并存时均衡渲染，单一平台刷屏不会挤掉其他平�
   assert.ok(listed(longText).length <= 10)
 })
 
-test('不同 identity 严格隔离，clear() 只清当前 identity 的内存与库记录', () => {
+test('不同 identity 严格隔离，解绑 clear() 清除全部人设和世界的旧主人片段', () => {
   const clock: Clock = { now: 20_000_000, owner: 'alpha' }
   const db = new DatabaseSync(':memory:')
   const chats = make(db, clock)
@@ -169,9 +169,10 @@ test('不同 identity 严格隔离，clear() 只清当前 identity 的内存与�
   clearing.render('qq')
   clearing.clear()
   assert.equal(rows(db, 'alpha').length, 0)
-  assert.ok(rows(db, 'beta').length > 0)
+  assert.equal(rows(db, 'beta').length, 0)
   assert.doesNotMatch(make(db, clock).render('qq'), /甲主人/u)
-  assert.match(make(db, { now: clock.now, owner: 'beta' }).render('qq'), /乙主人/u)
+  assert.doesNotMatch(make(db, { now: clock.now, owner: 'beta' }).render('qq'), /乙主人/u)
+  assert.deepEqual(chats.events('wechat'), [])
 })
 
 test('撤回的消息从内存与库中剔除，aborted signal 不落盘', () => {

@@ -1,8 +1,12 @@
 import type {DatabaseSync} from 'node:sqlite'
 import type {Outbox, OutboxEntry} from '../../channels/onebot11/outbox.ts'
 import {safeForPrivateContext} from '../../core/memory/pipeline.ts'
+import {createHash} from 'node:crypto'
+import {canonicalPlatform} from '../../core/memory/person-directory.ts'
+import type {RecallEvent} from './continuity-types.ts'
 
 const WEEK=7*86400000
+const RETAIN=30*86400000
 const clean=(text:string)=>safeForPrivateContext(text)
   ? text.replace(/https?:\/\/\S+/giu,'[链接]').replace(/\[CQ:[^\]]*\]/gu,'').replace(/\s+/gu,' ').trim().slice(0,280) : ''
 const norm=(s:string)=>s.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')
@@ -39,9 +43,10 @@ function ownerEntry(e:OutboxEntry|undefined,target:string,verified?:ContextInput
 /** The outbox remains the authority for delivery, including late acks after restart. */
 export function createShareContext(db:DatabaseSync){
   db.exec('CREATE TABLE IF NOT EXISTS companion_share_source (intent TEXT PRIMARY KEY, identity TEXT NOT NULL, material TEXT NOT NULL, at_ms INTEGER NOT NULL)')
+  db.exec('CREATE INDEX IF NOT EXISTS companion_share_source_recent ON companion_share_source(identity,at_ms DESC)')
   const add=db.prepare('INSERT OR IGNORE INTO companion_share_source VALUES (?,?,?,?)')
   const expire=db.prepare('DELETE FROM companion_share_source WHERE at_ms < ?')
-  const rows=db.prepare('SELECT intent,material FROM companion_share_source WHERE identity=? AND at_ms>=? ORDER BY at_ms DESC LIMIT 64')
+  const rows=db.prepare('SELECT intent,material FROM companion_share_source WHERE identity=? AND at_ms>=? AND at_ms<=? AND intent<>\'\' ORDER BY at_ms DESC,rowid DESC LIMIT 512')
   // An old preview alone cannot establish which character said it. Import only a
   // unique title supported by this character’s own earlier browsing records.
   function recover(input:ContextInput){
@@ -59,6 +64,23 @@ export function createShareContext(db:DatabaseSync){
     add.run('','','',Number.MAX_SAFE_INTEGER)
   }
   return {
+    /** Sources can be saved before dispatch. Only an acknowledged owner receipt proves a share. */
+    events(input:Omit<ContextInput,'query'>):RecallEvent[]{
+      const {box,identity,target,verified,now}=input
+      if(!box||!identity||(!target&&!verified)||!Number.isFinite(now))return []
+      recover({...input,query:''})
+      return rows.all(identity,now-RETAIN,now).flatMap((row):RecallEvent[]=>{
+        const entry=box.get(String(row.intent))
+        if(!entry||!ownerEntry(entry,target,verified))return []
+        const at=Date.parse(entry.receipt.updatedAt)
+        const text=clean(entry.preview??'')
+        if(!text||!Number.isFinite(at)||at>now||at<now-RETAIN)return []
+        const id=createHash('sha256').update(String(row.intent)).digest('hex')
+        const source=clean(String(row.material))
+        return [{id:'share:'+id,role:'share',platform:canonicalPlatform(String(entry.intent.platform??'qq')),text,at,
+          ...(source?{source}:{})}]
+      })
+    },
     delivered(intent:string,identity:string,box:Outbox,target:string,verified?:ContextInput['verified']){
       const entry=box.get(intent)
       if(!entry||!ownerEntry(entry,target,verified))return
@@ -68,20 +90,21 @@ export function createShareContext(db:DatabaseSync){
     },
     remember(intent:string,identity:string,material:string,now:number){
       if(!intent)return
-      expire.run(now-WEEK)
+      expire.run(now-RETAIN)
       add.run(intent,identity,clean(material),now)
     },
-    clear(){
-      db.exec("DELETE FROM companion_share_source WHERE intent<>''")
+    clear(only?:string){
+      if(only !== undefined) db.prepare("DELETE FROM companion_share_source WHERE intent<>'' AND identity=?").run(only)
+      else db.exec("DELETE FROM companion_share_source WHERE intent<>''")
       add.run('','','',Number.MAX_SAFE_INTEGER)
     },
     render(input:ContextInput){
       const {box,identity,target,query,now}=input
       if(!box||!identity||(!target&&!input.verified)||!query.trim())return ''
-      expire.run(now-WEEK)
+      expire.run(now-RETAIN)
       recover(input)
       const recent=/(刚才|刚刚|先前|之前|今天|昨天|早上|下午|晚上|上次|你).{0,12}(发的|分享|提到|发给|说的|那条|那个)/u.test(query)
-      const hits=rows.all(identity,now-WEEK).flatMap(row=>{
+      const hits=rows.all(identity,now-WEEK,now).flatMap(row=>{
         const e=box.get(String(row.intent))
         if(!e||!ownerEntry(e,target,input.verified))return []
         const at=Date.parse(e.receipt.updatedAt)

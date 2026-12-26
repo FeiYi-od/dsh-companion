@@ -120,6 +120,21 @@
   color: var(--dshc-fg-1);
 }
 
+.dshc-root .dshc-guide-content__layers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.dshc-root .dshc-guide-content__layers > div {
+  padding: 12px 14px;
+  border-radius: var(--dshc-r-md);
+  background: var(--dshc-g2-fill);
+  border: 1px solid var(--dshc-bd-hairline);
+}
+.dshc-root .dshc-guide-content__layers dt { font-weight: 650; color: var(--dshc-fg-link); }
+.dshc-root .dshc-guide-content__layers dd { margin: 4px 0 0; }
+
 .dshc-root .dshc-guide-content__steps {
   display: grid;
   gap: 10px;

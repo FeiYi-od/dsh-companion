@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { requestGrowth, type GrowthAction, type GrowthReview, type GrowthTopic, type GrowthView } from '../../api/growth.ts'
-import type { AnyTransport } from '../../api/transport.ts'
+import { PanelApiError, type AnyTransport } from '../../api/transport.ts'
 import { Button, Icon, Notice, Panel, useDshcId } from '../../design-system/components/index.ts'
 import { GrowthLibrary } from './GrowthLibrary.tsx'
+import { GrowthTimeline } from './GrowthTimeline.tsx'
 
 const switches = [
   ['recognition', '形象识别'], ['search', '联网查找'], ['review', '每日复盘'], ['topics', '话题跟进'],
 ] as const
-const kinds = { question: '提问', promise: '承诺', share: '分享', followup: '跟进' }
+const kinds = { question: '提问', promise: '承诺', followup: '跟进' }
 const localTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
 type Controls = { busy: boolean; send: (action: GrowthAction) => Promise<boolean> }
@@ -38,7 +39,8 @@ function Reviews({ reviews, busy, send }: Controls & { reviews: GrowthReview[] }
 }
 
 function TopicList({ topics, busy, send }: Controls & { topics: GrowthTopic[] }) {
-  const open = topics.filter(item => item.status === 'open')
+  const open = topics.filter((item): item is GrowthTopic & { kind: keyof typeof kinds } =>
+    item.status === 'open' && Object.hasOwn(kinds, item.kind))
   return <Panel variant="glass" title="未完成的话题与承诺" icon={<Icon name="memory"/>} flush subtitle={open.length + ' 条'}>
     {!open.length ? <p className="dshc-growth-empty">暂无未完成的话题或承诺</p> : <ul className="dshc-growth-topics">
       {open.map(topic => <li key={topic.id}>
@@ -61,31 +63,46 @@ function TopicList({ topics, busy, send }: Controls & { topics: GrowthTopic[] })
 }
 
 export function GrowthPage({ transport }: { transport: AnyTransport }) {
-  const [view, setView] = useState<GrowthView | null>(null)
+  const [snapshot, setSnapshot] = useState<{ transport: AnyTransport; view: GrowthView } | null>(null)
+  const view = snapshot?.transport === transport ? snapshot.view : null
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const inFlight = useRef(false)
+  const inFlight = useRef<symbol | null>(null)
   const privacy = useDshcId('growth-privacy')
 
   // 每次操作都返回完整快照，串行提交，避免较早的回包覆盖后续操作。
   async function send(body: GrowthAction) {
     if (inFlight.current) return false
-    inFlight.current = true
+    const request = Symbol()
+    inFlight.current = request
+    if (body.action === 'view') setSnapshot(null)
     setBusy(true)
     setError('')
     try {
-      setView(await requestGrowth(transport, body))
+      const next = await requestGrowth(transport, body)
+      if (inFlight.current !== request) return false
+      setSnapshot({ transport, view: next })
       return true
     } catch (err) {
+      if (inFlight.current !== request) return false
+      const denied = err instanceof PanelApiError && ['UNAUTHORIZED', 'FORBIDDEN_SCOPE', 'ROLE_TOO_LOW', 'CSRF_FAILED'].includes(err.code)
+      if (denied || (err instanceof Error && err.message.includes('角色已切换'))) {
+        setSnapshot(null)
+      }
       setError(err instanceof Error ? err.message : '无法读取陪伴成长数据。')
       return false
     } finally {
-      inFlight.current = false
-      setBusy(false)
+      if (inFlight.current === request) {
+        inFlight.current = null
+        setBusy(false)
+      }
     }
   }
 
-  useEffect(() => { void send({ action: 'view' }) }, [transport])
+  useEffect(() => {
+    void send({ action: 'view' })
+    return () => { inFlight.current = null }
+  }, [transport])
 
   return <section className="dshc-growth dshc-stack" aria-label="陪伴成长" aria-busy={busy}>
     {error && <Notice kind="danger">{error} <Button size="sm" disabled={busy}
@@ -96,7 +113,7 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
         <div className="dshc-growth-line">
           {switches.map(([key, label]) => <label key={key}>
             <input type="checkbox" role="switch" checked={view.settings[key]} disabled={busy}
-              aria-describedby={key === 'search' ? privacy : undefined}
+              {...(key === 'search' ? { 'aria-describedby': privacy } : {})}
               onChange={event => void send({ action: 'settings', [key]: event.currentTarget.checked })}/>
             {label}
           </label>)}
@@ -104,11 +121,18 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
         </div>
         <small id={privacy}><Icon name="security"/>联网查找只用公开的文字特征检索虚构角色，不向搜索引擎发送图片或聊天记录。</small>
       </div>
-      <GrowthLibrary refs={view.refs} send={send} busy={busy}/>
       <div className="dshc-growth-columns">
-        <Reviews reviews={view.reviews} send={send} busy={busy}/>
-        <TopicList topics={view.topics} send={send} busy={busy}/>
+        {view.settings.topics
+          ? <GrowthTimeline events={view.recent ?? []}/>
+          : <Panel variant="glass" title="最近交流与分享" icon={<Icon name="sharing"/>} flush>
+              <p className="dshc-growth-empty">话题跟进已关闭</p>
+            </Panel>}
+        <div className="dshc-growth-aside">
+          <TopicList topics={view.topics} send={send} busy={busy}/>
+          <Reviews reviews={view.reviews} send={send} busy={busy}/>
+        </div>
       </div>
+      <GrowthLibrary refs={view.refs} send={send} busy={busy}/>
     </>}
   </section>
 }

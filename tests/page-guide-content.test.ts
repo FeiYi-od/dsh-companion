@@ -72,6 +72,16 @@ test('自适应分享和视觉档案的说明与操作、反馈证据和图片�
     '确认移除', '内置形象仅供查看', '不向搜索引擎发送图片或聊天记录']) assert.ok(growth.includes(term), term)
 })
 
+test('成长说明区分交流和事项，用实例讲清六层记忆及跨渠道筛选', () => {
+  const html = render('growth')
+  const text = html.replace(/<[^>]+>/g, '')
+  const layers = [...html.matchAll(/<dt>([^<]+)<\/dt><dd>([^<]+)<\/dd>/gu)]
+  assert.deepEqual(layers.map(row => row[1]), ['即时上下文', '短期记忆', '情节记忆', '长期记忆', '自传记忆', '前瞻记忆'])
+  for (const term of ['最近交流与分享', '未完成的话题与承诺', '不算待办', 'QQ 和微信', '来源', '本机时区',
+    '关键词', '清除筛选', '主动分享', '书名', '承诺']) assert.ok(text.includes(term), term)
+  assert.doesNotMatch(render('sharing-history'), /六层记忆/)
+})
+
 test('小说说明对应本地分片与当前预览控件', () => {
   const html = render('novel')
   const text = html.replace(/<[^>]+>/g, '')

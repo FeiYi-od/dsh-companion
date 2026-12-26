@@ -17,6 +17,28 @@ function setup(){
   return {db,now,entry,input,context:createShareContext(db)}
 }
 
+test('话题回忆在第 29 天仍须核对回执及当前绑定，过期、切换身份或清空后均不可见',t=>{
+  const {db,context,input,entry,now}=setup()
+  t.after(()=>db.close())
+  context.remember('s1','home','贴吧 · 寻青山 https://example.org',now-9_000_000)
+  const again=createShareContext(db)
+  const params={...input,now:now+29*86400000,verified:({conversationId}:{conversationId:string})=>conversationId===input.target}
+  const [hit]=again.events(params)
+  assert.equal(hit?.role,'share')
+  assert.equal(hit?.platform,'qq')
+  assert.match(hit?.source??'',/贴吧/)
+  assert.doesNotMatch(JSON.stringify(hit),/10001|example\.org|snowluma/)
+  for(const extra of [{identity:'other'},{verified:()=>false},{now:now+30*86400000}])
+    assert.deepEqual(again.events({...params,...extra}),[])
+  for(const state of ['queued','sending','uncertain','failed']){
+    entry.receipt.state=state
+    assert.deepEqual(again.events(params),[])
+  }
+  entry.receipt.state='acked'
+  context.clear()
+  assert.deepEqual(again.events(params),[])
+})
+
 test('主人追问两小时半前的分享，旧回执须与同一人设浏览内容相符，重启仍可引用',()=>{
   const {db,context,input}=setup()
   assert.match(context.render(input),/电影/)
