@@ -23,6 +23,7 @@ export interface VersionStatus {
   readonly message?: string
 }
 
+/** 发布版本的升级范围。 */
 export type VersionBumpLevel = 'patch' | 'minor' | 'major'
 
 const pattern = /^v?(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(\d{1,8})(?:-m([1-9]\d{0,7}))?$/u

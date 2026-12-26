@@ -27,7 +27,7 @@ function ordinal(value:string) {
   return (t?num(t):1)*10+(u?num(u):0)
 }
 export function episodeRequest(query:string) {
-  const match=/^(.*?)(?:[\s:：,，-]*)(?:下一集|下集|下一期|续看|第\s*([0-9一二三四五六七八九十]{1,4})\s*[集话期])$/u.exec(query.trim())
+  const match=/^(.*?)(?:[\s:：,，-]*)(?:下一集|下集|下一期|续看|接着看|继续看|第\s*([0-9一二三四五六七八九十]{1,4})\s*[集话期])$/u.exec(query.trim())
   if(!match)return undefined
   const number=match[2]?ordinal(match[2]):undefined
   if(match[2]&&!number)return undefined

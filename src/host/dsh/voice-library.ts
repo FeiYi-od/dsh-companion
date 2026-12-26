@@ -1,17 +1,29 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {readFileSync,writeFileSync,renameSync,unlinkSync,mkdirSync,lstatSync} from 'node:fs'
 import {join} from 'node:path'
+import {isDeepStrictEqual} from 'node:util'
+import {builtinScores,scoreSeconds,scoreTitle,validateScore,type SingingScore} from '../../contracts/singing-score.ts'
 import type {VoiceLibrary,LabReply,SongChannel} from '../../contracts/voice-lab.ts'
 import type {MediaProfile} from '../../contracts/media.ts'
 import {bytes} from './media-bytes.ts'
 
 type Song = VoiceLibrary['songs'][number]
 type Clip = {id:string;seconds:number;transcript:string;service?:string}
-type State = Pick<VoiceLibrary,'channels'|'songs'>&{revision:string;sample?:Clip}
+type State = Pick<VoiceLibrary,'channels'|'songs'|'singing'>&{revision:string;sample?:Clip;scores?:SingingScore[]}
 type Result = LabReply | {reason:string}
+const maxIndexBytes=65536,maxScores=20
 const hash=(text:string)=>createHash('sha256').update(text).digest('hex')
 const service=(p:MediaProfile)=>hash(JSON.stringify([p.local.baseUrl,p.local.model,p.local.voice,p.version]))
 const key=(title:string)=>title.normalize('NFKC').replace(/\s/gu,'').toLowerCase()
+const builtinNames=new Set(builtinScores.map(s=>key(s.title)))
+const canSynthesize=({local}:MediaProfile)=>local.enabled&&!!local.baseUrl.trim()&&!!local.model.trim()&&!!local.voice.trim()
+function canSpeak(p:MediaProfile,channel:SongChannel){
+  const mode=p.chat?.[channel]
+  return mode==='reply'||mode==='speak'
+}
+function fixedSettings({version,chat,local:{speed,...local},...rest}:MediaProfile){
+  return {...rest,local}
+}
 const invalid=()=>{throw Error('Invalid library data')}
 const pathId=(v:unknown)=>typeof v==='string'&&/^[a-f0-9-]{36}$/u.test(v)?v:invalid()
 const titleOf=(v:unknown)=>{
@@ -37,7 +49,7 @@ function load(file:string):State{
   let raw:State
   try{
     const st=lstatSync(file)
-    if(!st.isFile()||st.size>65536)return invalid()
+    if(!st.isFile()||st.size>maxIndexBytes)return invalid()
     raw=JSON.parse(readFileSync(file,'utf8'))
   }catch(e){
     if((e as NodeJS.ErrnoException).code==='ENOENT')return {revision:'empty',songs:[],channels:{qq:false,wechat:false}}
@@ -47,6 +59,17 @@ function load(file:string):State{
   pathId(raw.revision)
   for(const song of raw.songs){pathId(song.id);titleOf(song.title)}
   if(raw.sample)pathId(raw.sample.id)
+  if(raw.singing!==undefined&&(typeof raw.singing?.qq!=='boolean'||typeof raw.singing.wechat!=='boolean'))return invalid()
+  if(raw.scores!==undefined){
+    if(!Array.isArray(raw.scores)||raw.scores.length>maxScores)return invalid()
+    const names=new Set(builtinNames)
+    raw.scores=raw.scores.map(entry=>{
+      const score=validateScore(entry),name=key(score.title)
+      if(names.has(name))return invalid()
+      names.add(name)
+      return score
+    })
+  }
   return raw
 }
 
@@ -60,8 +83,13 @@ export function createVoiceLibrary(directory:string,identity:()=>string){
     const raw=load(file)
     const enabled=!!raw.sample&&raw.sample.service===service(p)&&p.local.enabled&&!!p.local.model
     const version=hash(JSON.stringify([scope,raw.revision,p.version]))
+    const scores=[...builtinScores,...(raw.scores??[])]
+    // 旧录音的 channels 不参与现场演唱授权。只有未设置时才跟随私聊模式。
+    const singing=raw.singing??{qq:canSpeak(p,'qq'),wechat:canSpeak(p,'wechat')}
     const view:VoiceLibrary={status:'library',version,songs:raw.songs.map(({id,title,seconds})=>({id,title,seconds})),
       channels:{qq:raw.channels.qq,wechat:raw.channels.wechat},
+      singing:{qq:singing.qq,wechat:singing.wechat},
+      scores:scores.map((s,i)=>({title:s.title,builtin:i<builtinScores.length,seconds:Math.round(scoreSeconds(s)*10)/10})),
       ...(raw.sample?{sample:{seconds:raw.sample.seconds,enabled}}:{})}
     const clip=(id:string)=>join(folder,pathId(id)+'.wav')
     const get=(id:string,sample=false)=>{
@@ -75,12 +103,14 @@ export function createVoiceLibrary(directory:string,identity:()=>string){
     }
     function commit(add?:{id:string;audio:Buffer},remove?:string){
       if(!scope||scope!==identity()||load(file).revision!==raw.revision)return invalid()
-      mkdirSync(folder,{recursive:true,mode:0o700})
       raw.revision=randomUUID()
+      const json=JSON.stringify(raw)
+      if(Buffer.byteLength(json)>maxIndexBytes)return invalid()
+      mkdirSync(folder,{recursive:true,mode:0o700})
       const tmp=join(folder,raw.revision+'.tmp')
       if(add)writeFileSync(clip(add.id),add.audio,{mode:0o600,flag:'wx'})
       try{
-        writeFileSync(tmp,JSON.stringify(raw),{mode:0o600,flag:'wx'})
+        writeFileSync(tmp,json,{mode:0o600,flag:'wx'})
         renameSync(tmp,file)
       }catch(e){
         try{unlinkSync(tmp)}catch{}
@@ -89,13 +119,37 @@ export function createVoiceLibrary(directory:string,identity:()=>string){
       }
       if(remove)unlinkSync(clip(remove))
     }
-    return {scope,view,raw,get,commit}
+    function current(epoch:AbortSignal){
+      try{return !epoch.aborted&&identity()===scope&&open(p).view.version===version}catch{return false}
+    }
+    return {scope,view,raw,get,commit,scores,singing,current}
   }
   function manage(q:Record<string,unknown>,p:MediaProfile):Result{
-    const {view,raw,get,commit}=open(p)
+    const {view,raw,get,commit,scores}=open(p)
     if(q.op==='view')return view
     if(q.library!==view.version)return {reason:'声线或曲库已更新，请刷新后再试。'}
-    if(q.op==='play-song'||q.op==='remove-song'){
+    if(q.op==='save-score'&&q.consent===true){
+      if((raw.scores?.length??0)>=maxScores)return {reason:'自备乐谱已满，请先移除不再使用的乐谱。'}
+      let entry:SingingScore
+      try{
+        entry=validateScore(q.score)
+        if(Buffer.byteLength(JSON.stringify(q.score))>8192)return {reason:'单首乐谱不能超过 8 KiB。'}
+      }catch{return {reason:'请检查乐谱的曲名、汉字与音符对应关系、音高、节拍和时长。'}}
+      if(scores.some(s=>key(s.title)===key(entry.title)))return {reason:'已有同名乐谱，请更换曲名或先移除自备乐谱。'}
+      raw.scores=[...(raw.scores??[]),entry]
+      commit()
+    }else if(q.op==='remove-score'){
+      let name:string
+      try{name=key(scoreTitle(q.title))}catch{return {reason:'请检查乐谱曲名。'}}
+      if(builtinNames.has(name))return {reason:'内置乐谱不能移除。'}
+      if(!raw.scores?.some(s=>key(s.title)===name))return {reason:'乐谱已不存在。'}
+      raw.scores=raw.scores.filter(s=>key(s.title)!==name)
+      commit()
+    }else if(q.op==='singing'&&typeof q.qq==='boolean'&&typeof q.wechat==='boolean'){
+      if((q.qq||q.wechat)&&!canSynthesize(p))return {reason:'请先启用并保存本地合成模型和音色。'}
+      raw.singing={qq:q.qq,wechat:q.wechat}
+      commit()
+    }else if(q.op==='play-song'||q.op==='remove-song'){
       const song=raw.songs.find(s=>s.id===q.idSong)
       if(!song)return {reason:'曲目已不存在。'}
       if(q.op==='play-song')return {status:'clip',audio:get(song.id).toString('base64')}
@@ -139,15 +193,34 @@ export function createVoiceLibrary(directory:string,identity:()=>string){
     const {view,raw,get}=open(p)
     if(view.sample?.enabled&&raw.sample)return {audio:get(raw.sample.id,true).toString('base64'),transcript:raw.sample.transcript}
   }
+  /** 仅从服务端完整配置续授权。脱敏后的 hasKey 无法证明密钥没有更换。 */
+  function keepSample(before:MediaProfile,after:MediaProfile){
+    if(!after.version||before.version===after.version||!canSynthesize(before)||!canSynthesize(after))return
+    if(before.local.hasKey&&(!('key' in before.local)||!before.local.key))return
+    if((before.local.speed??1)===(after.local.speed??1)&&isDeepStrictEqual(before.chat,after.chat))return
+    if(!isDeepStrictEqual(fixedSettings(before),fixedSettings(after)))return
+    const {view,raw,commit}=open(before)
+    if(!view.sample?.enabled||!raw.sample)return
+    raw.sample.service=service(after)
+    commit()
+  }
+  /** 每次只交付独立乐谱，面板试听也必须使用本地合成。 */
+  function score(channel:SongChannel|undefined,title:string,p:MediaProfile,epoch:AbortSignal){
+    if(epoch.aborted||!canSynthesize(p)||channel!==undefined&&!canSpeak(p,channel))return
+    const {scope,view,scores,singing,current}=open(p)
+    if(!scope||channel!==undefined&&!singing[channel])return
+    let name:string
+    try{name=key(scoreTitle(title))}catch{return}
+    const match=scores.find(s=>key(s.title)===name)
+    if(!match)return 'missing' as const
+    return {scope,id:hash(JSON.stringify([view.version,name])),epoch,current:()=>current(epoch),score:validateScore(match)}
+  }
   function lookup(channel:SongChannel,title:string,p:MediaProfile,epoch:AbortSignal){
-    const {scope,view,get}=open(p)
+    const {scope,view,get,current}=open(p)
     if(!view.channels[channel]||!scope)return
     const match=view.songs.find(s=>key(s.title)===key(title))
     if(!match)return 'missing' as const
-    const current=()=>{
-      try{return !epoch.aborted&&identity()===scope&&open(p).view.version===view.version}catch{return false}
-    }
-    return {scope,id:match.id,epoch,current,load:()=>current()?get(match.id):undefined}
+    return {scope,id:match.id,epoch,current:()=>current(epoch),load:()=>current(epoch)?get(match.id):undefined}
   }
-  return {manage,reference,lookup,view:(p:MediaProfile)=>open(p).view}
+  return {manage,reference,keepSample,score,lookup,view:(p:MediaProfile)=>open(p).view}
 }

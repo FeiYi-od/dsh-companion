@@ -31,7 +31,7 @@ function buildWhaleMask(): Float32Array {
   if (!ctx) return out
 
   ctx.clearRect(0, 0, MASK_W, MASK_H)
-  ctx.fillStyle = '#ffffff'
+  ctx.fillStyle = 'white'
 
   // 1. 蓝鲸主躯干（饱满额头 + 拱背 + 小背鳍 + 修长尾柄）
   ctx.beginPath()
@@ -77,7 +77,7 @@ function buildWhaleMask(): Float32Array {
   ctx.fill()
 
   // 4. 头顶轻柔喷泉水花（两道极细小弧线，强化鲸鱼辨识度）
-  ctx.strokeStyle = '#ffffff'
+  ctx.strokeStyle = 'white'
   ctx.lineWidth = 4.5
   ctx.lineCap = 'round'
   ctx.beginPath()
@@ -115,21 +115,6 @@ function buildWhaleMask(): Float32Array {
     }
   }
   return out
-}
-
-function parseAccentRgb(shell: HTMLElement, dark: boolean): readonly [number, number, number] {
-  const raw = getComputedStyle(shell).getPropertyValue('--dshc-nav-icon-fill-active').trim()
-  const hex = raw.match(/^#([0-9a-f]{6})$/i)?.[1]
-  if (hex) {
-    return [
-      parseInt(hex.slice(0, 2), 16),
-      parseInt(hex.slice(2, 4), 16),
-      parseInt(hex.slice(4, 6), 16),
-    ]
-  }
-  const rgb = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i)
-  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])]
-  return dark ? [138, 180, 255] : [48, 98, 210]
 }
 
 export interface DotMatrixWhaleBackdropProps {
@@ -200,7 +185,8 @@ export function DotMatrixWhaleBackdrop({ pageKey }: DotMatrixWhaleBackdropProps)
       const progress = elapsed / SWIM_DURATION_MS // 0 → 1
       const t = elapsed * 0.001
       const dark = shell.getAttribute('data-dshc-mode') === 'dark'
-      const [r, g, b] = parseAccentRgb(shell, dark)
+      const style = getComputedStyle(shell)
+      ctx.fillStyle = style.getPropertyValue('--dshc-nav-icon-fill-active').trim() || style.color
 
       // 柔和淡入与淡出（首尾各 10%）
       const envelope =
@@ -262,7 +248,7 @@ export function DotMatrixWhaleBackdrop({ pageKey }: DotMatrixWhaleBackdropProps)
           const radius = maxRadius * (0.28 + 0.72 * strength)
           const alpha = baseAlpha * (0.35 + 0.65 * strength)
 
-          ctx.fillStyle = `rgba(${r},${g},${b},${alpha.toFixed(3)})`
+          ctx.globalAlpha = alpha
           ctx.beginPath()
           ctx.arc(px, py, radius, 0, Math.PI * 2)
           ctx.fill()

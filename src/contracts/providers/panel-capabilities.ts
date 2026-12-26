@@ -7,6 +7,23 @@ export type QuickCapability = (typeof QUICK_CAPABILITIES)[number]
 export interface CapabilityToggle {
   readonly key: QuickCapability
   readonly enabled: boolean
+  readonly frequency?: ShareFrequency
+}
+
+/** 同一角色向已核验主人主动分享时，所有平台共用的频率设置。 */
+export interface ShareFrequency {
+  readonly dailyLimit: number
+  readonly intervalHours: number
+}
+
+/** 新安装及未指定频率的默认值。 */
+export const DEFAULT_SHARE_FREQUENCY: ShareFrequency = { dailyLimit: 2, intervalHours: 4 }
+
+/** 面板展示的当天分享用量和候选筛选状态。 */
+export interface SharePreview extends ShareFrequency {
+  readonly used: number
+  readonly day: string
+  readonly reason: string
 }
 
 /** Persisted preference and current host support. */
@@ -16,7 +33,9 @@ export interface QuickCapabilityState {
 }
 
 /** Settings snapshot returned to the verified panel. */
-export type QuickCapabilities = Readonly<Record<QuickCapability, QuickCapabilityState>>
+export type QuickCapabilities = Readonly<Record<QuickCapability, QuickCapabilityState>> & {
+  readonly proactiveShare: QuickCapabilityState & { readonly preview?: SharePreview }
+}
 
 /** Result of inspecting or applying a known runtime repair. */
 export type RuntimeCheckStatus = 'healthy' | 'repaired' | 'blocked' | 'unavailable'
@@ -36,8 +55,17 @@ export interface RuntimeCheckReport {
 
 export function readCapabilityToggle(input: unknown): CapabilityToggle | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-    Object.keys(input).length !== 2 || !Object.hasOwn(input, 'key') || !Object.hasOwn(input, 'enabled')) return undefined
-  const { key, enabled } = input as Partial<CapabilityToggle>
+    !Object.hasOwn(input, 'key') || !Object.hasOwn(input, 'enabled')) return undefined
+  const { key, enabled, frequency } = input as Partial<CapabilityToggle>
+  if (Object.hasOwn(input, 'frequency')) {
+    if (Object.keys(input).length !== 3 || key !== 'proactiveShare' || typeof enabled !== 'boolean' ||
+        !frequency || typeof frequency !== 'object' || Array.isArray(frequency) ||
+        Object.keys(frequency).length !== 2 || !Object.hasOwn(frequency, 'dailyLimit') || !Object.hasOwn(frequency, 'intervalHours')) return undefined
+    const { dailyLimit, intervalHours } = frequency
+    if (![1, 2].includes(dailyLimit) || !Number.isInteger(intervalHours) || intervalHours < 4 || intervalHours > 24) return undefined
+    return { key, enabled, frequency: { dailyLimit, intervalHours } }
+  }
+  if (Object.keys(input).length !== 2) return undefined
   return key !== undefined && QUICK_CAPABILITIES.includes(key) && typeof enabled === 'boolean'
     ? { key, enabled }
     : undefined

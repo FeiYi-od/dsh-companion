@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react'
+import {useLayoutEffect,useRef,useState} from 'react'
 import type {LabCapabilities,LabCommand,VoiceLibrary} from '../../../src/contracts/voice-lab.ts'
 import {Button,Slider} from '../../design-system/components/index.ts'
 import {GuideDetail} from '../../components/PageGuide.tsx'
@@ -8,6 +8,7 @@ import {helperNotice,VoiceDevice} from './VoiceDevice.tsx'
 import {fishyId,localSpeakers} from './voice-speakers.ts'
 import {PersonalVoice} from './PersonalVoice.tsx'
 import {SingingMix} from './SingingMix.tsx'
+import {LiveSinging} from './LiveSinging.tsx'
 
 type Props={
   engine:ReturnType<typeof useMediaEngine>
@@ -27,7 +28,7 @@ export function VoiceLab({engine,source,disabled,onPlay,Player}:Props){
   const [caps,setCaps]=useState<LabCapabilities|undefined>(undefined)
   const [voice,setVoice]=useState('')
   const [picked,setPicked]=useState<number|undefined>(undefined)
-  const speakers=caps&&localSpeakers(caps,picked===undefined?engine.local.voice:String(picked))
+  const speakers=!engine.fishVoice&&caps?localSpeakers(caps,picked===undefined?engine.local.voice:String(picked)):undefined
   const speaker=speakers?.selected??0
   const [pitch,setPitch]=useState(0)
   const [permit,setPermit]=useState(false)
@@ -39,21 +40,26 @@ export function VoiceLab({engine,source,disabled,onPlay,Player}:Props){
   const [confirmId,setConfirmId]=useState('')
   const [notice,setNotice]=useState('')
   const [error,setError]=useState('')
-  const [working,setWorking]=useState(false)
+  const [working,setWorking]=useState<LabCommand['op']|''>('')
   const [visited,setVisited]=useState(false)
   const player=useRef<HTMLDivElement|null>(null)
   const sequence=useRef(0)
   const pending=useRef(false)
-  const lock=disabled||working||converting
+  const lock=disabled||!!working||converting
   const canInspect=panel&&engine.local.enabled&&engine.local.hasKey
-  async function request(command:LabCommand,success='',propagate=false){
+  async function perform(command:LabCommand,success=''){
     if(pending.current)throw Error('请等待上一次操作完成。')
     const turn=++sequence.current
     pending.current=true
-    setWorking(true);setError('');setNotice('');setConfirmId('')
+    setWorking(command.op);setError('');setNotice('');setConfirmId('')
     try{
+      if(command.op==='sing-preview')onPlay()
       const result=await engine.lab(command,library?.version)
       if(turn!==sequence.current)return
+      if(command.op==='sing-preview'){
+        if(result.status!=='clip'||!result.audio)throw Error('未收到试唱音频，请重新试唱。')
+        return binary(result.audio,'audio/wav')
+      }
       if(result.status==='library'){
         setLibrary(result)
         if(command.op==='save-song'){setAllow(false);setTitle('')}
@@ -72,17 +78,22 @@ export function VoiceLab({engine,source,disabled,onPlay,Player}:Props){
         window.setTimeout(()=>URL.revokeObjectURL(link.href),3000)
       }else throw Error('请更新插件并刷新。')
       setNotice(success)
+      if(result.status==='library')return result
     }catch(e){
-      if(turn===sequence.current){
-        if(command.op==='inspect'){setCaps(undefined);setPermit(false)}
-        setError(failure(e))
-      }
-      if(propagate)throw e
+      if(turn===sequence.current)throw e
     }finally{
-      if(turn===sequence.current){pending.current=false;setWorking(false)}
+      if(turn===sequence.current){pending.current=false;setWorking('')}
     }
   }
-  useEffect(()=>{
+  async function request(command:LabCommand,success='',propagate=false){
+    try{await perform(command,success)}
+    catch(e){
+      if(command.op==='inspect'){setCaps(undefined);setPermit(false)}
+      setError(failure(e))
+      if(propagate)throw e
+    }
+  }
+  useLayoutEffect(()=>{
     setCaps(undefined);setPicked(undefined);setPermit(false);setLibrary(undefined);setTrack(undefined)
     setError('');setNotice('');setAllow(false)
     if(visited)void request({op:'view'})
@@ -112,13 +123,16 @@ export function VoiceLab({engine,source,disabled,onPlay,Player}:Props){
             variant={panel===k?'primary':'secondary'} onClick={()=>switchTo(k)}>{k==='personal'?'个人声线':'歌声工坊'}</Button>)}
         </div>
       </div>
-      <VoiceDevice stamp={engine.deviceStamp} disabled={lock} ready={!!engine.local?.enabled&&engine.local.hasKey}
+      {library&&<div hidden={panel!=='song'}>
+        <LiveSinging library={library} disabled={lock} perform={perform} Player={Player}/>
+      </div>}
+      {!engine.fishVoice&&<VoiceDevice stamp={engine.deviceStamp} disabled={lock} ready={!!engine.local?.enabled&&engine.local.hasKey}
         choose={caps=>engine.chooseDevice(caps,picked)} request={async (op,fishy)=>{
           if(op==='helper'){await request({op:'helper'},helperNotice,true);return}
           const report=await engine.lab({op,...(op==='install'&&fishy===true?{fishy:true as const}:{})})
           if(report.status!=='device')throw Error('请更新本地工坊。')
           return report
-        }}/>
+        }}/>}
       {panel&&<>
         <div className="dshc-voice-bar">
           <div className="dshc-voice-row">
@@ -141,9 +155,9 @@ export function VoiceLab({engine,source,disabled,onPlay,Player}:Props){
           {(((caps.clone||caps.vits)&&!engine.local.model)||(caps.asr&&!engine.local.asr)||(caps.vits&&engine.local.model==='sherpa-vits'&&String(speaker)!==engine.local.voice))&&
             <Button size="sm" disabled={lock} onClick={()=>engine.applyLab(caps,speaker)}>按检测结果补全模型设置</Button>}
         </div>}
-        <GuideDetail title="安装本地工坊">解压本地声线工坊.zip，运行 python start.py。在「配置模型」启用「本机或局域网」，保存地址与访问密钥。模型和音色可先留空。检测后可补全设置并确认保存。ZIP 不含模型，未安装也可用浏览器混音和私聊曲库。</GuideDetail>
+        <GuideDetail title="安装本地工坊">解压本地声线工坊.zip，运行 python start.py。在「配置模型」启用「本机或局域网」，保存地址与访问密钥。模型和音色可先留空。检测后可补全设置并确认保存。ZIP 不含模型，未安装也可用浏览器混音。</GuideDetail>
       </>}
-      {working&&<span role="status">正在读取或保存…</span>}
+      {working&&working!=='sing-preview'&&<span role="status">正在读取或保存…</span>}
       {error&&<span role="alert">{error}</span>}
       {notice&&<span role="status">{notice}</span>}
     </section>
@@ -155,48 +169,15 @@ export function VoiceLab({engine,source,disabled,onPlay,Player}:Props){
           remove={()=>request({op:'remove-sample'},'已移除声线',true)}/>
       </div>
       <div className="dshc-lab-stack" hidden={panel!=='song'}>
-        {caps?.convert&&<section className="dshc-voice-card" aria-label="歌声转换">
-          <div className="dshc-lab-options">
-            <label>歌声音色 <select value={voice} disabled={lock} onChange={e=>{setVoice(e.target.value);setPermit(false)}}>
-              {caps.voices.map(v=><option key={v}>{v}</option>)}</select></label>
-            <Slider label="移调" min={-12} max={12} unit=" 半音" value={pitch} disabled={lock} onChange={setPitch}/>
-          </div>
-          <label><input type="checkbox" checked={permit} disabled={lock} onChange={e=>setPermit(e.target.checked)}/> 我有权使用该音色和干声，同意本次发送选段到本地工坊换声</label>
-        </section>}
-        <SingingMix disabled={lock} onEdit={()=>changeMix()} onRender={changeMix}
-          {...(permit&&caps?.convert?{onVocal:convert}:{})} onPlay={()=>{
-            onPlay()
-            void player.current?.querySelector('audio')?.play().catch(()=>setError('请使用成品播放器试听。'))
-          }}/>
-        {mix&&<section ref={player} className="dshc-voice-card" aria-label="混音成品">
-          <h2>混音成品</h2>
-          <Player blob={mix} label="混音成品" download/>
-          {validLength(mix)?<>
-            <div className="dshc-voice-row">
-              <input type="text" aria-label="歌名" placeholder="输入歌名" disabled={lock} maxLength={48} value={title} onChange={e=>setTitle(e.target.value)}/>
-              <Button variant="primary" disabled={lock||!allow||!title.trim()||library.songs.length>=20}
-                onClick={async()=>{try{await request({op:'save-song',title:title.trim(),consent:true,audio:await encode(mix)},'已存入当前角色曲库')}catch(e){setError(failure(e))}}}>保存到曲库</Button>
-            </div>
-            <label><input type="checkbox" disabled={lock} checked={allow} onChange={e=>setAllow(e.target.checked)}/> 我有权保存此成品并在已开启的主人私聊中发送</label>
-          </>:<p>曲库仅收录 1 至 50 秒的片段，可直接下载较长的混音。</p>}
-        </section>}
-        <section className="dshc-voice-card" aria-label="私聊曲库">
-          <div className="dshc-voice-bar">
-            <h2>私聊曲库 · {library.songs.length} / 20</h2>
-            <div className="dshc-voice-row">
-              {(['qq','wechat'] as const).map(channel=><label key={channel}>
-                <input type="checkbox" checked={library.channels[channel]} disabled={lock||!library.songs.length}
-                  onChange={e=>void request({op:'channels',...library.channels,[channel]:e.target.checked},'已更新点歌设置')}/> {channel==='qq'?'QQ':'微信'}点歌
-              </label>)}
-            </div>
-          </div>
-          <p>{library.songs.length?'开启后，仅回应绑定主人私聊的明确点歌请求，如「给我唱一首《'+library.songs[0]!.title+'》」。':'还没有歌曲。生成混音后可保存选段。'}</p>
+        <section className="dshc-voice-card" aria-label="已有录音">
+          <h2>已有录音 · {library.songs.length} / 20</h2>
+          {!library.songs.length&&<p>还没有录音。展开制作工具，混音后可保存片段。</p>}
           {library.songs.map(song=><div key={song.id} className="dshc-lab-song">
             <div className="dshc-voice-bar">
               <div><strong>{song.title}</strong> · {song.seconds} 秒</div>
               <div className="dshc-voice-row">
                 <Button size="sm" disabled={lock} onClick={()=>void request({op:'play-song',idSong:song.id})}>打开试听</Button>
-                {confirmId===song.id?<><Button size="sm" disabled={lock} onClick={()=>void request({op:'remove-song',idSong:song.id},'已移除歌曲')}>确认移除</Button>
+                {confirmId===song.id?<><Button size="sm" disabled={lock} onClick={()=>void request({op:'remove-song',idSong:song.id},'已移除录音')}>确认移除</Button>
                   <Button size="sm" disabled={lock} onClick={()=>setConfirmId('')}>取消</Button></>:
                   <Button size="sm" disabled={lock} onClick={()=>setConfirmId(song.id)}>移除</Button>}
               </div>
@@ -204,6 +185,38 @@ export function VoiceLab({engine,source,disabled,onPlay,Player}:Props){
             {track?.id===song.id&&<Player blob={track.audio} label={song.title} download/>}
           </div>)}
         </section>
+        <details className="dshc-lab-tools" onToggle={e=>{
+          if(!e.currentTarget.open)player.current?.querySelector('audio')?.pause()
+        }}>
+          <summary>制作工具 · 换声、混音与片段</summary>
+          <div className="dshc-lab-stack">
+            {caps?.convert&&<section className="dshc-voice-card" aria-label="歌声转换">
+              <div className="dshc-lab-options">
+                <label>歌声音色 <select value={voice} disabled={lock} onChange={e=>{setVoice(e.target.value);setPermit(false)}}>
+                  {caps.voices.map(v=><option key={v}>{v}</option>)}</select></label>
+                <Slider label="移调" min={-12} max={12} unit=" 半音" value={pitch} disabled={lock} onChange={setPitch}/>
+              </div>
+              <label><input type="checkbox" checked={permit} disabled={lock} onChange={e=>setPermit(e.target.checked)}/> 我有权使用该音色和干声，同意本次发送选段到本地工坊换声</label>
+            </section>}
+            <SingingMix disabled={lock} onEdit={()=>changeMix()} onRender={changeMix}
+              {...(permit&&caps?.convert?{onVocal:convert}:{})} onPlay={()=>{
+                onPlay()
+                void player.current?.querySelector('audio')?.play().catch(()=>setError('请使用成品播放器试听。'))
+              }}/>
+            {mix&&<section ref={player} className="dshc-voice-card" aria-label="混音成品">
+              <h2>混音成品</h2>
+              <Player blob={mix} label="混音成品" download/>
+              {validLength(mix)?<>
+                <div className="dshc-voice-row">
+                  <input type="text" aria-label="歌名" placeholder="输入歌名" disabled={lock} maxLength={48} value={title} onChange={e=>setTitle(e.target.value)}/>
+                  <Button variant="primary" disabled={lock||!allow||!title.trim()||library.songs.length>=20}
+                    onClick={async()=>{try{await request({op:'save-song',title:title.trim(),consent:true,audio:await encode(mix)},'已保存录音')}catch(e){setError(failure(e))}}}>保存录音</Button>
+                </div>
+                <label><input type="checkbox" disabled={lock} checked={allow} onChange={e=>setAllow(e.target.checked)}/> 我有权保存此成品</label>
+              </>:<p>仅可保存 1 至 50 秒的录音片段，可直接下载较长的混音。</p>}
+            </section>}
+          </div>
+        </details>
       </div>
     </>}
   </div>

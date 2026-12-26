@@ -58,6 +58,13 @@ export function createShareContext(db:DatabaseSync){
     add.run('','','',Number.MAX_SAFE_INTEGER)
   }
   return {
+    delivered(intent:string,identity:string,box:Outbox,target:string){
+      const entry=box.get(intent)
+      if(!entry||!ownerEntry(entry,target))return
+      const row=db.prepare('SELECT material FROM companion_share_source WHERE identity=? AND intent=?').get(identity,intent)
+      if(!row)return
+      return [clean(entry.preview??''),clean(String(row.material))].filter(Boolean).join(' · ')
+    },
     remember(intent:string,identity:string,material:string,now:number){
       if(!intent)return
       expire.run(now-WEEK)

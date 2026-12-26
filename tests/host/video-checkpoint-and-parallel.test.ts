@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
-import { readTimeline, type Clip, type ClipReader, type ClipRequest } from '../../src/host/dsh/continuous-video.ts'
+import { describeClip, readTimeline, type Clip, type ClipReader, type ClipRequest } from '../../src/host/dsh/continuous-video.ts'
 import {
   VIDEO_CHECKPOINT_TTL_MS, createSeriesAutoContinueTracker, createVideoCheckpointStore, localDay,
   type SavedVideoSegment, type VideoCheckpointKey,
@@ -126,7 +126,9 @@ test('中途失败保留已落库前缀，续看跳过已完成段并拼出完�
   assert.equal(saved.end,39.25)
   assert.deepEqual(saved.segments.map(segment=>segment.segmentIndex),[0,1])
 
-  // Second pass: only the missing tail is captured and analysed.
+  // Second pass: already submitted neighbours may have finished after the failure.
+  const done=new Set(saved.later?.map(segment=>segment.segmentIndex))
+  assert.ok(done.has(3),'先提交后返回的邻段也应落库')
   const second=makeCapture(duration)
   let secondDescribes=0
   const describeOk:ClipReader=async clip=>{
@@ -145,9 +147,9 @@ test('中途失败保留已落库前缀，续看跳过已完成段并拼出完�
   assert.equal(timeline.notes.length,6)
   assert.deepEqual(timeline.notes.map(note=>note.replace(NOTES_PREFIX,'')),[0,1,2,3,4,5].map(noteFor))
   // Clips 0 and 1 were never replayed or re-analysed.
-  assert.deepEqual(second.calls,second.steps.slice(2).map(step=>step.start))
+  assert.deepEqual(second.calls,second.steps.slice(2).filter(step=>!done.has(step.index)).map(step=>step.start))
   assert.ok(second.calls.every(start=>start>=38.5-1e-9),'已完成的片段不得重新采集')
-  assert.equal(secondDescribes,4)
+  assert.equal(secondDescribes,4-done.size)
   assert.deepEqual(progress.map(([end])=>end),[58.5,77.75,97,duration])
   assert.deepEqual(store.loadPrefix(key,{duration})?.segments.length,6)
 })
@@ -223,6 +225,110 @@ test('时长漂移、过期与模型变更都会让旧断点失效并从 0 秒�
   assert.ok(redo)
   assert.equal(redo.notes.length,6)
   assert.deepEqual(expired.calls,expired.steps.map(step=>step.start))
+})
+
+test('首段和中间段同时缺失，重开存储后只补这两段，不提前跨过缺口或丢失音轨标记',async t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const key={identity:'a',sourceKey:SOURCE,page:2,modelKey:'m'}
+  const saved=createVideoCheckpointStore(db)
+  const {capture,calls,steps}=makeCapture(100)
+  for(const step of steps.filter(s=>s.index!==0 && s.index!==3)){
+    saved.saveSegment(key,{segmentIndex:step.index,start:step.start,end:step.end,duration:100,
+      title:'测试视频标题',note:noteFor(step.index),audio:step.index!==4})
+  }
+  const store=createVideoCheckpointStore(db)
+  const prefix=store.loadPrefix(key)!
+  assert.equal(prefix.end,0)
+  assert.deepEqual(prefix.later?.map(s=>s.segmentIndex),[1,2,4,5])
+  const described:number[]=[],progress:number[]=[]
+  const movie=await readTimeline({...REQUEST,page:2},capture,async part=>{
+    const index=indexOf(steps,part.start)
+    described.push(index)
+    if(index===0)await sleep(40)
+    else assert.deepEqual(progress,[])
+    return noteFor(index)
+  },new AbortController().signal,end=>progress.push(end),{initialPrefix:prefix,
+    checkpoint:{saveSegment:segment=>store.saveSegment(key,segment)}})
+  assert.deepEqual(described,[0,3])
+  assert.deepEqual(calls,[0,57.75])
+  assert.deepEqual(progress,steps.map(s=>s.end))
+  assert.deepEqual(movie?.notes.map(n=>n.replace(NOTES_PREFIX,'')),steps.map(s=>noteFor(s.index)))
+  assert.equal(movie?.audio,false)
+  assert.equal(store.loadPrefix(key)?.end,100)
+  assert.equal(store.loadPrefix(key)?.later,undefined)
+})
+
+test('56 个合成断点夹一个缺段，模型连续截断后原样保留，下一次只提交缺段',async t=>{
+  const db=new DatabaseSync(':memory:')
+  t.after(()=>db.close())
+  const duration=1090
+  const key={identity:'a',sourceKey:SOURCE,page:1,modelKey:'m'}
+  const saved=createVideoCheckpointStore(db)
+  const {capture,calls,steps}=makeCapture(duration)
+  const hole=24
+  assert.equal(steps.length,57)
+  for(const step of steps.filter(s=>s.index!==hole)){
+    saved.saveSegment(key,{segmentIndex:step.index,start:step.start,end:step.end,duration,
+      title:'测试视频标题',note:noteFor(step.index),audio:true})
+  }
+  const rows=()=>db.prepare('SELECT * FROM companion_video_checkpoints ORDER BY segment_index').all()
+  const before=rows()
+  let requests=0
+  const issues:string[]=[],retries:string[]=[]
+  t.mock.method(globalThis,'fetch',async()=>{
+    const partial=++requests<=2
+    return Response.json({choices:[{finish_reason:partial?'length':'stop',
+      message:{tool_calls:null,content:partial?'草稿':noteFor(hole)}}]})
+  })
+  const run=()=>{
+    const reopened=createVideoCheckpointStore(db)
+    return readTimeline(REQUEST,capture,(part,signal)=>describeClip({baseUrl:'https://model.invalid',model:'m'},
+      part,signal,r=>issues.push(r),r=>retries.push(r)),new AbortController().signal,()=>{},{
+      checkpoint:{load:()=>reopened.loadPrefix(key),saveSegment:segment=>reopened.saveSegment(key,segment)},
+    })
+  }
+  assert.equal(await run(),undefined)
+  assert.equal(requests,2)
+  assert.deepEqual(rows(),before)
+  assert.equal(retries.length,1)
+  assert.match(issues[0]!,/截断.*已重试一次/u)
+  const result=await run()
+  assert.equal(requests,3)
+  assert.deepEqual(calls,[steps[hole]!.start,steps[hole]!.start])
+  assert.deepEqual(result?.notes.map(n=>n.replace(NOTES_PREFIX,'')),steps.map(s=>noteFor(s.index)))
+  assert.equal(saved.loadPrefix(key)?.end,duration)
+})
+
+test('采集仅原段重试一次，总预算三次，取消和源变更不重试',async()=>{
+  for(const scenario of ['recover','always','many','abort','changed']){
+    const {capture,steps}=makeCapture(100)
+    const inputs:number[]=[],retries:string[]=[],issues:string[]=[]
+    const controller=new AbortController()
+    const movie=await readTimeline(REQUEST,async r=>{
+      const index=indexOf(steps,r.start)
+      const first=!inputs.includes(index)
+      inputs.push(index)
+      if(scenario==='many' && first)return
+      if(index===1){
+        if(scenario==='recover' && first || scenario==='always')return
+        if(scenario==='abort'){controller.abort();return}
+        if(scenario==='changed')return {...(await capture(r))!,source:'other'}
+      }
+      return capture(r)
+    },async()=>noteFor(0),controller.signal,()=>{},{
+      onRetry:message=>retries.push(message),onFailure:message=>issues.push(message),
+    })
+    assert.equal(!!movie,scenario==='recover')
+    if(scenario==='recover')assert.deepEqual(inputs,[0,1,1,2,3,4,5])
+    if(scenario==='many')assert.deepEqual(inputs,[0,0,1,1,2,2,3])
+    if(scenario==='always'){
+      assert.deepEqual(inputs,[0,1,1])
+      assert.match(issues[0]!,/第 2 段.*已停止重试/u)
+    }
+    if(scenario==='abort'||scenario==='changed')assert.deepEqual(inputs,[0,1])
+    assert.equal(retries.length,scenario==='many'?3:['recover','always'].includes(scenario)?1:0)
+  }
 })
 
 test('合集自动续播每日上限 3 集，跨日后计数重置',()=>{

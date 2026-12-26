@@ -21,6 +21,8 @@
  * `DEFAULT_LIFE_SCHEDULE_SETTINGS`。
  */
 
+import { MAX_MANUAL_CHAPTERS, type NovelReadingMode } from './novel-pace.ts'
+
 /** 一天的生活节奏：越靠后日程越满。 */
 export type LifeRhythm = 'relaxed' | 'balanced' | 'rich'
 
@@ -109,7 +111,8 @@ export interface LifeScheduleSettings {
   readonly enableTiebaBrowsing?: boolean
   /** 是否安排小说阅读（可选，缺省按权重决定）。 */
   readonly enableNovelReading?: boolean
-  /** 每次小说阅读连看几集（1–8）。 */
+  readonly novelReadingMode?: NovelReadingMode
+  /** 手动模式每次阅读章数，旧版显式章数沿用手动模式。 */
   readonly novelChaptersPerSession?: number
   /** 每天安排几个休闲块（1–4）。 */
   readonly dailyLeisureSlots?: number
@@ -151,7 +154,7 @@ const OPTIONAL_BOOLEAN_FIELD_NAMES = [
   'knowledgeToLife',
 ] as const
 const OPTIONAL_NUMBER_FIELDS = [
-  { key: 'novelChaptersPerSession', min: 1, max: 8 },
+  { key: 'novelChaptersPerSession', min: 1, max: MAX_MANUAL_CHAPTERS },
   { key: 'dailyLeisureSlots', min: 1, max: 4 },
   { key: 'studyDaysPerWeek', min: 0, max: 7 },
   { key: 'socialFrequency', min: 0, max: 10 },
@@ -161,6 +164,7 @@ const FIELD_NAMES: ReadonlySet<string> = new Set([
   ...OPTIONAL_BOOLEAN_FIELD_NAMES,
   ...OPTIONAL_NUMBER_FIELDS.map((field) => field.key),
   'leisureWeights',
+  'novelReadingMode',
   'novelTopics',
 ])
 const LEISURE_REQUIRED_KEYS = ['bilibili', 'news', 'offline'] as const
@@ -287,6 +291,11 @@ export function parseLifeScheduleSettings(value: unknown): LifeScheduleSettings 
       return undefined
     }
     parsed[field.key] = number
+  }
+
+  if (hasOwn(value, 'novelReadingMode')) {
+    if (value.novelReadingMode !== 'auto' && value.novelReadingMode !== 'manual') return undefined
+    parsed.novelReadingMode = value.novelReadingMode
   }
 
   if (hasOwn(value, 'novelTopics')) {

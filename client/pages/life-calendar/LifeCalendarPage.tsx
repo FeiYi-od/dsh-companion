@@ -3,6 +3,7 @@ import { Button, Icon, Notice, Segmented, Slider } from '../../design-system/com
 import { GuideDetail } from '../../components/PageGuide.tsx'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
 import { resolveLeisureWeights } from '../../../src/core/life/generation-settings.ts'
+import { manualChapters, MAX_MANUAL_CHAPTERS, novelReadingMode } from '../../../src/core/life/novel-pace.ts'
 import type { LifeBlock, LifeCalendarModel, LifeSchedulePreview, LifeScheduleSettings, PanelApi } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
 import { PageShell } from '../PageShell.tsx'
@@ -102,7 +103,7 @@ const OPTIONS = [
   { key: 'enableDouyinBrowsing', title: '刷抖音' },
   { key: 'enableXiaoheiheBrowsing', title: '刷小黑盒' },
   { key: 'enableTiebaBrowsing', title: '逛贴吧' },
-  { key: 'enableNovelReading', title: '上网看小说' },
+  { key: 'enableNovelReading', title: '安排小说阅读' },
   { key: 'enableWorldEvents', title: '生活插曲', note: '允许世界里的小变化加入时间轴。' },
 ] as const
 
@@ -197,7 +198,7 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
   const previewRequest = useRef(0)
   const data = settings.kind === 'ready' ? { ...(saved ?? settings.data), ...edits } : undefined
   const leisureWeights = resolveLeisureWeights(data?.leisureWeights)
-  const novelChaptersPerSession = data?.novelChaptersPerSession ?? 3
+  const mode = novelReadingMode(data ?? {})
   const dailyLeisureSlots = data?.dailyLeisureSlots ?? 2
   const studyDaysPerWeek = data?.studyDaysPerWeek ?? 5
   const socialFrequency = data?.socialFrequency ?? 5
@@ -266,15 +267,15 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
               return (
                 <label className="dshc-calendar__setting" key={key}>
                   <div><strong>{title}</strong>{'note' in option ? <span>{option.note}</span> : null}</div>
-                  <input className="dshc-calendar__toggle" type="checkbox" role="switch" checked={data[key] === true}
+                  <input className="dshc-calendar__toggle" type="checkbox" role="switch" checked={key === 'enableNovelReading' ? data[key] !== false : data[key] === true}
                     onChange={(event) => update({ [key]: event.currentTarget.checked })} />
                 </label>
               )
             })}
             <div className="dshc-calendar__weight-head">
               <h4>平台冲浪与看小说频率</h4>
-              <GuideDetail title="休闲时段如何分配">关闭开关或将权重设为 0 可取消自动安排。开启轮换后，每天预留 1 个时段轮换平台，每天休闲 3 次及以上时预留 2 个。其余时段按兴趣和权重分配，聊到作品或加入待看单会暂时提高对应平台的权重。</GuideDetail>
-              <GuideDetail title="小说追更">小说来自公开 TXT 或本地书架，系统会自动记录阅读进度。</GuideDetail>
+              <GuideDetail title="休闲时段如何分配">关闭开关或将权重设为 0 可取消自动安排。开启轮换后，每天最多预留 1 个时段轮换平台，每天休闲 3 次及以上时最多预留 2 个。小说阅读也占用休闲时段。其余时段按兴趣和权重分配，聊到作品或加入待看单会暂时提高对应平台的权重。</GuideDetail>
+              <GuideDetail title="小说追更">有空档时优先续读书架，联网寻书可读取公开小说正文和 TXT。自动模式按书长和本周阅读时段分配章数，长篇目标约一个月读完。手动模式固定每次章数。</GuideDetail>
             </div>
             {LEISURE_OPTIONS.map(({ key, label }) => (
               <div className="dshc-calendar__setting dshc-calendar__weight" key={key}>
@@ -289,10 +290,18 @@ function CalendarSettings({ api, onSaved }: { api: PanelApi; onSaved: () => void
               <Slider label="每天冲浪/休闲次数" min={1} max={4} step={1} value={dailyLeisureSlots}
                 onChange={(value) => update({ dailyLeisureSlots: value })} />
             </div>
-            <div className="dshc-calendar__setting dshc-calendar__weight">
-              <Slider label="看小说每次连看集数" min={1} max={8} step={1} value={novelChaptersPerSession}
-                onChange={(value) => update({ novelChaptersPerSession: value })} />
+            <div className="dshc-calendar__setting dshc-calendar__rhythm">
+              <div><strong>小说阅读速度</strong>{mode === 'auto' ? <span>按本周阅读次数分章，长篇目标约一个月</span> : null}</div>
+              <Segmented as="radiogroup" label="小说阅读速度" value={mode}
+                options={[{ value: 'auto', label: '自动' }, { value: 'manual', label: '手动' }]}
+                onChange={(value) => update({ novelReadingMode: value === 'manual' ? 'manual' : 'auto' })} />
             </div>
+            {mode === 'manual' ? (
+              <div className="dshc-calendar__setting dshc-calendar__weight">
+                <Slider label="每次阅读章数" min={1} max={MAX_MANUAL_CHAPTERS} step={1} value={manualChapters(data.novelChaptersPerSession)}
+                  onChange={(value) => update({ novelChaptersPerSession: value })} />
+              </div>
+            ) : null}
             <div className="dshc-calendar__setting dshc-calendar__weight">
               <Slider label="每周自主学习天数" min={0} max={7} step={1} value={studyDaysPerWeek}
                 onChange={(value) => update({ studyDaysPerWeek: value })} />

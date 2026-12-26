@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { PanelApi } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
-import type { QuickCapabilities, QuickCapability, RuntimeCheck, RuntimeCheckReport } from '../../../src/contracts/providers/panel-capabilities.ts'
+import type { QuickCapabilities, QuickCapability, RuntimeCheck, RuntimeCheckReport, ShareFrequency } from '../../../src/contracts/providers/panel-capabilities.ts'
 import { Button, Icon, Notice } from '../../design-system/components/index.ts'
 import { LanguagePanel } from './LanguagePanel.tsx'
 import { PageShell } from '../PageShell.tsx'
@@ -41,19 +41,35 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
   const [fault, setFault] = useState('')
   const [copyText, setCopyText] = useState('')
   const settings = saved ?? (state.kind === 'ready' ? state.data : undefined)
+  const preview = settings?.proactiveShare?.preview
   const canRepair = report?.results.some(({ target, status }) =>
     (target === 'snapshot' || target === 'clock') && status === 'blocked') === true
 
-  async function update(key: QuickCapability, enabled: boolean) {
+  async function update(key: QuickCapability, enabled: boolean, frequency?: ShareFrequency) {
     if (busy !== undefined || api?.saveQuickCapability === undefined) return
     setBusy(key)
     setFault('')
     setMessage('')
     try {
-      setSaved(await api.saveQuickCapability({ key, enabled }))
+      setSaved(await api.saveQuickCapability({ key, enabled, ...(frequency ? { frequency } : {}) }))
       setMessage('设置已保存。')
     } catch (error) {
       setFault(error instanceof Error ? error.message : '保存失败，请重试。')
+    } finally {
+      setBusy(undefined)
+    }
+  }
+
+  async function dryRun() {
+    if (busy || !api?.quickCapabilities) return
+    setBusy('proactiveShare')
+    setFault('')
+    setMessage('')
+    try {
+      setSaved(await api.quickCapabilities())
+      setMessage('已按当前日程和分享记录试算，未发送消息。')
+    } catch {
+      setFault('暂时无法试算，请稍后重试。')
     } finally {
       setBusy(undefined)
     }
@@ -127,6 +143,30 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
             })}
           </div>
         ) : null}
+        {settings && preview && (
+          <section className="dshc-quick__doctor dshc-glass--2" aria-labelledby="dshc-share-frequency">
+            <div className="dshc-quick__doctor-header">
+              <h2 id="dshc-share-frequency">主动分享频次</h2>
+              <Button disabled={!!busy || !api?.quickCapabilities} onClick={() => { void dryRun() }}>试算，不发送</Button>
+            </div>
+            <div className="dshc-quick__actions">
+              <label>每天最多 <select value={preview.dailyLimit} disabled={!!busy || !api?.saveQuickCapability}
+                onChange={event => { void update('proactiveShare', settings.proactiveShare.enabled, {
+                  dailyLimit: Number(event.currentTarget.value), intervalHours: preview.intervalHours,
+                }) }}>
+                {[1, 2].map(n => <option key={n} value={n}>{n} 条</option>)}
+              </select></label>
+              <label>至少间隔 <select value={preview.intervalHours} disabled={!!busy || !api?.saveQuickCapability}
+                onChange={event => { void update('proactiveShare', settings.proactiveShare.enabled, {
+                  dailyLimit: preview.dailyLimit, intervalHours: Number(event.currentTarget.value),
+                }) }}>
+                {Array.from({ length: 21 }, (_, i) => i + 4).map(n => <option key={n} value={n}>{n} 小时</option>)}
+              </select></label>
+            </div>
+            <p>按角色当地日期计算，所有平台合计。只分享与主人兴趣或私聊话题相关的新内容，没有合适的就跳过。一次未回应至少等 24 小时，连续两次至少等 48 小时。</p>
+            <p role="status">{preview.day} 已占用 {preview.used} 条额度。{preview.reason}</p>
+          </section>
+        )}
         {settings?.languageLearning?.enabled && settings.languageLearning.available && busy !== 'languageLearning' &&
           api?.languageMonitor && api.languageChange ? <LanguagePanel read={api.languageMonitor} save={api.languageChange} /> : null}
         {settings && api?.inspectRuntime ? (

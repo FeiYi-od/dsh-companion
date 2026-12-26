@@ -1,5 +1,4 @@
-import { createFixturePersona } from './synthetic-persona.ts'
-﻿import assert from 'node:assert/strict'
+import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -50,8 +49,6 @@ function panelHost() {
 
 test('the persisted panel switch suppresses proactive pushes while scheduled news, study and archiving continue', async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'dsh-proactive-capability-'))
-  const personaDir = join(dataDir, 'test-persona')
-  createFixturePersona(personaDir)
   t.after(() => rmSync(dataDir, { recursive: true, force: true }))
   const date = '2026-12-07'
   let clock = Date.parse(date + 'T08:00:00+08:00')
@@ -59,7 +56,7 @@ test('the persisted panel switch suppresses proactive pushes while scheduled new
   const researchText = '研究人员持续测量海底温度，发现硫化物能为深海微生物提供能量。'.repeat(16)
   const studyCalls: Parameters<BrowsePages>[0][] = []
   const options = {
-    dataDir, personaDir, ownerUin: '110033', now: () => clock, nowIso: new Date(clock).toISOString(), timezoneOffset: '+08:00',
+    dataDir, ownerUin: '110033', now: () => clock, nowIso: new Date(clock).toISOString(), timezoneOffset: '+08:00',
     browseNews: async () => [{ title: headline, url: 'https://www.chinanews.com.cn/gn/2026/12-07/999.shtml',
       summary: researchText.slice(0, 320), fullText: researchText }],
     browseZhihu: async () => [], browseXiaoheihe: async () => [],
@@ -73,9 +70,19 @@ test('the persisted panel switch suppresses proactive pushes while scheduled new
   const run = await composeCompanion(first.ctx, options)
   try {
     const initial = await first.request<QuickCapabilities>(PANEL_ROUTES.quickCapabilities)
-    assert.deepEqual(initial.proactiveShare, { enabled: true, available: true })
-    const saved = await first.request<QuickCapabilities>(PANEL_ROUTES.saveQuickCapability, { key: 'proactiveShare', enabled: false })
-    assert.deepEqual(saved, { ...initial, proactiveShare: { enabled: false, available: true } })
+    assert.equal(initial.proactiveShare.enabled, true)
+    assert.equal(initial.proactiveShare.available, true)
+    assert.equal(initial.proactiveShare.preview?.dailyLimit, 2)
+    assert.equal(initial.proactiveShare.preview?.intervalHours, 4)
+    assert.equal(initial.proactiveShare.preview?.used, 0)
+    const history = await first.request<{ today: { count: number } }>(PANEL_ROUTES.sharingHistory)
+    assert.equal(history.today.count, 0)
+    const saved = await first.request<QuickCapabilities>(PANEL_ROUTES.saveQuickCapability, {
+      key: 'proactiveShare', enabled: false, frequency: { dailyLimit: 1, intervalHours: 8 },
+    })
+    assert.equal(saved.proactiveShare.enabled, false)
+    assert.equal(saved.proactiveShare.preview?.reason, '主动消息开关已关闭')
+    assert.deepEqual({ ...saved, proactiveShare: initial.proactiveShare }, initial)
     const calendar = await first.request<{ blocks: readonly { kind: string; dateIso: string; startIso: string; endIso: string }[] }>(
       PANEL_ROUTES.lifeCalendar + '?range=week&date=' + date)
     const newsBlock = calendar.blocks.find((block) => block.kind === 'news-browse' &&
@@ -122,10 +129,13 @@ test('the persisted panel switch suppresses proactive pushes while scheduled new
   const restarted = await composeCompanion(second.ctx, { ...options, nowIso: new Date(clock).toISOString() })
   try {
     const persisted = await second.request<QuickCapabilities>(PANEL_ROUTES.quickCapabilities)
-    assert.deepEqual(persisted.proactiveShare, { enabled: false, available: true })
+    assert.equal(persisted.proactiveShare.enabled, false)
+    assert.equal(persisted.proactiveShare.preview?.dailyLimit, 1)
+    assert.equal(persisted.proactiveShare.preview?.intervalHours, 8)
     assert.equal(restarted.proactiveTick({ nowMs: clock }).skippedReason, '主动消息开关已关闭')
     const enabled = await second.request<QuickCapabilities>(PANEL_ROUTES.saveQuickCapability, { key: 'proactiveShare', enabled: true })
     assert.equal(enabled.proactiveShare.enabled, true)
+    assert.equal(enabled.proactiveShare.preview?.intervalHours, 8)
   } finally {
     restarted.dispose()
   }

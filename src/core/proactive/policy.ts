@@ -17,6 +17,7 @@
  * 超时行为：纯计算。
  */
 import type { ProactiveGate } from '../../contracts/life-events.ts'
+import { DEFAULT_SHARE_FREQUENCY } from '../../contracts/providers/panel-capabilities.ts'
 import { shouldSendSituationalGreeting, weightedShareScore, type GreetingKind } from './sharing-score.ts'
 
 /** 发现类分享的可选上下文元数据（供拟人化文案组装使用）。 */
@@ -96,7 +97,9 @@ export function isChatSuppressed(gate: Pick<ProactiveGate, 'chatActive' | 'minut
 
 export const DEFAULT_POLICY: ProactivePolicyConfig = {
   quietHours: { start: '23:00', end: '08:00' },
-  cooldownMinutes: 45,
+  cooldownMinutes: DEFAULT_SHARE_FREQUENCY.intervalHours * 60,
+  perContactDailyBudget: DEFAULT_SHARE_FREQUENCY.dailyLimit,
+  globalDailyBudget: DEFAULT_SHARE_FREQUENCY.dailyLimit,
   activeChatMinutes: DEFAULT_ACTIVE_CHAT_MINUTES,
   minScore: 0.42,
 }

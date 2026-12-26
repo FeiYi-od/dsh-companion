@@ -1,7 +1,7 @@
 {
   "name": "dsh-companion",
-  "version": "1.1.0",
-  "releasedAt": "2026-12-25",
+  "version": "1.1.3",
+  "releasedAt": "2026-12-26",
   "private": true,
   "description": "DSH 陪伴底座：单一 Bot 身份、生活账本、记忆服务、通道适配与统一管理面板（M0 契约骨架）",
   "keywords": [
@@ -85,7 +85,6 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build:empty-assets": "node scripts/build-empty-assets.mjs",
     "typecheck:client": "tsc --noEmit -p tsconfig.client.json",
     "check": "node scripts/check-manifest.mjs",
     "build": "node scripts/build.mjs",
@@ -94,16 +93,11 @@
     "test:a11y": "node --test \"tests/accessibility/*.test.mjs\"",
     "test:life": "node --test \"tests/life-consistency/*.test.ts\"",
     "gate": "npm run typecheck && npm run typecheck:client && npm run check && npm run build && npm run build -- --check && npm run test",
+    "release:verify": "python -B scripts/verify-release.py",
     "pack:check": "node scripts/pack-check.mjs --tarball",
-    "install:verify": "node scripts/install-verify.mjs",
-    "release:gate": "node scripts/release-gate.mjs",
-    "research:asar": "node scripts/asar-ls.mjs",
-    "compat:check": "node scripts/compat-check.mjs",
-    "deploy:check": "node scripts/deploy-check.mjs",
     "setup:portable": "node scripts/setup-portable.mjs",
     "doctor:portable": "node scripts/portable-doctor.mjs",
     "panel:contract": "node scripts/panel-contract-check.mjs",
-    "mutate:check": "node scripts/mutate-check.mjs",
     "sync:stickers": "node scripts/sync-stickers.mjs",
     "tag:stickers": "node scripts/tag-stickers.mjs"
   },

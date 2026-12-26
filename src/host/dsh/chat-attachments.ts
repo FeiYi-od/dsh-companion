@@ -4,7 +4,9 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { extractChatDocument, MAX_INPUT_BYTES } from '../../core/format/chat-document.ts'
 import { mimeFromMagic } from '../../core/media/media-fetch.ts'
 import { callCustomEndpoint, type CustomUsageObserver } from './model-custom.ts'
+import { retryVideoModel, terminalVideoFailure, videoModelReason } from './video-failure.ts'
 import { CUSTOM_PROVIDER, type ModelRoutePolicy } from './model-routing.ts'
+import type { createCharacterRecognition } from './character-recognition.ts'
 
 export const MAX_CHAT_ATTACHMENTS = 4
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -31,6 +33,7 @@ interface AttachmentInput {
   readonly image?: ImageRef
   readonly expectedImage?: boolean
   readonly sessionKey?: string
+  readonly privateOwner?: boolean
 }
 
 interface AttachmentFinding {
@@ -66,6 +69,7 @@ export const unreadAttachment = (name: string, kind: AttachmentFinding['kind'], 
   ({ name: chatAttachmentName(name), kind, status })
 
 export function createChatAttachments(options: {
+  readonly identify?: (input:Uint8Array,owner:boolean)=>ReturnType<ReturnType<typeof createCharacterRecognition>['prepare']>
   readonly route: () => ModelRoutePolicy | undefined
   readonly comicLearning?: () => boolean
   readonly detailedRoute?: () => ModelRoutePolicy | undefined
@@ -80,6 +84,8 @@ export function createChatAttachments(options: {
     question: string,
     signal?: AbortSignal,
     mode: boolean | 'sticker' | 'video' = false,
+    cast = '',
+    referenceImages:readonly string[]=[],
   ) {
     const sticker = mode === true || mode === 'sticker'
     const video = mode === 'video'
@@ -95,13 +101,14 @@ export function createChatAttachments(options: {
     const scope = AbortSignal.timeout(Math.min(120_000, Math.max(45_000,
       longestTimeout * (groups.some((group) => (group.fallbacks?.length ?? 0) > 0) ? 2 : 1))))
     const budget = signal === undefined ? scope : AbortSignal.any([signal, scope])
-    const system = sticker ? STICKER_VISION_SYSTEM : video ? VIDEO_VISION_SYSTEM :
-      options.comicLearning?.() && /漫画|条漫/u.test(question) ? VISION_SYSTEM + ' 对清晰可读的气泡对白逐行标为“气泡1：原文”，不要猜测或补全。' : VISION_SYSTEM
+    const system = (sticker ? STICKER_VISION_SYSTEM : video ? VIDEO_VISION_SYSTEM :
+      options.comicLearning?.() && /漫画|条漫/u.test(question) ? VISION_SYSTEM + ' 对清晰可读的气泡对白逐行标为“气泡1：原文”，不要猜测或补全。' : VISION_SYSTEM) + (cast?'\n'+cast:'')
     const user = question.trim().slice(0, video ? 2400 : sticker ? 1600 : 600) || '识别图片，描述画面并抄录清晰的文字。'
     const sessionId = SessionId(input.sessionKey === undefined
       ? 'companion-vision-' + randomUUID()
       : 'companion-vision-' + createHash('sha256').update(input.sessionKey).digest('hex').slice(0, 32))
     let ref = input.image
+    let frameFailure=''
     const seen = new Set<string>()
     for (const group of groups) {
       let remaining = Math.min(6, group.maxAttempts ?? 3)
@@ -122,21 +129,32 @@ export function createChatAttachments(options: {
         const candidatePolicy = candidate as Partial<ModelRoutePolicy>
         const timeoutMs = candidatePolicy.timeoutMs ?? group.timeoutMs ?? 15_000
         const configuredTokens = candidatePolicy.maxTokens ?? group.maxTokens
-        const maxTokens = sticker ? Math.min(configuredTokens || 2000, 1200) : configuredTokens || 2000
+        const maxTokens = referenceImages.length ? 256 : sticker ? Math.min(configuredTokens || 2000, 1200) : configuredTokens || 2000
         const deadline = AbortSignal.any([budget, AbortSignal.timeout(timeoutMs)])
         try {
           if (candidate.provider === CUSTOM_PROVIDER) {
-            if (candidate.baseUrl === undefined) continue
+            const baseUrl=candidate.baseUrl
+            if (baseUrl === undefined) continue
             // 真的发起请求了才扣次数：缺 baseUrl 这类"直接跳过"不该算一次尝试。
             remaining -= 1
             const imageDataUrl = `data:${mediaType};base64,${Buffer.from(input.bytes).toString('base64')}`
-            const result = await callCustomEndpoint({
-              baseUrl: candidate.baseUrl, model: candidate.model, timeoutMs,
+            const analyze = () => callCustomEndpoint({
+              baseUrl, model: candidate.model, timeoutMs,
               maxTokens,
+              ...(video?{videoTask:true}:{}),
               ...(candidate.apiKey === undefined ? {} : { apiKey: candidate.apiKey }),
               ...(options.usage === undefined ? {} : { onUsage: options.usage }),
-            }, { system, user, imageDataUrl }, deadline)
+            }, { system, user, imageDataUrl, referenceImages }, deadline)
+            let result=await analyze()
+            if(video && remaining>0 && !deadline.aborted && retryVideoModel(result)){
+              remaining--
+              result=await analyze()
+            }
             if (result.ok && result.text.trim()) return { status: '已识别', content: result.text.trim().slice(0, 4000) }
+            if(video && !result.ok){
+              frameFailure=videoModelReason(result.reason)
+              if(terminalVideoFailure(frameFailure))return {status:frameFailure}
+            }
             continue
           }
 
@@ -146,6 +164,15 @@ export function createChatAttachments(options: {
           if (!info.inputModalities?.includes('image')) continue
           ref ??= await options.store()?.saveImage({ data: input.bytes, mediaType, name: chatAttachmentName(input.name) })
           if (ref === undefined) continue
+          const comparisons:ImageBlock[]=[]
+          for(const url of referenceImages){
+            const store=options.store()
+            if(!store)throw Error('reference store unavailable')
+            const bytes=Buffer.from(url.slice(url.indexOf(',')+1),'base64')
+            const mime=IMAGE_TYPES.find(t=>t===mimeFromMagic(bytes))
+            if(!mime)throw Error('reference format')
+            comparisons.push({type:'image',attachment:await store.saveImage({data:bytes,mediaType:mime,name:'character-reference'})})
+          }
           // 走到这里才是真正的一次识别调用（自定义端点在同位置扣）。
           remaining -= 1
           let content = ''
@@ -153,16 +180,22 @@ export function createChatAttachments(options: {
           for await (const chunk of llm.stream({
             provider: candidate.provider, model: candidate.model,
             system, maxTokens, signal: deadline, sessionId,
-            messages: [{ role: 'user', content: [{ type: 'text', text: user }, { type: 'image', attachment: ref }] }],
+            messages: [{ role: 'user', content: [{ type: 'text', text: user }, { type: 'image', attachment: ref }, ...comparisons] }],
           })) {
             if (chunk.type === 'text-delta') content = (content + chunk.text).slice(0, 4000)
-            if (chunk.type === 'finish') finished = chunk.reason.kind === 'stop' || chunk.reason.kind === 'max-tokens'
+            if (chunk.type === 'finish') {
+              finished = chunk.reason.kind === 'stop' || (!video && chunk.reason.kind === 'max-tokens')
+              if(video && chunk.reason.kind==='max-tokens')frameFailure='视频模型输出截断'
+            }
           }
           if (finished && content.trim()) return { status: '已识别', content: content.trim() }
-        } catch { /* Try the next configured vision route. */ }
+        } catch (error) {
+          if(video && error instanceof Error && terminalVideoFailure(error.message))return {status:'视频模型拒绝访问或限流'}
+          if(video && deadline.aborted)frameFailure='视频模型请求超时'
+        }
       }
     }
-    return { status: '图片识别失败，请检查所选模型是否支持图像输入以及连接是否正常' }
+    return { status: frameFailure || '图片识别失败，请检查所选模型是否支持图像输入以及连接是否正常' }
   }
 
   async function inspect(input: AttachmentInput, question: string, signal?: AbortSignal): Promise<AttachmentFinding> {
@@ -171,7 +204,20 @@ export function createChatAttachments(options: {
     if (mediaType !== undefined || input.expectedImage === true) {
       if (mediaType === undefined || input.bytes.byteLength > MAX_IMAGE_BYTES) return unreadAttachment(name, '图片', '格式损坏、不支持或超过 8 MiB')
       try {
-        return { name, kind: '图片', ...await describe(input, mediaType, question, signal) }
+        let identity
+        try{identity=options.identify?.(input.bytes,input.privateOwner===true)}catch{/* preserve normal OCR */}
+        const result=await describe(input,mediaType,question,signal,false,identity?.instruction)
+        if(identity&&!signal?.aborted&&(result.content||identity.exactName)){
+          const deadline=AbortSignal.timeout(15_000)
+          const budget=signal?AbortSignal.any([signal,deadline]):deadline
+          try{
+            const content=await identity.finish(result.content??'',async(prompt,refs)=>
+              budget.aborted?undefined:(await describe(input,mediaType,prompt,budget,false,'',refs)).content,signal??AbortSignal.timeout(23_000))
+            if(content)return {name,kind:'图片',status:result.content?result.status:'形象库匹配',content}
+          }catch{/* optional recognition must not break OCR */}
+          if(result.content)result.content=result.content.split('<cast>')[0]?.trim()||'未获得画面描述'
+        }
+        return { name, kind: '图片', ...result }
       } catch {
         return unreadAttachment(name, '图片', '当前无法读取视觉模型设置')
       }
@@ -201,7 +247,7 @@ export function createChatAttachments(options: {
     }).slice(0, MAX_CHAT_ATTACHMENTS)
   }
 
-  async function inspectNative(blocks: ReturnType<typeof nativeBlocks>, question: string, signal?: AbortSignal, sessionKey?: string) {
+  async function inspectNative(blocks: ReturnType<typeof nativeBlocks>, question: string, signal?: AbortSignal, sessionKey?: string, privateOwner=false) {
     const store = options.store()
     const findings: AttachmentFinding[] = []
     for (const { type, attachment } of blocks) {
@@ -219,7 +265,7 @@ export function createChatAttachments(options: {
           if (options.route() === undefined && (!DETAIL_REQUEST.test(question) || options.detailedRoute?.() === undefined)) continue
           const image = attachment as unknown as ImageRef
           const { data } = await store.readImage(image, signal)
-          findings.push(await inspect({ name, bytes: data, image, expectedImage: true,
+          findings.push(await inspect({ name, bytes: data, image, expectedImage: true,privateOwner,
             ...(sessionKey === undefined ? {} : { sessionKey }) }, question, signal))
           continue
         }
@@ -245,10 +291,12 @@ export function createChatAttachments(options: {
       if (mediaType === undefined || bytes.byteLength > MAX_IMAGE_BYTES || signal?.aborted) return undefined
       return (await describe({ name: 'sticker', bytes }, mediaType, prompt, signal, 'sticker')).content
     },
-    async describeVideoFrame({ bytes, prompt, signal }: { bytes: Uint8Array; prompt: string; signal?: AbortSignal }) {
+    async describeVideoFrame({ bytes, prompt, signal, onIncomplete }: { bytes: Uint8Array; prompt: string; signal?: AbortSignal; onIncomplete?:(reason:string)=>void }) {
       const mediaType = IMAGE_TYPES.find((type) => type === mimeFromMagic(bytes))
       if (mediaType === undefined || bytes.byteLength > MAX_IMAGE_BYTES || signal?.aborted) return undefined
-      return (await describe({ name: 'video-frame', bytes }, mediaType, prompt, signal, 'video')).content
+      const result=await describe({ name: 'video-frame', bytes }, mediaType, prompt, signal, 'video')
+      if(!result.content && !signal?.aborted)onIncomplete?.(result.status)
+      return result.content
     },
   }
 }

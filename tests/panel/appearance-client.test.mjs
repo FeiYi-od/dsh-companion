@@ -31,8 +31,8 @@ test('Cobalt Lace is the default and uses distinct light and dark illustrations'
   assert.equal(resolveAppearance({ ...DEFAULT_APPEARANCE, preset: 'unknown' }).preset, 'cobaltLace')
 
   const cases = [
-    ['light', APPEARANCE_IMAGES.cobaltLaceLight, '0.5'],
-    ['dark', APPEARANCE_IMAGES.cobaltLaceDark, '0.58'],
+    ['light', APPEARANCE_IMAGES.cobaltLaceLight, '0.46'],
+    ['dark', APPEARANCE_IMAGES.cobaltLaceDark, '0.54'],
   ]
   assert.ok(cases[0][1].dataUrl !== cases[1][1].dataUrl)
   for (const [mode, asset, opacity] of cases) {

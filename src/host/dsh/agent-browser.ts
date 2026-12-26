@@ -5,7 +5,8 @@ import { browserTarget, createBrowserNetwork } from './browser-network.ts'
 import { randomUUID } from 'node:crypto'
 import { douyinVideoTarget, samplePublicPlayer, validateSamples, type DouyinRead } from './douyin-video.ts'
 import { publicVideoLinks, directoryOf, type Directory } from './douyin-series.ts'
-import { recordPlayerClip, readTimeline, type ClipReader, type ReadTimelineOptions } from './continuous-video.ts'
+import { inspectPlayer, recordPlayerClip, readTimeline, type ClipReader, type ReadTimelineOptions } from './continuous-video.ts'
+import { videoAccessFailure, videoExceptionDenial } from './video-failure.ts'
 import { bindPlayerLogin } from '../../channels/bilibili/player-login.ts'
 
 const MAX_SESSIONS = 4
@@ -37,6 +38,7 @@ interface Page {
   goBack(options: { waitUntil: 'domcontentloaded'; timeout: number }): Promise<Response | null>
   mainFrame(): Frame
   on(event: 'framenavigated', listener: (frame: Frame) => void): void
+  on(event: 'response', listener: (response: Response & {request():{resourceType():string; url():string}}) => void):void
 }
 
 interface BrowserRoute {
@@ -387,6 +389,16 @@ export function createAgentBrowser(options: Options = {}) {
     finally{await remove(id)}
   }
 
+  function stopOnMediaDenial(page:Page,stop:(reason:string)=>void){
+    page.on('response',response=>{
+      const reason=videoAccessFailure(response.status(),'播放资源')
+      if(!reason)return
+      const request=response.request()
+      if(request.resourceType()==='media' || (['fetch','xhr'].includes(request.resourceType()) &&
+        /\/playurl(?:\/|$)|\.(?:m4s|mp4|m3u8|ts)$/iu.test(new URL(request.url()).pathname)))stop(reason)
+    })
+  }
+
   async function playVideo(value:string, describe:ClipReader, caller:AbortSignal, progress:(end:number,total:number)=>void,
     report?:(reason:string)=>void, timeline?:ReadTimelineOptions) {
     const dy=douyinVideoTarget(value)
@@ -395,15 +407,24 @@ export function createAgentBrowser(options: Options = {}) {
     const control=new AbortController()
     const signal=AbortSignal.any([caller,control.signal,AbortSignal.timeout(3*60*60_000)])
     const id='video-public-'+randomUUID()
+    const stop=(message:string):undefined=>{
+      if(!signal.aborted)report?.(message)
+      control.abort()
+    }
     operations.set(id,control)
     try{
       return await bounded(async()=>{
         const {page,context}=await getPage(id,signal)
         const signedIn=!dy && options.bilibiliPlayer?await bindPlayerLogin(context,options.bilibiliPlayer):undefined
-        if(signedIn && !signedIn())return
+        if(signedIn && !signedIn())return stop('登录账号发生变化')
         report?.(signedIn?'使用当前 B 站账号只读播放':'使用公开播放器')
+        stopOnMediaDenial(page,stop)
         const response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:15000})
-        if(!response || response.status()>=400){report?.('播放页不可用');return}
+        if(!response || response.status()>=400){
+          report?.(videoAccessFailure(response?.status(),'播放页') ??
+            (response?'播放页不可用（HTTP '+response.status()+'）':'播放页无响应'))
+          return
+        }
         const here=new URL(page.url())
         const safe=()=>{
           if(signedIn && !signedIn())return false
@@ -412,32 +433,47 @@ export function createAgentBrowser(options: Options = {}) {
             loc.pathname===here.pathname && douyinVideoTarget(loc.href)===loc.origin+loc.pathname.replace(/\/$/u,'') &&
             (target.startsWith('https://v.douyin.com/') || douyinVideoTarget(loc.href)===target)
           const expected=new URL(target)
-          return loc.origin===expected.origin && loc.pathname===expected.pathname &&
+          return loc.origin===expected.origin && loc.pathname.replace(/\/$/u,'')===expected.pathname.replace(/\/$/u,'') &&
             (loc.searchParams.get('p')||'1')===(expected.searchParams.get('p')||'1')
         }
-        if(!safe())return
-        return readTimeline({site:dy?'douyin':'bilibili',path:here.pathname,page:Number(here.searchParams.get('p')||1)},
+        if(!safe())return stop(/login|passport/iu.test(here.hostname+here.pathname)?'官网要求登录':'播放页发生变化')
+        const site=dy?'douyin':'bilibili'
+        const check=async(waitForVideo=false)=>{
+          if(signal.aborted)return
+          if(!safe())return stop('播放页或登录账号发生变化')
+          const info=await page.evaluate(inspectPlayer,{site,waitForVideo} as const)
+          if(info.blocked)return stop(info.blocked)
+          if(!safe())return stop('播放页或登录账号发生变化')
+          return info
+        }
+        const prefix=timeline?.initialPrefix
+        const info=await check(!!prefix)
+        if(!info)return
+        if(prefix){
+          if(!info.duration){report?.('断点恢复前无法确认当前视频');return}
+          if(info.title!==prefix.title || Math.abs(info.duration-prefix.duration)>1.5 || prefix.end>info.duration+0.1){
+            timeline?.checkpoint?.clear?.()
+            timeline={...timeline,initialPrefix:undefined,checkpoint:{...timeline?.checkpoint,load:undefined}}
+          }else if(prefix.end>=prefix.duration-0.15 && prefix.end<info.duration-0.15){
+            timeline={...timeline,initialPrefix:{...prefix,duration:info.duration}}
+          }
+        }
+        return readTimeline({site,path:here.pathname,page:Number(here.searchParams.get('p')||1)},
           async request=>{
-            if(!safe()){report?.('播放页或登录账号发生变化');return}
+            if(!await check())return
             const result=await bounded(()=>page.evaluate(recordPlayerClip,request),AbortSignal.any([signal,AbortSignal.timeout(82000)]))
-            if(!result && safe()){
-              const reason=await page.evaluate(()=>{
-                const visible=[...document.querySelectorAll<HTMLElement>('[role=dialog], [class*=login], [class*=mask], [class*=popup]')]
-                  .filter(e=>e.clientHeight>120&&e.clientWidth>180).map(e=>e.innerText).join('')
-                return /验证|安全检查/u.test(visible)?'平台要求验证':/登录|扫码/u.test(visible)?'官网要求登录':
-                  /购买|付费|会员专享/u.test(visible)?'内容受限':'播放中断或片段不可用'
-              },null)
-              report?.(reason)
-            }
-            return safe()?result:undefined
+            return await check()?result:undefined
           },async(clip,deadline)=>{
-            if(!safe())return
+            if(!safe())return stop('播放页或登录账号发生变化')
             const note=await describe(clip,deadline)
-            if(!note)report?.('视频模型未完成本段分析')
-            return safe()?note:undefined
-          },signal,progress,timeline)
+            if(!safe())return stop('播放页或登录账号发生变化')
+            return note
+          },signal,progress,{...timeline,onFailure:timeline?.onFailure??report})
       },signal)
-    }catch{report?.(signal.aborted?'播放取消或超时':'播放器未完成本段读取');return undefined}
+    }catch(error){
+      if(!control.signal.aborted)report?.(videoExceptionDenial(error,'播放页')??(signal.aborted?'播放取消或超时':'播放器未完成本段读取'))
+      return undefined
+    }
     finally{control.abort();operations.delete(id);await remove(id)}
   }
 
@@ -445,20 +481,26 @@ export function createAgentBrowser(options: Options = {}) {
     const target = douyinVideoTarget(value)
     if (!target) return { ok: false, reason: '请提供抖音单条公开视频链接或分享短链' }
     const id = 'douyin-public-' + randomUUID()
-    const signal = AbortSignal.any([caller, AbortSignal.timeout(45_000)])
+    const denied=new AbortController()
+    const signal = AbortSignal.any([caller, denied.signal, AbortSignal.timeout(45_000)])
     try {
       return await bounded(async (): Promise<DouyinRead> => {
         const { page } = await getPage(id, signal)
         signal.throwIfAborted()
+        stopOnMediaDenial(page,reason=>denied.abort(reason))
         const response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 15_000 })
-        if (!response || response.status() >= 400) return { ok: false, reason: '抖音公开页暂时无法访问，未获取视频画面' }
+        if (!response || response.status() >= 400) return { ok: false, reason: videoAccessFailure(response?.status(),'抖音公开页') ?? '抖音公开页暂时无法访问，未获取视频画面' }
         const url = new URL(page.url())
         const canonical = douyinVideoTarget(url.href)
         if (url.origin !== 'https://www.douyin.com' || !canonical || !/^\/video\/\d{6,24}\/?$/u.test(url.pathname) ||
           (!target.startsWith('https://v.douyin.com/') && canonical !== target)) {
           return { ok: false, reason: '分享未跳转到对应的抖音公开视频，可能需要在官方客户端确认' }
         }
+        const guard=await page.evaluate(inspectPlayer,{site:'douyin'} as const)
+        if(guard.blocked)return {ok:false,reason:guard.blocked}
         const samples = await page.evaluate(samplePublicPlayer, url.pathname)
+        const finalGuard=await page.evaluate(inspectPlayer,{site:'douyin'} as const)
+        if(finalGuard.blocked)return {ok:false,reason:finalGuard.blocked}
         // The player removes share parameters after hydration. The origin and video must not change.
         const final = new URL(page.url())
         const frames = final.origin === url.origin && final.pathname === url.pathname && douyinVideoTarget(final.href) === canonical
@@ -466,6 +508,7 @@ export function createAgentBrowser(options: Options = {}) {
         return frames ? { ok: true, frames } : { ok: false, reason: '公开页没有足够的可读画面，未完成视频分析' }
       }, signal)
     } catch {
+      if(denied.signal.aborted)return {ok:false,reason:String(denied.signal.reason)}
       return { ok: false, reason: signal.aborted ? '抖音视频读取超时或已取消' :
         running?.browser.isConnected() ? '未能读取抖音公开播放器的画面' : '浏览器运行环境暂不可用' }
     } finally {

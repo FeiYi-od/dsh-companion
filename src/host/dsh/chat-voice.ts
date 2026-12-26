@@ -12,7 +12,7 @@ type FetchClip=(source:PlatformInbound,item:InboundMedia,signal:AbortSignal)=>Pr
 type Profile=NonNullable<ReturnType<ReturnType<typeof createMediaStudio>['chat']>>
 type Plan={
   channel:Channel; accountId:string; conversation:string; requestId:string; version:string
-  epoch:AbortSignal; scope:string; trace:Trace
+  epoch:AbortSignal; scope:string; trace:Trace; verified?:()=>boolean; proactive?:boolean
 }
 export type VoicePacket={audio:Buffer;mime:string;signal:AbortSignal;plan:Plan}
 export const voicePacket=Symbol('private chat voice')
@@ -55,7 +55,23 @@ export function createChatVoice(options:{
   const used=new WeakSet<Plan>()
   let running=0
   function profile(channel:Channel){return options.active()?options.studio.chat(channel):undefined}
-  const valid=(plan:Plan)=>!plan.epoch.aborted&&options.active()&&options.scope()===plan.scope
+  const valid=(plan:Plan)=>!plan.epoch.aborted&&options.active()&&options.scope()===plan.scope&&(!plan.verified||plan.verified())
+
+  // 只能从可信的入站绑定或主动队列建立计划，模型不能选择收件人。
+  function plan(input:{platform:string;conversation:string;sender:string;accountId:string;event:string;
+    verified:()=>boolean;trace:Trace;proactive?:boolean}):Plan|undefined{
+    const {platform,conversation,sender,accountId,event,verified,trace,proactive}=input
+    const channel=platform==='wechat'?'wechat':platform==='qq-napcat'||platform==='qq-snowluma'?'qq':undefined
+    if(!channel||!accountId||!event||!sender||!verified())return
+    if(channel==='wechat'?conversation!=='wechat:dm:'+sender||!/^[\w-][\w.-]{0,127}$/u.test(sender):
+      /^[^:\s/\\]+:private:([1-9]\d{3,19})$/u.exec(conversation)?.[1]!==sender)return
+    const p=profile(channel)
+    if(!p||!(p.mode==='reply'||p.mode==='speak')||!p.current())return
+    const scope=options.scope()
+    const requestId=createHash('sha256').update(JSON.stringify([scope,channel,accountId,conversation,event,!!proactive])).digest('hex').slice(0,32)
+    return {channel,accountId,conversation,version:p.version,epoch:p.signal,scope,requestId,trace,verified,
+      ...(proactive?{proactive:true}:{})}
+  }
 
   async function transcribe(p:Profile,source:PlatformInbound,item:InboundMedia,load:FetchClip,
     signal:AbortSignal,trace:Trace){
@@ -86,7 +102,7 @@ export function createChatVoice(options:{
       m.senderId!==first.senderId||m.botUin!==first.botUin||m.endpointId!==first.endpointId))return
     if(options.isOwner&&!sources.every(options.isOwner))return
     const p=profile(channel)
-    if(!p)return
+    if(!p||p.mode==='speak')return
     const scope=options.scope()
     const current=()=>!signal?.aborted&&p.current()&&options.active()&&options.scope()===scope&&
       (!options.isOwner||sources.every(options.isOwner))
@@ -120,21 +136,21 @@ export function createChatVoice(options:{
     if(!all)trace('transcribe',deadline.aborted?'等待超时，改用文字确认':'有未识别的语音，改用文字确认')
     const requestId=createHash('sha256').update(JSON.stringify([scope,channel,last.botUin,last.conversation,last.eventId])).digest('hex').slice(0,32)
     const reply:Plan|undefined=all&&p.mode==='reply'&&clips(last).length>0?
-      {channel,accountId:last.botUin,conversation:last.conversation,version:p.version,epoch:p.signal,scope,requestId,trace}:undefined
+      {channel,accountId:last.botUin,conversation:last.conversation,version:p.version,epoch:p.signal,scope,requestId,trace,verified:current}:undefined
     return {sources:enriched,reply,current}
   }
   async function speak(plan:Plan,text:string,signal?:AbortSignal):Promise<VoicePacket|undefined>{
     if(!valid(plan)||signal?.aborted||used.has(plan))return
     used.add(plan)
     const p=profile(plan.channel)
-    if(!p||p.mode!=='reply'||p.version!==plan.version)return
+    if(!p||(p.mode!=='reply'&&p.mode!=='speak')||p.version!==plan.version)return
     if(!text.trim()||Array.from(text).length>160||/https?:\/\/|www\.|\x60|\[CQ:|验证码|密码|口令|密钥/iu.test(text)){
       plan.trace('synthesis','长回复、链接、代码或敏感信息保留文字');return
     }
     if(running>=2){plan.trace('synthesis','本机繁忙，改发文字');return}
     const start=Date.now()
     const cancel=AbortSignal.any([plan.epoch,...(signal?[signal]:[])])
-    const stop=AbortSignal.any([cancel,AbortSignal.timeout(30000)])
+    const stop=AbortSignal.any([cancel,AbortSignal.timeout(90000)])
     running++
     try{
       const r=await p.invoke({kind:'speak',text},stop)
@@ -153,7 +169,7 @@ export function createChatVoice(options:{
     finally{running--}
     if(!signal?.aborted)plan.trace('synthesis','合成未完成，改发文字')
   }
-  return {hear,speak}
+  return {hear,speak,plan,valid}
 }
 
 /** Missing or ambiguous receipts are never retried as a second text message. */

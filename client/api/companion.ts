@@ -316,7 +316,7 @@ export interface NovelShelfItem {
   readonly title: string
   readonly totalChapters: number
   readonly readChapters: number
-  readonly status: 'reading' | 'finished'
+  readonly status: 'reading' | 'finished' | 'waiting'
   readonly sourceLabel: string
   readonly updatedAt: string
 }
@@ -1043,8 +1043,8 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
           title,
           totalChapters: num(b.totalChapters) ?? 0,
           readChapters: num(b.readChapters) ?? 0,
-          status: b.status === 'finished' ? 'finished' : 'reading',
-          sourceLabel: str(b.sourceLabel) ?? '书架',
+          status: b.status === 'finished' || b.status === 'waiting' ? b.status : 'reading',
+          sourceLabel: bookId.startsWith('web-') ? '在线来源' : str(b.sourceLabel) ?? '书架',
           updatedAt: str(b.updatedAt) ?? '',
         }]
       })

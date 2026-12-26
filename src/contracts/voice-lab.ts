@@ -1,3 +1,5 @@
+import type {SingingScore} from './singing-score.ts'
+
 /** 角色与世界私有的短歌、授权声线。查询元数据不返回音频或原文。 */
 export type SongChannel='qq'|'wechat'
 /** 当前工作区的音色状态和私聊曲库目录，不含录音正文。 */
@@ -6,6 +8,9 @@ export interface VoiceLibrary {
   version:string
   songs:{id:string;title:string;seconds:number}[]
   channels:Record<SongChannel,boolean>
+  /** 现场演唱独立于旧录音和 channels 授权。 */
+  scores?:Array<{title:string;builtin:boolean;seconds:number}>
+  singing?:Record<SongChannel,boolean>
   sample?:{seconds:number;enabled:boolean}
 }
 /** 由安装在本机或局域网的服务报告，音色列表只包含可选标识。 */
@@ -26,6 +31,10 @@ export type LabCommand =
   | {op:'save-song';title:string;audio:string;consent:true}
   | {op:'remove-song'|'play-song';idSong:string}
   | {op:'channels';qq:boolean;wechat:boolean}
+  | {op:'save-score';score:SingingScore;consent:true}
+  | {op:'remove-score';title:string}
+  | {op:'singing';qq:boolean;wechat:boolean}
+  | {op:'sing-preview';title:string}
   | {op:'save-sample';audio:string;transcript:string;consent:true}
   | {op:'sample-switch';enabled:boolean}
   | {op:'remove-sample'}

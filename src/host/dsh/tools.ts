@@ -26,6 +26,7 @@
  * 超时行为：每次转发都带 `timeoutMs`（默认 5s），超时映射成错误结果，不重试。
  */
 import { inferGithub } from './github-discovery.ts'
+import { manualChapters, MAX_MANUAL_CHAPTERS } from '../../core/life/novel-pace.ts'
 import type { WorkspaceReadTextResult } from './workspace-fs-guard.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -130,7 +131,7 @@ export const COMPANION_TOOL_NAMES = {
    * 仅作用于受控 `downloadDir` 与 `workDir` 沙箱，支持 Agent 在空间逼近 GB 上限时自主删旧文件。
    */
   workspaceFs: 'companion_workspace_fs',
-  /** 上网找 TXT 小说、查看追更书架与连看几集（一次看 1–8 集，自动推进书签进度）。 */
+  /** 查找公开小说正文或 TXT，按日历速度续读并保存进度。 */
   novelRead: 'companion_novel_read',
   /** B 站字幕与分镜，抖音单条公开视频抽帧。 */
   watchVideo: 'companion_watch_video',
@@ -446,7 +447,7 @@ export interface CompanionToolServices {
     }): readonly DownloadAssetRecord[]
     listAudit?(limit?: number): readonly WorkspaceAuditEntry[]
   }
-  /** 上网找 TXT 小说与连看几集追更书架服务。 */
+  /** 小说寻书与书架续读服务。 */
   readonly novel?: {
     listShelf(): readonly {
       readonly bookId: string
@@ -1661,18 +1662,18 @@ export function installCompanionTools(ctx: Context, options: CompanionToolsOptio
         defineTool({
           name: COMPANION_TOOL_NAMES.novelRead,
           description:
-            '上网找 TXT 小说或打开本地追更书架，一次连看几集（默认 3 集，可设 1–8 集）并自动保存追更进度。' +
-            'action=shelf 查看当前书架和读到第几集；action=find 按关键词或公开 TXT 链接找书入架；action=read_next 接着往后连看几集并返回章节名与剧情摘要。',
+            '按日历的自动或手动节奏读小说，自动保存进度。' +
+            'action=shelf 查看书架和下一章编号。action=find 按关键词、公开正文页或 TXT 链接找书。action=read_next 续读并返回实际章节范围和提要。',
           parameters: {
             action: {
               type: 'string',
               required: true,
-              description: 'shelf=看书架 | find=找新 TXT 小说 | read_next=连看下面几集',
+              description: 'shelf=看书架 | find=找新小说 | read_next=续读下一批章节',
             },
             bookId: { type: 'string', description: 'read_next 可选：指定书架上的 bookId，不传则续读当前在读的那本' },
-            chapters: { type: 'number', description: 'read_next 可选：本次连看几集（1–8，默认 3）' },
+            chapters: { type: 'number', description: `read_next 可选，仅本次指定阅读章数（1–${MAX_MANUAL_CHAPTERS}），省略沿用日历设置` },
             query: { type: 'string', description: 'find 可选：想看的小说题材或书名关键词' },
-            url: { type: 'string', description: 'find 可选：公开可直下的 .txt 小说地址' },
+            url: { type: 'string', description: 'find 可选：公开可读的小说正文页或 TXT 地址' },
           },
           output: {
             schema: { type: 'json' },
@@ -1697,13 +1698,10 @@ export function installCompanionTools(ctx: Context, options: CompanionToolsOptio
               if (!found.ok) return failure('NOT_FOUND', found.reason)
               return found
             }
-            const chapters =
-              typeof args.chapters === 'number' && Number.isFinite(args.chapters)
-                ? Math.min(8, Math.max(1, Math.round(args.chapters)))
-                : 3
             const read = await novel.readNext({
               ...(typeof args.bookId === 'string' && args.bookId.trim() !== '' ? { bookId: args.bookId.trim() } : {}),
-              chapters,
+              ...(typeof args.chapters === 'number' && Number.isFinite(args.chapters)
+                ? { chapters: manualChapters(args.chapters) } : {}),
               signal: exec.signal,
             })
             if (!read.ok) return failure('NOT_FOUND', read.reason)

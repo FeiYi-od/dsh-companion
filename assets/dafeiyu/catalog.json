@@ -1,0 +1,707 @@
+{
+  "source": "https://github.com/diwer/ai-biaoqingbao",
+  "revision": "f8419bba91dbb5e40a6dcb9416ffa7d25f15243c",
+  "items": [
+    {
+      "id": "001",
+      "title": "不服气",
+      "meaning": "不服气",
+      "category": "首批常用",
+      "sha256": "172d0a4d653321ffbeda86e613311c0132bdbb20cf194290be2563669b0b5619"
+    },
+    {
+      "id": "002",
+      "title": "开心",
+      "meaning": "开心",
+      "category": "首批常用",
+      "sha256": "f60310084ef6207b674364ccfa229eb24b6c67705aeced4b3130f3b11a6611db"
+    },
+    {
+      "id": "003",
+      "title": "点赞",
+      "meaning": "点赞",
+      "category": "首批常用",
+      "sha256": "f34922998edcf3a9629e2311abfc83cee283867000a16bdc0ea909d2b3943c75"
+    },
+    {
+      "id": "004",
+      "title": "委屈",
+      "meaning": "委屈",
+      "category": "首批常用",
+      "sha256": "1fc5131602492b95fc35c2fd5ebd2bcd6418904b99e231a4f7dbec9971b7ad92"
+    },
+    {
+      "id": "005",
+      "title": "生气",
+      "meaning": "生气",
+      "category": "首批常用",
+      "sha256": "e017448a41590ea2628e7c6844595b83688cfaf3eb9d0e9be509f76e8f9f4a48"
+    },
+    {
+      "id": "006",
+      "title": "无语",
+      "meaning": "无语",
+      "category": "首批常用",
+      "sha256": "a6ce221b4bcb5c3e72f867280882faf4ba290dd60e599c5659ee345495da0734"
+    },
+    {
+      "id": "007",
+      "title": "困了",
+      "meaning": "困了",
+      "category": "首批常用",
+      "sha256": "da394dc1ccf8e9580f89f056acfe56654f58b299df08c5311b9bac40edea38f0"
+    },
+    {
+      "id": "008",
+      "title": "谢谢",
+      "meaning": "谢谢",
+      "category": "首批常用",
+      "sha256": "f9bfac972171f999281b76f2728d3d23e7529e53a089f1ae271e21584033e14f"
+    },
+    {
+      "id": "009",
+      "title": "收到！",
+      "meaning": "收到！",
+      "category": "首批常用",
+      "sha256": "3c1e54b10dcf2ef010c8d3f06f2edecd6f7007a863da269fd0da9d93a40b2edd"
+    },
+    {
+      "id": "010",
+      "title": "抱抱",
+      "meaning": "抱抱",
+      "category": "首批常用",
+      "sha256": "82f619e3e87cdfd212e8b51c06f7a33c85779cdcbefacbeb46b55569162ef757"
+    },
+    {
+      "id": "011",
+      "title": "震惊",
+      "meaning": "震惊",
+      "category": "首批常用",
+      "sha256": "ebf9d4e2a02a5eaa31a1828387316cb495c6f4a1877deceb6a038a0815441228"
+    },
+    {
+      "id": "012",
+      "title": "再见",
+      "meaning": "再见",
+      "category": "首批常用",
+      "sha256": "68527b08710cca1800868469505a6ec58b5666fe3f70a1747e081e053968ee62"
+    },
+    {
+      "id": "013",
+      "title": "喜欢",
+      "meaning": "喜欢",
+      "category": "首批常用",
+      "sha256": "1ade014020b0b424c1668425214095b8c91be1c0bb7913338bd8315b9bfec15d"
+    },
+    {
+      "id": "014",
+      "title": "对不起",
+      "meaning": "对不起",
+      "category": "首批常用",
+      "sha256": "adb1c5c2bfe56406fad33c8c5d95360deffdd9f6076ae1b303ade940465fd17c"
+    },
+    {
+      "id": "015",
+      "title": "开饭啦",
+      "meaning": "开饭啦",
+      "category": "首批常用",
+      "sha256": "e2c7a1bd927536b12322c34bfd54f8ab7e621e6dbd401319b1db41c4b0e489c5"
+    },
+    {
+      "id": "016",
+      "title": "加油",
+      "meaning": "加油",
+      "category": "首批常用",
+      "sha256": "7dd184e30e5e4109935912e3f9e148d772f6394379b1126317d2dd6190c39ee7"
+    },
+    {
+      "id": "017",
+      "title": "早安",
+      "meaning": "一天开始时打招呼",
+      "category": "日常回应",
+      "sha256": "78d47adbbccac316adad44cc2429b09e791130e9d5330d2d43f5a1bd577689db"
+    },
+    {
+      "id": "018",
+      "title": "晚安",
+      "meaning": "睡前道别祝好梦",
+      "category": "日常回应",
+      "sha256": "2c7017cb5042a05d14e85fe419323797243f4a374906290fccac02d99a1e07d2"
+    },
+    {
+      "id": "019",
+      "title": "在吗",
+      "meaning": "试探对方是否在线",
+      "category": "日常回应",
+      "sha256": "202b763a38a6e8614669fd1482cc8bcb540e9fc918f9593b59d67af81e60d6e4"
+    },
+    {
+      "id": "020",
+      "title": "来了",
+      "meaning": "表示已经到场或开始回应",
+      "category": "日常回应",
+      "sha256": "783e555e73ccb675c5233c34928923c972a5389d07bc4ae2849e5bc6d67a2033"
+    },
+    {
+      "id": "021",
+      "title": "等一下",
+      "meaning": "请对方稍候",
+      "category": "日常回应",
+      "sha256": "f921ec4a282d4328ce73c0aaf1c7de654551cd9f2cecd9c0683c71af8f161e14"
+    },
+    {
+      "id": "022",
+      "title": "马上到",
+      "meaning": "告知正在赶来",
+      "category": "日常回应",
+      "sha256": "a5faeae2bd73f1aa41403a16819952990279817290fe84292450aaa5bd708ae1"
+    },
+    {
+      "id": "023",
+      "title": "没问题",
+      "meaning": "自信答应请求",
+      "category": "日常回应",
+      "sha256": "e80578224844483d15df773be83bd55ca2dd9c8c3d6c6b66f938b9ef3c8b7599"
+    },
+    {
+      "id": "024",
+      "title": "好的",
+      "meaning": "温和表示同意",
+      "category": "日常回应",
+      "sha256": "48f5bb64f3096551031db175843ad7282612c1a87eff62195ab35eb11a0ff439"
+    },
+    {
+      "id": "025",
+      "title": "明白",
+      "meaning": "表示已经理解",
+      "category": "日常回应",
+      "sha256": "81e61a82282a779d5bddd738d1d61e3aab17f09af4b15956635df786de332818"
+    },
+    {
+      "id": "026",
+      "title": "安排了",
+      "meaning": "表示已着手办理",
+      "category": "日常回应",
+      "sha256": "ceac179ef7d0d29c9e45c0b380fbe9e5e830d5ce357cd6f5b8099d0104e988a0"
+    },
+    {
+      "id": "027",
+      "title": "辛苦了",
+      "meaning": "表达体贴与慰劳",
+      "category": "日常回应",
+      "sha256": "b4c9a7bbeb08f86802dcfcb62874e8aa77e83d737884496f8c79d4fce3c7fe9b"
+    },
+    {
+      "id": "028",
+      "title": "拜托了",
+      "meaning": "礼貌认真地请求帮助",
+      "category": "日常回应",
+      "sha256": "59a766890deb1827e285bb5aebcc46bbd403d4614626af5e966021950c80444f"
+    },
+    {
+      "id": "029",
+      "title": "笑死",
+      "meaning": "被逗得忍不住笑",
+      "category": "抽象反应",
+      "sha256": "d4f96fcbe5f2bd7256b3ccd6dc5dc0639096b22b257e844451dc5ba6fc60fc9c"
+    },
+    {
+      "id": "030",
+      "title": "哈哈哈",
+      "meaning": "毫不掩饰地大笑",
+      "category": "抽象反应",
+      "sha256": "151e190a8706fc1dad625f104f1c6b96333ed739b37f2d860ca1ae92210cc4e1"
+    },
+    {
+      "id": "031",
+      "title": "绷不住了",
+      "meaning": "努力忍笑最后失败",
+      "category": "抽象反应",
+      "sha256": "7ac915d07639e07d90b9c310b1d36ea517fc3b01f600b38f5ca6716c4ff2b0b3"
+    },
+    {
+      "id": "032",
+      "title": "离谱",
+      "meaning": "对不合理情况感到荒谬",
+      "category": "抽象反应",
+      "sha256": "2b556a95470ba61c3c9f47712defad6fa520981ddf795b0da8a8563276f60a52"
+    },
+    {
+      "id": "033",
+      "title": "真的假的",
+      "meaning": "惊讶地确认信息真假",
+      "category": "抽象反应",
+      "sha256": "8bbba71d8924dcbc222654c3f6edbbeb2d4a6c46f07dfe606d8b5388cf4db207"
+    },
+    {
+      "id": "034",
+      "title": "啊这",
+      "meaning": "一时语塞与尴尬",
+      "category": "抽象反应",
+      "sha256": "9f195d52daae54afa1de394ad8a5a32450536710f09a486cc973a1f668f8271b"
+    },
+    {
+      "id": "035",
+      "title": "好家伙",
+      "meaning": "对超出预期的事情感叹",
+      "category": "抽象反应",
+      "sha256": "c7874e51206b5775da45e0e835ae51ba13b205caee2a420d78a9531b4046db90"
+    },
+    {
+      "id": "036",
+      "title": "我裂开了",
+      "meaning": "遇到打击后的夸张崩溃",
+      "category": "抽象反应",
+      "sha256": "d905d56b6f3b260d2a452496039609cdb1904b0fecb6f368a01fee78eabe143d"
+    },
+    {
+      "id": "037",
+      "title": "麻了",
+      "meaning": "被反复折腾到失去反应",
+      "category": "抽象反应",
+      "sha256": "55060199c5689f189f464407facdfacfb3ac97855f388737d575b055a5da6750"
+    },
+    {
+      "id": "038",
+      "title": "破防了",
+      "meaning": "情绪防线被击穿",
+      "category": "抽象反应",
+      "sha256": "79468f193e043e9e1ed74b6de13b7bf03defa8c4a0c81002f095f9f7cfc1eca3"
+    },
+    {
+      "id": "039",
+      "title": "红温了",
+      "meaning": "气到脸红发烫",
+      "category": "抽象反应",
+      "sha256": "307f5e5ac717dca59c7d5aa49f3b2ee2182e41d8100021488c5552c634876fd8"
+    },
+    {
+      "id": "040",
+      "title": "那咋了",
+      "meaning": "坦然或倔强地回应质疑",
+      "category": "抽象反应",
+      "sha256": "3dba349578b6cb78e21878ceeaa1771b200233425b67119b4962d6c4533972b7"
+    },
+    {
+      "id": "041",
+      "title": "已老实",
+      "meaning": "吃过苦头后乖乖认怂",
+      "category": "抽象反应",
+      "sha256": "d93c754fdbd791fabc8625e3342fdc1bf98a6fe179dae66c0b21c24fb388b0e9"
+    },
+    {
+      "id": "042",
+      "title": "求放过",
+      "meaning": "请求停止折腾或为难",
+      "category": "抽象反应",
+      "sha256": "5892a82fa76bfcaeb3640d7e7c173a9641baffa050aaf31cb3b9d042a94518e6"
+    },
+    {
+      "id": "043",
+      "title": "我没事",
+      "meaning": "强颜欢笑地表示撑得住",
+      "category": "抽象反应",
+      "sha256": "b833180bfc646eb1c3068bcad3759e2c9972a9144c8c7bddc3621f2ccf633a48"
+    },
+    {
+      "id": "044",
+      "title": "不想说话",
+      "meaning": "疲惫或无奈地保持沉默",
+      "category": "抽象反应",
+      "sha256": "76f9d81e55e6d513a2ccea2c45bfe8edffe3bc5215a1cfae458cf9be5c631bfe"
+    },
+    {
+      "id": "045",
+      "title": "静静看戏",
+      "meaning": "安静围观事情发展",
+      "category": "抽象反应",
+      "sha256": "073b6a458a6d2fca947ec5a4b1e29ef13c2d56e2f1e986bf378367d1a1056944"
+    },
+    {
+      "id": "046",
+      "title": "吃瓜",
+      "meaning": "兴致勃勃地围观八卦",
+      "category": "抽象反应",
+      "sha256": "83924a82619196d167a06215a1d6deb24055aac598886021e57024d281ec0af0"
+    },
+    {
+      "id": "047",
+      "title": "拿捏了",
+      "meaning": "表示事情尽在掌握",
+      "category": "抽象反应",
+      "sha256": "95847e6f363e4a2131b728b2166448e28e135829531c84c1a9ba5454d57be008"
+    },
+    {
+      "id": "048",
+      "title": "我懂你",
+      "meaning": "表达理解与共鸣",
+      "category": "抽象反应",
+      "sha256": "8f76298605a3d95650cde6bd86e75d34d80e04cab4d0eac60388467aad25c436"
+    },
+    {
+      "id": "049",
+      "title": "尊嘟假嘟",
+      "meaning": "撒娇式地表示真的假的",
+      "category": "抽象反应",
+      "sha256": "a0084a18d216c8c1063e347079e9969870add37e04dc42ae4449d7afc427172c"
+    },
+    {
+      "id": "050",
+      "title": "你礼貌吗",
+      "meaning": "用克制的质问回应冒犯",
+      "category": "抽象反应",
+      "sha256": "6f12761839c48d281626dda86b7a99ae2458107d8c47f6a5ce8b6d77e169d5ed"
+    },
+    {
+      "id": "051",
+      "title": "有被冒犯",
+      "meaning": "表示受到了轻微冒犯",
+      "category": "抽象反应",
+      "sha256": "477be510ce530af419cae283da79a196a72a5d904ae81739abfc84831e19df8a"
+    },
+    {
+      "id": "052",
+      "title": "大可不必",
+      "meaning": "婉拒没有必要的安排",
+      "category": "抽象反应",
+      "sha256": "8389e10e3459c4be7810707314393264e34728a512c17c78bc2d0531197c02fa"
+    },
+    {
+      "id": "053",
+      "title": "退退退",
+      "meaning": "夸张地赶走烦恼",
+      "category": "抽象反应",
+      "sha256": "ebd638f3809d33a966544a0c5c3fdce34892c2d6c061d59e489d290a8f341b2e"
+    },
+    {
+      "id": "054",
+      "title": "想你了",
+      "meaning": "表达惦念与想念",
+      "category": "亲密陪伴",
+      "sha256": "a8824fca707ce86fdf6cb5e757409be0aa2dec3e3dc88bbcf046c250e4eb084c"
+    },
+    {
+      "id": "055",
+      "title": "贴贴",
+      "meaning": "撒娇地寻求亲近",
+      "category": "亲密陪伴",
+      "sha256": "558d715af85c6c764d5ba054c6de6854b68022a95a93f198b07d870672dbeafd"
+    },
+    {
+      "id": "056",
+      "title": "亲亲",
+      "meaning": "送出一个可爱的飞吻",
+      "category": "亲密陪伴",
+      "sha256": "81bf3143f81eb8dc205da194e75dc76b83ad21e686f943a3ac650fefcc6a1205"
+    },
+    {
+      "id": "057",
+      "title": "爱你",
+      "meaning": "直接表达喜爱与爱意",
+      "category": "亲密陪伴",
+      "sha256": "3730a295f803993099106bbebf113cb465d899a37a64b0080c26202e5e86d7a1"
+    },
+    {
+      "id": "058",
+      "title": "摸摸头",
+      "meaning": "安慰或奖励对方",
+      "category": "亲密陪伴",
+      "sha256": "c12f06817a9b49930aed93528cb53a984d987dfb40e53aae303032057e5ddda8"
+    },
+    {
+      "id": "059",
+      "title": "别难过",
+      "meaning": "劝慰低落的朋友",
+      "category": "亲密陪伴",
+      "sha256": "02f4396604065f05f4c538c6079cf3168f116d8af2d8beba121f04330db52656"
+    },
+    {
+      "id": "060",
+      "title": "有我在",
+      "meaning": "表达可靠陪伴和支持",
+      "category": "亲密陪伴",
+      "sha256": "0f0e2e99dd6fd0b3b7b9c5e1c7821f990c08538ef8db2f0fe9bba0618a34060e"
+    },
+    {
+      "id": "061",
+      "title": "给你花",
+      "meaning": "送出祝福或表达欣赏",
+      "category": "亲密陪伴",
+      "sha256": "a4aaac5100bb6ea9f9e9f0fb1d2a931803e710a054779b90b8764a09c23a95d1"
+    },
+    {
+      "id": "062",
+      "title": "上班了",
+      "meaning": "开始一天的工作",
+      "category": "打工摸鱼",
+      "sha256": "95a10512c4aff0e371f230b833537da166d0cae076a92baf5e77a5bb30e72cc4"
+    },
+    {
+      "id": "063",
+      "title": "下班啦",
+      "meaning": "开心结束工作",
+      "category": "打工摸鱼",
+      "sha256": "485c8c84d34193febb793b3cd50d78452cd4f88b830e51b3ddb3aaa82a2037ff"
+    },
+    {
+      "id": "064",
+      "title": "摸鱼中",
+      "meaning": "轻松表示正在偷闲",
+      "category": "打工摸鱼",
+      "sha256": "52f793adb3e557578c79e534313c7fcdbfcd2dc3e6252e901f5ba35bc2843770"
+    },
+    {
+      "id": "065",
+      "title": "赶工中",
+      "meaning": "正在忙着完成任务",
+      "category": "打工摸鱼",
+      "sha256": "693a82fc1c3a968566775662493a3efa82b1d1f675d5b55150bf450343392189"
+    },
+    {
+      "id": "066",
+      "title": "我尽力了",
+      "meaning": "表达已经全力以赴",
+      "category": "打工摸鱼",
+      "sha256": "dffec550e076ce2744d3f5f12a4726d963e1df9c63c3fcc72c6ee8a7527df1b5"
+    },
+    {
+      "id": "067",
+      "title": "不想上班",
+      "meaning": "表达上班前的抗拒",
+      "category": "打工摸鱼",
+      "sha256": "577b785a0ecb47c3e1eeb5c99aa39a9f5acc935b5964f29bf5d49a45c1dcc106"
+    },
+    {
+      "id": "068",
+      "title": "开会中",
+      "meaning": "说明暂时不便回复",
+      "category": "打工摸鱼",
+      "sha256": "5f5e064e8d89f248e78e864143c967a692e8d93bb33656e7701080cb81a56e40"
+    },
+    {
+      "id": "069",
+      "title": "我太难了",
+      "meaning": "抱怨任务和生活压力",
+      "category": "打工摸鱼",
+      "sha256": "6f29f387fa86f0b4aa782a267b4768c30c5278bba9a3cde48f37e5fd5d177d71"
+    },
+    {
+      "id": "070",
+      "title": "CPU烧了",
+      "meaning": "信息过载或思考卡住",
+      "category": "打工摸鱼",
+      "sha256": "f9c234eeaffc5590fa1cf806edc33fb079817dcd5c7e33ea0a03354f50b56a96"
+    },
+    {
+      "id": "071",
+      "title": "救命",
+      "meaning": "夸张表达忙乱和求助",
+      "category": "打工摸鱼",
+      "sha256": "e099d06ef24b1c76af375cb13ec67cea206bba708e3e2d091a9013dd4325a837"
+    },
+    {
+      "id": "072",
+      "title": "让我缓缓",
+      "meaning": "请求一点恢复时间",
+      "category": "打工摸鱼",
+      "sha256": "b94de4aace125fa4605abe62cc9c9e6dd76869eee4c71eb514ce8243ebe3c43a"
+    },
+    {
+      "id": "073",
+      "title": "充电中",
+      "meaning": "休息恢复精力",
+      "category": "打工摸鱼",
+      "sha256": "465a5a8ae6938c663c1923e8e3698ad4dcd145d44e9ac380ebfcac39c316c97c"
+    },
+    {
+      "id": "074",
+      "title": "干饭人",
+      "meaning": "热情准备享用食物",
+      "category": "打工摸鱼",
+      "sha256": "659ff1df627653e26accd37687d1f9e17b4ce6e1e43f6eba3659f9bd2d6f239e"
+    },
+    {
+      "id": "075",
+      "title": "先吃一口",
+      "meaning": "先吃点东西再继续",
+      "category": "打工摸鱼",
+      "sha256": "4bb30504c23e397de7ed7d1ca45fefd4851ee6e252cbd547695cb55a17fed852"
+    },
+    {
+      "id": "076",
+      "title": "咖啡续命",
+      "meaning": "靠咖啡提神继续工作",
+      "category": "打工摸鱼",
+      "sha256": "d91bc864996dfdec5b01f6e09cd6bce215502ac77fb023dfa03ac0d5db403550"
+    },
+    {
+      "id": "077",
+      "title": "发工资啦",
+      "meaning": "为收入到账感到开心",
+      "category": "打工摸鱼",
+      "sha256": "d0be5ebfae38b85b33eb4f5f14c04aaaf95824c26c024fe86f4b59f1a63ee133"
+    },
+    {
+      "id": "078",
+      "title": "疑惑",
+      "meaning": "表示不理解或想问问题",
+      "category": "情绪状态",
+      "sha256": "0115f00c7cd1d5078dd303c71f728cc1ee749c39e29add2209a4d2d79ea35211"
+    },
+    {
+      "id": "079",
+      "title": "嫌弃",
+      "meaning": "表达轻微的不喜欢",
+      "category": "情绪状态",
+      "sha256": "f45ebacc270db88083fb6fa76c38fdabdf0b9737bc43a82b88eb1592917d606c"
+    },
+    {
+      "id": "080",
+      "title": "紧张",
+      "meaning": "等待结果时的不安",
+      "category": "情绪状态",
+      "sha256": "df5435093bbe2482517cead5f69cfa2c7f3be04d3d2e90488209f26524d28e82"
+    },
+    {
+      "id": "081",
+      "title": "期待",
+      "meaning": "盼望好消息或好事情",
+      "category": "情绪状态",
+      "sha256": "7f3d48d924230f036a8fc6fb5dfabbdd96140b87ff80a9b1cd88aa69920b246c"
+    },
+    {
+      "id": "082",
+      "title": "害羞",
+      "meaning": "不好意思或羞涩",
+      "category": "情绪状态",
+      "sha256": "61cba476aa56cfc860ce73a8d740b50ff6e426eacb6a84250ecc87095d9dbf7b"
+    },
+    {
+      "id": "083",
+      "title": "偷笑",
+      "meaning": "忍不住偷偷发笑",
+      "category": "情绪状态",
+      "sha256": "c5920699c921e25a80d25edbf5a1edac50da13bd056e9c21bd0f76d2f7956627"
+    },
+    {
+      "id": "084",
+      "title": "得意",
+      "meaning": "为小小成就骄傲",
+      "category": "情绪状态",
+      "sha256": "59691560c46ebbb7c3b7487a7f96c346f4a75480b875d961ddc796697002cedc"
+    },
+    {
+      "id": "085",
+      "title": "心累",
+      "meaning": "情绪上的疲惫",
+      "category": "情绪状态",
+      "sha256": "a76bbe1cbdf858a93269e740d21e47eb5981b40d42c8650894d4c22c211f347c"
+    },
+    {
+      "id": "086",
+      "title": "好累",
+      "meaning": "身体累了想休息",
+      "category": "情绪状态",
+      "sha256": "febb89c6c833963e4e63d7bff8494bea66435ffa61e4f938c576398694ea7009"
+    },
+    {
+      "id": "087",
+      "title": "饿了",
+      "meaning": "表示想吃东西",
+      "category": "情绪状态",
+      "sha256": "29886221f76d99f447925e443eb95c767ae230abddfb3f03d65fe83705e1e8ad"
+    },
+    {
+      "id": "088",
+      "title": "撑了",
+      "meaning": "吃饱到不想动",
+      "category": "情绪状态",
+      "sha256": "4fa4fb6a4cdb9ac7ed00eee86f02777f857edff5088f69f010f3da2dfea49c64"
+    },
+    {
+      "id": "089",
+      "title": "冻住了",
+      "meaning": "表达天气冷或冷到发抖",
+      "category": "情绪状态",
+      "sha256": "d74b98041717d807dcda7baaa0b28dff3895e7806374a7312f56080f2ba0e38f"
+    },
+    {
+      "id": "090",
+      "title": "热化了",
+      "meaning": "天气太热时的疲惫",
+      "category": "情绪状态",
+      "sha256": "9c823fcdbdeea94316eb8899bab8e0739afefae8e05f58860fb66ded281cdf40"
+    },
+    {
+      "id": "091",
+      "title": "满血复活",
+      "meaning": "休息后恢复精神",
+      "category": "情绪状态",
+      "sha256": "6be1c348b3f23be5ed12c37875d1e638c8ff7075cd06f96746a6b94228424b2d"
+    },
+    {
+      "id": "092",
+      "title": "撤退",
+      "meaning": "表示先走一步或回避",
+      "category": "情绪状态",
+      "sha256": "eb284abf309d67266c39b70898522c87602bf67cade963043871254482c9d71c"
+    },
+    {
+      "id": "093",
+      "title": "确认眼神",
+      "meaning": "用默契的眼神确认彼此",
+      "category": "情绪状态",
+      "sha256": "49fe366b8e356e30b650f27c8b367d8935c310fccab45d5f25a6763cbe2c5b79"
+    },
+    {
+      "id": "094",
+      "title": "恭喜",
+      "meaning": "庆祝对方的好消息",
+      "category": "祝福庆祝",
+      "sha256": "f1b3a7837e1a3068ef7a8684b94ec58618acd7b87b5d8b77f48ef6637f279eaf"
+    },
+    {
+      "id": "095",
+      "title": "发财啦",
+      "meaning": "祝愿发财或庆祝进账",
+      "category": "祝福庆祝",
+      "sha256": "b3ca3a1bb6ee2808801ea3d525e79374062ab66635b8637513915a972ef55e8e"
+    },
+    {
+      "id": "096",
+      "title": "接好运",
+      "meaning": "接住好运和好兆头",
+      "category": "祝福庆祝",
+      "sha256": "e67ead9582927366685b19c665069911499a1c95c796949e4f93538629d50502"
+    },
+    {
+      "id": "097",
+      "title": "欧气满满",
+      "meaning": "庆祝运气好抽到心仪结果",
+      "category": "祝福庆祝",
+      "sha256": "955ceb2b1314dc237a0ea51ce455bcb01e454e791fd240bbe219d30b95acfd33"
+    },
+    {
+      "id": "098",
+      "title": "好运加一",
+      "meaning": "给对方加一份好运祝福",
+      "category": "祝福庆祝",
+      "sha256": "9f76216d34d98578d50fcf08e0c247fafd2d2aeffb503d9a3449ade22e7d80c4"
+    },
+    {
+      "id": "099",
+      "title": "生日快乐",
+      "meaning": "为生日送祝福",
+      "category": "祝福庆祝",
+      "sha256": "1fc395266c0c58ed3e798d104ac82db16ae47c6b889f8da902ef8a9ee3a1822f"
+    },
+    {
+      "id": "100",
+      "title": "周末快乐",
+      "meaning": "庆祝周末与休息时间",
+      "category": "祝福庆祝",
+      "sha256": "dad8687b05c6e09592bb713376f7fdf4c86b0b9bbecce1a14494afd4b6c48d11"
+    }
+  ],
+  "variant": "transparent-v1"
+}

@@ -6,8 +6,8 @@ export type MediaRoute='local'|'api'
 export const qwenEditor='qwen_image_2.1_int8_convrot.safetensors'
 /** 判断选用的模型是否需要 Qwen 多图编辑工作流。 */
 export const isQwenEditor=(model:string)=>model.trim().split(/[\\/]/u).at(-1)===qwenEditor
-/** 私聊语音仅在收到录音后生效，依次为关闭、转写后回文字、转写后优先回语音。 */
-export type ChatVoiceMode='off'|'listen'|'reply'
+/** 私聊听与说相互独立。保留旧值 reply 代表两项都启用。 */
+export type ChatVoiceMode='off'|'listen'|'speak'|'reply'
 /** QQ 与微信分别授权本地语音能力，缺少配置时按关闭处理。 */
 export type ChatVoiceSettings=Record<'qq'|'wechat',ChatVoiceMode>
 /** 服务端返回的模型资料绝不包含密钥。 */

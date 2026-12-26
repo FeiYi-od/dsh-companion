@@ -98,7 +98,7 @@ test('createNovelReader 本地 TXT 入架、一次连看 3 集、同 blockId 幂
   assert.equal(shelf0.length, 1)
   assert.equal(shelf0[0]?.title, '星海漫游记')
   assert.equal(shelf0[0]?.totalChapters, 5)
-  assert.equal(shelf0[0]?.nextChapter, 0)
+  assert.equal(shelf0[0]?.nextChapter, 1)
 
   const run1 = await reader.readNextEpisodes({
     identity: 'demo:world',
@@ -124,7 +124,7 @@ test('createNovelReader 本地 TXT 入架、一次连看 3 集、同 blockId 幂
     allowOnlineSearch: false,
   })
   assert.equal(run1Again?.toChapter, 3)
-  assert.equal(reader.listShelf('demo:world')[0]?.nextChapter, 3)
+  assert.equal(reader.listShelf('demo:world')[0]?.nextChapter, 4)
 
   // Second block reads remaining episodes 4..5 and marks finished
   const run2 = await reader.readNextEpisodes({

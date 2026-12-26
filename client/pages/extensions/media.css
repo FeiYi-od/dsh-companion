@@ -46,7 +46,7 @@
   min-width:0;
   padding:9px 12px;
 }
-.dshc-root .dshc-engine input[type=checkbox] {width:17px;height:17px;flex:none;margin:0;accent-color:var(--dshc-fg-link)}
+.dshc-root .dshc-engine input[type=checkbox]:not([role=switch]) {width:17px;height:17px;flex:none;margin:0;accent-color:var(--dshc-fg-link)}
 .dshc-root .dshc-engine .dshc-engine-permission {background:var(--dshc-st-info-bg);border-radius:var(--dshc-r-md);padding:10px 12px;display:grid;grid-template-columns:auto minmax(0,1fr)}
 .dshc-root .dshc-engine .dshc-slider {min-width:0}
 .dshc-root .dshc-engine-comfy small {display:block;margin-top:6px;line-height:1.6}
@@ -122,22 +122,41 @@
 .dshc-root .dshc-engine-preset small {display:block;line-height:1.5}
 .dshc-root .dshc-engine-chat small {display:block;line-height:1.6}
 .dshc-root .dshc-engine-chat small[data-invalid=true] {color:var(--dshc-st-danger-fg)}
-.dshc-root .dshc-engine-chat label {
+.dshc-root .dshc-engine-chat {
   display:grid;
-  grid-template-columns:6.6em minmax(0,1fr);
   gap:10px;
-  font-weight:500;
 }
-.dshc-root .dshc-engine-chat select {
-  box-sizing:border-box;
-  width:100%;
+.dshc-root .dshc-voice-modes {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px 16px;
   min-width:0;
-  min-height:42px;
-  font:inherit;
+  background:var(--lg-surface-3);
+  border:1px solid var(--lg-border);
+  border-radius:var(--dshc-r-lg);
+  box-shadow:var(--lg-specular);
+  padding:10px 14px;
+  font-size:.92rem;
+}
+.dshc-root .dshc-voice-modes strong {min-width:2em}
+.dshc-root .dshc-engine .dshc-voice-modes label {
+  display:flex;
+  gap:10px;
+  min-height:36px;
+  justify-content:space-between;
+  cursor:pointer;
+}
+.dshc-root .dshc-engine .dshc-voice-modes input[role=switch] {
+  box-sizing:border-box;
+  inline-size:2.75rem;
+  block-size:1.6rem;
+}
+.dshc-root .dshc-voice-modes label:has(:disabled) {cursor:default;color:var(--dshc-fg-2)}
+@container (max-width:50rem) {
+  .dshc-root .dshc-voice-modes {display:grid;grid-template-columns:minmax(0,1fr)}
 }
 @container (max-width:38rem) {
   .dshc-root .dshc-engine-routes {grid-template-columns:minmax(0,1fr)}
-}
-@container (max-width:17rem) {
-  .dshc-root .dshc-engine-chat label {grid-template-columns:minmax(0,1fr);gap:6px}
 }

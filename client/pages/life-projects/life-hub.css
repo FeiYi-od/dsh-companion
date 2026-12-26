@@ -447,7 +447,7 @@
 
 .dshc-root .dshc-creative-sandbox--script {
   block-size: 360px;
-  background: #0f172a;
+  background: var(--dshc-cn-950);
 }
 
 /* ── 分享记录时间轴流 ── */

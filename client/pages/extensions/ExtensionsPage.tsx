@@ -7,7 +7,7 @@ const entries=[
   {id:'creative',title:'自主创作',icon:'projects',description:'按日程写作、做工具和小游戏。可单独调整每次创作的用量，查看草稿和任务记录。'},
   {id:'map',title:'生活地图',icon:'worldview',description:'按人设和日程自动匹配地图，查看位置、回放路线或陪她互动。'},
   {id:'selfie',title:'自拍与穿搭',icon:'camera',description:'选择主参考图和补充细节，生成自拍、每日穿搭或动态配图。作品可以下载到自己的设备。'},
-  {id:'voice',title:'语音工作室',icon:'voice',description:'分句朗读、录音识别、个人声线与歌声混音。可单独开启 QQ 和微信主人私聊点歌。'},
+  {id:'voice',title:'语音工作室',icon:'voice',description:'听懂语音、主动用角色声线说话，或在 QQ 和微信私聊里现场唱歌。'},
 ] as const
 export function ExtensionsPage({state,notice,busy,send,open}:{
   state:ExtensionState|undefined;notice:string;busy:boolean
@@ -31,6 +31,10 @@ export function ExtensionsPage({state,notice,busy,send,open}:{
           <span className="dshc-atlas-tag" data-enabled={enabled}>{!value?'读取中':enabled?'已启用':value==='off'?'已停用':'未安装'}</span>
         </div>
         <p>{description}</p>
+        {id==='voice'?<div className="dshc-atlas-line">
+          <span className="dshc-atlas-tag">本地合成建议 8 GB 以上独显</span>
+          <small>多模型同时运行建议 12 GB 以上。仅做语音识别或使用局域网服务时，插件主机无需独显。</small>
+        </div>:null}
         <div className="dshc-atlas-line">
           {value==='absent'?<Button disabled={busy} onClick={()=>submit('install')}>安装</Button>:null}
           {value==='off'?<>

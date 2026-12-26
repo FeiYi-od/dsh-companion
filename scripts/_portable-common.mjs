@@ -6,7 +6,7 @@
  * 1. **Node 不在系统 PATH**：NAS 上 Node 在 `<DSH根>/node/bin/node`，
  *    `#!/usr/bin/env node` 会直接报 `env: 'node': No such file or directory`。
  *    → 脚本必须能被 `<DSH根>/node/bin/node scripts/xxx.mjs` 这样调用，并在提示里写清。
- * 2. **DSH 根含空格**：`/vol1/1000/DeepSeek Harness/`。
+ * 2. **DSH 根含空格**：`/opt/DeepSeek Harness/`。
  *    → 绝不拼命令行字符串，一律 `execFile(file, [args])`；文档里的命令全部加引号。
  * 3. **权限位全是 0、靠 ACL**：`stat -c '%a'` 返回 `0` 但实际可写。
  *    → **判可写只认"真写一个文件再删"**，永远不要信 mode bits。
@@ -16,7 +16,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 
 /** NAS 上实测的 DSH 根（含空格）。 */
-export const NAS_DSH_ROOT = '/vol1/1000/DeepSeek Harness'
+export const NAS_DSH_ROOT = '/opt/DeepSeek Harness'
 
 // 此模块也随包安装。开发期校验、便携安装和体检共用同一份公开文件清单。
 export const DEFAULT_PERSONA_PACK = 'persona/packs/whale-default'
@@ -60,8 +60,9 @@ export function modernPackage(version, since = 176) {
 
 // m182 起随包提供地点和熟人底图。安装与体检仍按旧版本各自的清单校验。
 export function packageFilesForVersion(version) {
-  return version === undefined || modernPackage(version, 182)
-    ? PACKAGE_FILES : PACKAGE_FILES.filter(name => name !== NEIGHBORHOOD_ART)
+  if (version === undefined) return PACKAGE_FILES
+  return PACKAGE_FILES.filter(name => (name !== NEIGHBORHOOD_ART || modernPackage(version, 182))
+    && (name !== 'AGENT_GUIDE.md' || modernPackage(version, 193)))
 }
 
 // 逐层检查。不存在的路径可在安装时新建，不能通过已有链接跳出目标目录。
@@ -124,7 +125,7 @@ export function activePersonaDirectory(personaRoot) {
 
 /**
  * 默认 DSH 根：
- * - Linux：`/vol1/1000/DeepSeek Harness`（NAS 实测路径，含空格）
+ * - Linux：`/opt/DeepSeek Harness`（NAS 示例路径，含空格）
  * - Windows：**不给默认**（开发机上没有这个路径，猜错会把数据写到磁盘根）
  */
 export function defaultDshRoot() {

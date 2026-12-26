@@ -8,6 +8,7 @@ import {
   resolveLeisureWeights,
 } from '../../src/core/life/generation-settings.ts'
 import { buildRotatingWeek } from '../../src/core/life/rotating-schedule.ts'
+import { computeChaptersPerSession, novelSessionPace } from '../../src/core/life/novel-pace.ts'
 import { synthesizeWeek } from '../../src/core/life/schedule-synth.ts'
 import { materialsFromDiscoveries } from '../../src/core/life/sharing/materials.ts'
 import type { Place, WorldActor, WorldModel } from '../../src/core/world/world-model.ts'
@@ -122,7 +123,11 @@ test('parseLifeScheduleSettings 兼容旧版 3 键并校验全部新频率项范
   // Reject out-of-range values
   const base = { rhythm: 'balanced', sensoryDetails: true, enableStudy: true, enableWorldEvents: true }
   assert.equal(parseLifeScheduleSettings({ ...base, novelChaptersPerSession: 0 }), undefined)
-  assert.equal(parseLifeScheduleSettings({ ...base, novelChaptersPerSession: 9 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, novelChaptersPerSession: 50 })?.novelChaptersPerSession, 50)
+  assert.equal(parseLifeScheduleSettings({ ...base, novelChaptersPerSession: 51 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, novelChaptersPerSession: 9.5 }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, novelReadingMode: 'fast' }), undefined)
+  assert.equal(parseLifeScheduleSettings({ ...base, novelReadingMode: 'auto', novelChaptersPerSession: 12 })?.novelReadingMode, 'auto')
   assert.equal(parseLifeScheduleSettings({ ...base, dailyLeisureSlots: 5 }), undefined)
   assert.equal(parseLifeScheduleSettings({ ...base, studyDaysPerWeek: 8 }), undefined)
   assert.equal(parseLifeScheduleSettings({ ...base, socialFrequency: 11 }), undefined)
@@ -168,6 +173,60 @@ test('buildRotatingWeek 按扩展权重生成小说/知乎/小黑盒/B站时段�
       .map((b) => b.activityKind),
   )
   assert.ok(platformKinds.size >= 3, `期望覆盖至少 3 种休闲/冲浪/看小说活动，实际: ${[...platformKinds].join(',')}`)
+})
+
+test('小说速度保留旧配置，切回自动忽略旧章数，显式单次覆盖优先', () => {
+  const week = [{ activityKind: 'novel-reading' }, { activityKind: 'rest' }, { activityKind: 'novel-reading' }]
+  const old = { novelChaptersPerSession: 3 }
+  const auto = { ...old, novelReadingMode: 'auto' as const }
+  assert.deepEqual(novelSessionPace({}, week), { chaptersPerSession: undefined, sessionsPerWeek: 2 })
+  assert.equal(novelSessionPace(old, week).chaptersPerSession, 3)
+  assert.equal(novelSessionPace(auto, week).chaptersPerSession, undefined)
+  assert.equal(novelSessionPace(auto, week, 18).chaptersPerSession, 18)
+  assert.equal(novelSessionPace({ novelReadingMode: 'manual' }, week).chaptersPerSession, 3)
+  assert.equal(computeChaptersPerSession(1200), 40)
+  assert.equal(computeChaptersPerSession(1800), 60)
+  assert.equal(computeChaptersPerSession(1200, 18, 2), 18)
+})
+
+test('模拟五周真实排程，平台轮换只留一个休闲块时长篇也可约一月读完，关闭和零权重仍生效', () => {
+  const total = 1600
+  for (const slots of [1, 3]) {
+    const generation = {
+      rhythm: 'balanced' as const, sensoryDetails: true, rotateBrowsePlatforms: true, allowPublicBrowsing: true,
+      enableNovelReading: true, novelReadingMode: 'auto' as const, novelChaptersPerSession: 3,
+      dailyLeisureSlots: slots, enableBilibiliBrowsing: true, enableDouyinBrowsing: true, enableZhihuBrowsing: true,
+      enableXiaoheiheBrowsing: true, enableTiebaBrowsing: true,
+    }
+    const options = {
+      model: syntheticWorld(), character: syntheticCharacter(), offset: '+08:00', offsetMinutes: 480, scheduleStudy: true,
+      leisureWeights: EXTENDED_LEISURE_DEFAULTS, generation, connectedBrowsePlatforms: [], date: '2026-12-07',
+    }
+    const start = Date.parse(options.date)
+    let read = 0
+    let elapsed = 0
+    for (let i = 0; i < 5 && read < total; i++) {
+      const date = new Date(start + i * 7 * 86_400_000).toISOString().slice(0, 10)
+      const week = buildRotatingWeek({ ...options, date })!
+      const plan = novelSessionPace(generation, week.blocks)
+      const sessions = week.blocks.filter(b => b.activityKind === 'novel-reading')
+      assert.ok(sessions.length > 0)
+      for (const session of sessions) {
+        assert.match(session.expectedOutput, /自动/u)
+        assert.doesNotMatch(session.description ?? '', /3 集|3 章/u)
+        read += computeChaptersPerSession(total, plan.chaptersPerSession, plan.sessionsPerWeek)
+        elapsed = (Date.parse(session.dateIso) - start) / 86_400_000 + 1
+        if (read >= total) break
+      }
+    }
+    assert.ok(read >= total && elapsed >= 22 && elapsed <= 35, `实际用时 ${elapsed} 天，已读 ${read} 章`)
+    for (const disabled of [
+      { generation: { ...generation, enableNovelReading: false } },
+      { leisureWeights: { ...EXTENDED_LEISURE_DEFAULTS, novel: 0 } },
+    ]) {
+      assert.equal(buildRotatingWeek({ ...options, ...disabled })?.blocks.some(b => b.activityKind === 'novel-reading'), false)
+    }
+  }
 })
 
 test('synthesizeWeek 支持 socialFrequency 调节与 openLoops 人设语义对应', () => {

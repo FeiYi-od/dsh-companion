@@ -1,3 +1,5 @@
+import {builtinScores,scoreSeconds} from '../../src/contracts/singing-score.ts'
+const shortScores=builtinScores.map(s=>({title:s.title,builtin:true,seconds:Math.round(scoreSeconds(s)*10)/10}))
 import {test,type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs'
@@ -93,7 +95,7 @@ test('标准 PCM 严格检查头部、采样点、静音与实际时长，按十
 test('模型版本和曲库版本分别校验，过期请求不能播放、覆盖或删除现有曲目',async t=>{
   const {studio,state,apply,lab,configure}=setup(t)
   const initial=await apply('view')
-  assert.deepEqual(initial,{status:'library',version:initial.version,songs:[],channels:off})
+  assert.deepEqual(initial,{status:'library',version:initial.version,songs:[],channels:off,scores:shortScores,singing:off})
   rejected(await studio.lab({op:'view'}),/刷新语音模型/)
   rejected(await lab('save-song',undefined,song),/曲库已更新/)
   const saved=await apply('save-song',initial,song)
@@ -121,17 +123,17 @@ test('角色与世界独立保存同名歌，切换后旧授权、样本和待�
   a=await apply('channels',a,both)
   a=await apply('save-sample',a,sample)
   a=await apply('sample-switch',a,{enabled:true})
-  const current=studio.song('qq',song.title)
+  const current=studio.archive('qq',song.title)
   assert.ok(current&&current!=='missing'&&current.current())
   assert.ok(library.reference(state.profile))
   for(const next of ['角色乙/世界一','角色甲/世界二']){
     state.who=next
     assert.equal(current.current(),false)
     assert.equal(current.load(),undefined)
-    assert.equal(studio.song('qq',song.title),undefined)
+    assert.equal(studio.archive('qq',song.title),undefined)
     assert.equal(library.reference(state.profile),undefined)
     const other=await apply('view')
-    assert.deepEqual(other,{status:'library',version:other.version,songs:[],channels:off})
+    assert.deepEqual(other,{status:'library',version:other.version,songs:[],channels:off,scores:shortScores,singing:off})
     rejected(await lab('play-song',a,{idSong:current.id}),/曲库已更新/)
     rejected(await lab('play-song',other,{idSong:current.id}),/曲目已不存在/)
     const b=await apply('save-song',other,{...song,audio:encoded(2)})
@@ -182,16 +184,16 @@ test('曲名去空白、全半角及大小写归一后不得重复，20 首满�
   assert.equal(files('.wav').length,20)
 })
 
-test('点歌按渠道独立授权，试听不撤销点歌，删曲释放文件并在清空后关闭两端',async t=>{
+test('旧录音按渠道隔离，试听不撤销旧授权，删曲释放文件并在清空后关闭两端',async t=>{
   const {studio,state,library,lab,apply,files}=setup(t)
   let v=await apply('save-song',await apply('view'),{...song,title:'歌 Ａ'})
   v=await apply('save-song',v,song)
   const idSong=v.songs[0]!.id
-  assert.equal(studio.song('qq','歌a'),undefined)
+  assert.equal(studio.archive('qq','歌a'),undefined)
   v=await apply('channels',v,qq)
-  assert.equal(studio.song('wechat','歌a'),undefined)
-  assert.equal(studio.song('qq','未知'),'missing')
-  const active=studio.song('qq','歌a')
+  assert.equal(studio.archive('wechat','歌a'),undefined)
+  assert.equal(studio.archive('qq','未知'),'missing')
+  const active=studio.archive('qq','歌a')
   assert.ok(active&&active!=='missing')
   assert.equal(active.id,idSong)
   assert.deepEqual(active.load(),wave(1))
@@ -201,8 +203,8 @@ test('点歌按渠道独立授权，试听不撤销点歌，删曲释放文件�
   v=await apply('channels',v,{qq:false,wechat:true})
   assert.ok(active.epoch.aborted)
   assert.equal(active.load(),undefined)
-  assert.equal(studio.song('qq','歌a'),undefined)
-  const wx=studio.song('wechat','歌a')
+  assert.equal(studio.archive('qq','歌a'),undefined)
+  const wx=studio.archive('wechat','歌a')
   assert.ok(wx&&wx!=='missing'&&wx.current())
   v=await apply('channels',v,both)
   const separate=library.lookup('qq','歌a',state.profile,new AbortController().signal)
@@ -210,7 +212,7 @@ test('点歌按渠道独立授权，试听不撤销点歌，删曲释放文件�
   v=await apply('remove-song',v,{idSong})
   assert.equal(separate.current(),false)
   assert.equal(separate.load(),undefined)
-  assert.equal(studio.song('qq','歌a'),'missing')
+  assert.equal(studio.archive('qq','歌a'),'missing')
   assert.deepEqual(v.channels,both)
   assert.equal(files('.wav').length,1)
   assert.equal(files(idSong+'.wav').length,0)
@@ -218,7 +220,7 @@ test('点歌按渠道独立授权，试听不撤销点歌，删曲释放文件�
   assert.deepEqual(v.channels,off)
   assert.deepEqual(v.songs,[])
   assert.deepEqual(files('.wav'),[])
-  assert.equal(studio.song('wechat',song.title),undefined)
+  assert.equal(studio.archive('wechat',song.title),undefined)
 })
 
 test('声线样本默认关闭，只对已授权的本地配置生效，替换与移除会清理旧音频',async t=>{
@@ -226,7 +228,7 @@ test('声线样本默认关闭，只对已授权的本地配置生效，替换�
   const {library,state,lab,apply,files,configure}=setup(t,async()=>caps(clone))
   const reference=()=>library.reference(state.profile)
   let v=await apply('save-sample',await apply('view'),sample)
-  assert.deepEqual(v,{status:'library',version:v.version,channels:off,songs:[],sample:{seconds:3,enabled:false}})
+  assert.deepEqual(v,{status:'library',version:v.version,channels:off,songs:[],scores:shortScores,singing:off,sample:{seconds:3,enabled:false}})
   assert.equal(reference(),undefined)
   rejected(await lab('sample-switch',v,{enabled:true}),/启用本地声线服务/)
   rejected(library.manage({op:'sample-switch',library:v.version,enabled:true},state.profile),/本地合成模型和音色/)
@@ -292,7 +294,7 @@ test('检测失败可重试，启用前复核音频，删除样本不影响已�
   const removed=await apply('remove-sample',shared)
   assert.deepEqual(removed.channels,qq)
   assert.deepEqual(removed.songs,saved.songs)
-  const result=studio.song('qq',song.title)
+  const result=studio.archive('qq',song.title)
   assert.ok(result&&result!=='missing')
   assert.deepEqual(result.load(),wave(1))
   studio.stop('voice')
@@ -351,7 +353,7 @@ test('损坏的音频不能试听，异常索引不会被覆盖或向面板泄�
       rejected(reply,/操作未完成/)
       assert.doesNotMatch(JSON.stringify(reply),/不应回显|m176-voice-library|index\.json|Invalid library/)
     }
-    assert.equal(studio.song('qq',song.title),undefined)
+    assert.equal(studio.archive('qq',song.title),undefined)
     assert.equal(files('.wav').length,1)
     assert.equal(readFileSync(index,'utf8'),malformed)
   }

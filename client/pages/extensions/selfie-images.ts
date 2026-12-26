@@ -12,7 +12,7 @@ async function rasterType(file: Blob) {
   throw new Error('请选择 JPEG、PNG 或 WebP 格式的参考图。')
 }
 
-async function compress(file: Blob, limit: number, signal: AbortSignal): Promise<Blob> {
+export async function compressReference(file: Blob, limit: number, signal: AbortSignal): Promise<Blob> {
   const type = await rasterType(file)
   signal.throwIfAborted()
   const image = new Image()
@@ -62,7 +62,7 @@ export async function prepareReferences(files: readonly File[], previous: readon
   const prepared: Blob[] = []
   for (const file of files) {
     signal.throwIfAborted()
-    const jpeg = await compress(file, Math.min(maxReferenceBytes, remaining), signal)
+    const jpeg = await compressReference(file, Math.min(maxReferenceBytes, remaining), signal)
     remaining -= jpeg.size
     prepared.push(jpeg)
   }

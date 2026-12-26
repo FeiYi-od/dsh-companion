@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { bilibiliPage } from '../../core/media/bilibili-video.ts'
+import { bilibiliPage, extractBvids } from '../../core/media/bilibili-video.ts'
+import { douyinVideoTarget } from './douyin-video.ts'
 import { isIP } from 'node:net'
 import type { DatabaseSync } from 'node:sqlite'
 import { hostname, publicAddress, targetUrl } from './public-web.ts'
@@ -41,6 +42,20 @@ export interface WatchQueueStats {
   readonly watching: number
   readonly watched: number
   readonly failed: number
+}
+
+/** Match the actual player key (queue URLs may omit the slash or carry tracking parameters). */
+export function videoPlaybackUrl(item:Pick<WatchQueueItem,'url'|'platform'>):string{
+  if(item.platform==='douyin')return douyinVideoTarget(item.url)??item.url
+  const bvid=item.platform==='bilibili' && extractBvids(item.url)[0]
+  const page=bilibiliPage(item.url)
+  return bvid?'https://www.bilibili.com/video/'+bvid+'/'+(page>1?'?p='+page:''):item.url
+}
+
+/** An automatically queued successor is already the next episode. Never skip a gap on "续看". */
+export function resumeCurrentEpisode(item:WatchQueueItem,query:string){
+  return !(item.status==='watched' && item.summary?.startsWith('【全程分段分析')) &&
+    (/(?:续看|接着看|继续看)$/u.test(query.trim()) || !!item.senderNote?.startsWith('续看 · '))
 }
 
 export interface EnqueueInput {
@@ -230,6 +245,7 @@ export function extractSharedLinks(rawText: string): readonly ExtractedSharedLin
 }
 
 const TABLE = 'companion_watch_queue'
+const RESUMING = '上次播放中断，已安排一次断点恢复'
 const ACTIVE_STATUSES = "('queued', 'scheduled', 'watching')"
 const STATUS_ORDER = "CASE status WHEN 'watching' THEN 0 WHEN 'scheduled' THEN 1 WHEN 'queued' THEN 2 " +
   "WHEN 'watched' THEN 3 ELSE 4 END"
@@ -355,11 +371,16 @@ export function createSharedLinkInbox(db: DatabaseSync) {
   }
 
   return {
-    /** Only at service startup. An interrupted browser session cannot be resumed. */
-    recoverInterruptedDouyin(): void {
-      db.prepare(`UPDATE ${TABLE} SET status = 'failed', error_reason = ?, updated_at = ?
-        WHERE platform IN ('douyin','bilibili') AND status = 'watching'`)
-        .run('上次视频分析中断，可重新分析', iso(Date.now()))
+    /** Only at service startup. Resume a matching checkpoint once, never replay old failures. */
+    recoverInterruptedDouyin(canResume?:(item:WatchQueueItem)=>boolean): void {
+      const rows=db.prepare(`SELECT * FROM ${TABLE} WHERE platform IN ('douyin','bilibili') AND status='watching'`).all()
+      const update=db.prepare(`UPDATE ${TABLE} SET status=?, error_reason=?, updated_at=?
+        WHERE queue_id=? AND status='watching'`)
+      for(const row of rows){
+        const item=rowToItem(row)
+        const retry=!item.errorReason && canResume?.(item)
+        update.run(retry?'queued':'failed',retry?RESUMING:'上次视频分析中断，可手动续看',iso(Date.now()),item.queueId)
+      }
     },
 
     /** Queue every link carried by the message; returns the first (de-duplicated) item. */
@@ -389,6 +410,12 @@ export function createSharedLinkInbox(db: DatabaseSync) {
 
     get,
     activeOf,
+
+    latestVideo(identity:string,canonicalKey:string):WatchQueueItem|undefined{
+      const row=db.prepare(`SELECT * FROM ${TABLE} WHERE identity=? AND canonical_key=? AND platform IN ('douyin','bilibili')
+        ORDER BY status IN ${ACTIVE_STATUSES} DESC, created_at DESC, rowid DESC LIMIT 1`).get(identity,canonicalKey)
+      return row && rowToItem(row)
+    },
 
     recentVideos(identity:string,platform:SharedLinkPlatform):readonly WatchQueueItem[]{
       const rows=db.prepare('SELECT * FROM companion_watch_queue WHERE identity=? AND platform=? ORDER BY created_at DESC LIMIT 100')
@@ -451,9 +478,10 @@ export function createSharedLinkInbox(db: DatabaseSync) {
     },
 
     markWatching(queueId: string): WatchQueueItem | undefined {
-      db.prepare(`UPDATE ${TABLE} SET status = 'watching', error_reason = NULL, updated_at = ? WHERE queue_id = ?`)
-        .run(iso(Date.now()), queueId)
-      return get(queueId)
+      const result=db.prepare(`UPDATE OR IGNORE ${TABLE} SET status = 'watching',
+        error_reason = CASE WHEN error_reason=? THEN error_reason ELSE NULL END, updated_at = ?
+        WHERE queue_id = ? AND status <> 'watching'`).run(RESUMING,iso(Date.now()),queueId)
+      return result.changes ? get(queueId) : undefined
     },
 
     markWatched(queueId: string, input: MarkWatchedInput = {}): WatchQueueItem | undefined {

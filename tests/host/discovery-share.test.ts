@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createFixturePersona } from './synthetic-persona.ts'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -16,6 +15,7 @@ import { DEFAULT_POLICY, ProactiveQueue } from '../../src/core/proactive/index.t
 import { discoveryShareCandidate, mentionsDiscovery } from '../../src/host/dsh/discovery-share.ts'
 import { createPlatformSessionMap } from '../../src/core/turn/platform-session-map.ts'
 import { createScheduledBrowseRuns } from '../../src/host/dsh/scheduled-browse-runs.ts'
+import { createModelRouteStore, CUSTOM_PROVIDER } from '../../src/host/dsh/model-routing.ts'
 import { composeCompanion } from '../../src/index.ts'
 
 const dateKey = '2026-12-06'
@@ -25,9 +25,9 @@ const news = { url: 'https://www.chinanews.com.cn/gn/2026/12-06/1.shtml', title:
   summary: '微生物利用硫化物提供能量，研究员记录了连续数月的地形与温度变化。', source: '中国新闻网' }
 
 test('discovery candidates carry real source material and deduplicate across tracking links and restarts', () => {
-  assert.equal(DEFAULT_POLICY.perContactDailyBudget, undefined)
-  assert.equal(DEFAULT_POLICY.globalDailyBudget, undefined)
-  assert.equal(DEFAULT_POLICY.cooldownMinutes, 45)
+  assert.equal(DEFAULT_POLICY.perContactDailyBudget, 2)
+  assert.equal(DEFAULT_POLICY.globalDailyBudget, 2)
+  assert.equal(DEFAULT_POLICY.cooldownMinutes, 240)
   const atIso = new Date(nowMs - 60_000).toISOString()
   const record = { ...news, dateKey, atIso }
   const candidate = discoveryShareCandidate(record, target, nowMs)
@@ -55,10 +55,8 @@ test('reply matching recognizes a distinctive topic in a shorter paraphrase', ()
   assert.equal(mentionsDiscovery('Those Webb telescope mirrors use a gold coating.', 'Why Webb telescope mirrors use gold'), true)
 })
 
-test('proactive tick prioritizes a saved same-day news discovery and delivers its real material once', async (t) => {
+test('proactive tick requires owner evidence before delivering a same-day news discovery once', async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'dsh-discovery-tick-'))
-  const personaDir = join(dataDir, 'persona')
-  createFixturePersona(personaDir)
   const priorOwner = process.env['DSH_COMPANION_OWNER_UIN']
   process.env['DSH_COMPANION_OWNER_UIN'] = '123456'
   t.after(() => {
@@ -71,28 +69,46 @@ test('proactive tick prioritizes a saved same-day news discovery and delivers it
   new ToolRuntime(ctx, { mode: 'native' })
   new AgentRegistry(ctx)
   let clock = nowMs
+  const sent: string[] = []
+  createModelRouteStore(dataDir).write({ proactive: { provider: CUSTOM_PROVIDER, model: 'fixture', baseUrl: 'http://127.0.0.1:18080' } })
+  t.mock.method(globalThis, 'fetch', async (url: unknown, q?: RequestInit) => {
+    if (!String(url).startsWith('http://127.0.0.1:18080/') || !String(q?.body).includes(news.title)) throw Error('isolated test')
+    return Response.json({ choices: [{ message: { content: '深海里的微生物连硫化物都能当饭吃，真有点神奇。' }, finish_reason: 'stop' }] })
+  })
   const runtime = await composeCompanion(ctx, {
-    dataDir, personaDir, now: () => clock, nowIso: new Date(clock).toISOString(), timezoneOffset: '+08:00',
+    dataDir, now: () => clock, nowIso: new Date(clock).toISOString(), utcOffsetMinutes: 480,
+    sendOutbound: async intent => {
+      sent.push(intent.intentKey)
+      return { action: 'send_msg', kind: 'ok', httpStatus: 200, status: 'ok', retcode: 0, elapsedMs: 0, echo: null, dataPresent: true }
+    },
     browseNews: async () => [], browseZhihu: async () => [], browseXiaoheihe: async () => [], browseStudy: async () => [],
   })
   try {
-    const persona = JSON.parse(readFileSync(join(personaDir, 'character.json'), 'utf8'))
-    const identity = JSON.stringify({ personaId: persona.characterId, worldId: persona.worldId })
+    const identity = JSON.stringify(runtime.identityIds())
     const db = new DatabaseSync(join(dataDir, 'companion.db'))
     try {
       const runs = createScheduledBrowseRuns(db, 'news', async () => [news])
       await runs.run({ identity, dateKey, blockId: 'test-news', nowMs: clock - 60_000, topics: [] })
+      const input = db.prepare("insert into companion_owner_continuity(identity,channel,role,text,at_ms) values (?,'qq',?,?,?)")
+      input.run(identity, '你', '我喜欢深海热液口', clock - 3600000)
+      assert.deepEqual(runtime.proactiveTick({ dryRun: true }).deliveries, [])
+      input.run(identity, '主人', '我喜欢深海热液口', clock - 3600000)
     } finally {
       db.close()
     }
 
+    assert.equal(runtime.proactiveTick({ dryRun: true }).deliveries.length, 1)
+    assert.deepEqual(runtime.outboxEntries(), [])
     const first = runtime.proactiveTick({ nowMs: clock })
     assert.match(first.deliveries[0]?.discoveryText ?? '', /深海热液口.*硫化物/u, first.skippedReason)
+    assert.equal(first.deliveries[0]?.reason, '匹配主人明确兴趣')
     assert.deepEqual(runtime.proactiveTick({ nowMs: clock }).deliveries, [])
     await setImmediate()
     clock += 46 * 60_000
     const second = runtime.proactiveTick({ nowMs: clock })
-    assert.ok(second.deliveries.every(({ dedupeKey }) => dedupeKey !== first.deliveries[0]?.dedupeKey))
+    assert.deepEqual(second.deliveries, [])
+    assert.deepEqual(sent, [first.deliveries[0]?.intentKey])
+    assert.equal(runtime.outboxEntries()[0]?.state, 'acked')
     await setImmediate()
   } finally {
     runtime.dispose()
@@ -101,8 +117,6 @@ test('proactive tick prioritizes a saved same-day news discovery and delivers it
 
 test('the host holds during an owner turn and retires a discovery after the reply mentions it', async (t) => {
   const dataDir = mkdtempSync(join(tmpdir(), 'dsh-discovery-chat-'))
-  const personaDir = join(dataDir, 'persona')
-  createFixturePersona(personaDir)
   const ctx = new Context()
   new SystemPrompt(ctx, {})
   new ToolRuntime(ctx, { mode: 'native' })
@@ -112,7 +126,7 @@ test('the host holds during an owner turn and retires a discovery after the repl
   let clock = nowMs
   const sent: string[] = []
   const runtime = await composeCompanion(ctx, {
-    dataDir, personaDir, ownerUin: owner, now: () => clock, nowIso: new Date(clock).toISOString(), timezoneOffset: '+08:00',
+    dataDir, ownerUin: owner, now: () => clock, nowIso: new Date(clock).toISOString(), timezoneOffset: '+08:00',
     browseNews: async () => [], browseZhihu: async () => [], browseXiaoheihe: async () => [], browseStudy: async () => [],
     platformReplySleep: async () => {},
     sendOutbound: async (intent) => {
@@ -122,13 +136,14 @@ test('the host holds during an owner turn and retires a discovery after the repl
     },
   })
   t.after(() => { runtime.dispose(); rmSync(dataDir, { recursive: true, force: true }) })
-  const persona = JSON.parse(readFileSync(join(personaDir, 'character.json'), 'utf8'))
-  const identity = JSON.stringify({ personaId: persona.characterId, worldId: persona.worldId })
+  const identity = JSON.stringify(runtime.identityIds())
   const db = new DatabaseSync(runtime.dbPath)
   let id: string
   try {
     await createScheduledBrowseRuns(db, 'news', async () => [news])
       .run({ identity, dateKey, blockId: 'chat-news', nowMs: clock - 60_000, topics: [] })
+    db.prepare("insert into companion_owner_continuity(identity,channel,role,text,at_ms) values (?,'qq','主人','我喜欢深海热液口',?)")
+      .run(identity, clock - 3600000)
     const mapped = createPlatformSessionMap(db).ensure({
       conversation, platform: 'qq-snowluma', endpointId: 'snowluma', kind: 'private',
     })
@@ -187,7 +202,7 @@ test('discoveryShareCandidate supports fromOwnerLink, ownerNote, keyPoints, and 
     fromOwnerLink: true,
     ownerNote: '你前两天不是说想试试低浓度的麦淀粉浆糊吗，帮我看看这篇靠不靠谱',
     keyPoints: ['浓度过高干燥后会拉扯脆弱纸张', '陈年纸张需先测酸碱度再定浆糊配比'],
-    relatedKnowledge: ['河畔小城博物馆修补原则：最小干预，可逆为先'],
+    relatedKnowledge: ['水乡市博物馆修补原则：最小干预，可逆为先'],
   }, target, nowMs)
 
   assert.ok(candidate)

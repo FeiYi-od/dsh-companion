@@ -6,7 +6,7 @@ import {prepareVoiceInput} from './voice-format.ts'
 
 type Channel='qq'|'wechat'
 type Song={
-  id:string;scope:string;epoch:AbortSignal;current:()=>boolean;load:()=>Buffer|undefined
+  id:string;scope:string;epoch:AbortSignal;current:()=>boolean;render:(signal:AbortSignal)=>Promise<Buffer|undefined>
 }
 type Plan={voice:VoicePacket['plan'];song:Song;valid:()=>boolean}
 type Result='sent'|'failed'|'uncertain'|'cancelled'|'skip'
@@ -36,7 +36,7 @@ export function songRequest(text:string):string|undefined{
     const title=name.slice(1,-1).trim()
     return validTitle(title)?title:undefined
   }
-  if(request[1]&&validTitle(name)&&plainTitle(name))return name
+  if((request[1]||/^(?:请你?|麻烦你?|你)?(?:能不能|可不可以|可以|能)?(?:给我|为我)唱/u.test(text.trim()))&&validTitle(name)&&plainTitle(name))return name
 }
 
 export function createChatSong(opts:{
@@ -89,12 +89,13 @@ export function createChatSong(opts:{
     if(!valid())return 'cancelled'
     let audio:Buffer|undefined
     try{
-      const bytes=song.load()
-      // 只检查曲库 WAV，不让其他格式进入语音解码流程。
+      voice.trace('voice','正在用当前声线按谱演唱')
+      const bytes=await song.render(stop)
+      if(!valid())return 'cancelled'
       if(bytes?.toString('latin1',0,4)==='RIFF')audio=(await prepareVoiceInput(bytes,stop))?.audio
-    }catch{/* 曲目可能在读取前已被移除。 */}
+    }catch{/* 声线服务中断或乐谱失效。 */}
     if(!valid())return 'cancelled'
-    if(!audio){voice.trace('voice','未取得有效的歌曲片段，未发送');return 'failed'}
+    if(!audio){voice.trace('voice','现场演唱未完成，未发送');return 'failed'}
     const packet:VoicePacket={audio,mime:'audio/wav',signal:stop,plan:voice}
     const result=await dispatchVoice(packet,()=>send(packet))
     return result==='fallback'?'failed':result

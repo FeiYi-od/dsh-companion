@@ -811,7 +811,7 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
                     disabled={saving}
                     spellCheck={false}
                     autoComplete="off"
-                    placeholder="例如 D:\\陪伴空间\\downloads"
+                    placeholder="例如 D:\\Companion\\downloads"
                   />
                 )}
               </Field>
@@ -825,7 +825,7 @@ export function FileStoragePage({ transport = DEFAULT_HTTP_TRANSPORT }: FileStor
                     disabled={saving}
                     spellCheck={false}
                     autoComplete="off"
-                    placeholder="例如 D:\\陪伴空间\\workspace"
+                    placeholder="例如 D:\\Companion\\workspace"
                   />
                 )}
               </Field>

@@ -85,6 +85,8 @@ export interface TickInput {
   readonly muted?: boolean
   readonly chatForTarget?: (candidate: ProactiveCandidate) => Pick<ProactiveGate, 'chatActive' | 'minutesSinceLastChat' | 'lastChatLocalMinute'>
   readonly maxDeliveries?: number
+  /** Evaluate both new and held material against current verified interests before sorting. */
+  readonly review?: (candidate: QueuedCandidate) => { reason: string; score?: number }
 }
 
 /**
@@ -153,7 +155,7 @@ export class ProactiveQueue {
     this.pending.set(candidate.intentKey, {
       ...candidate,
       queuedAtMs: nowMs,
-      expiresAtMs: candidate.expiresAtMs ?? nowMs + Math.max(1, ttlMinutes) * 60_000,
+      expiresAtMs: candidate.expiresAtMs ?? Math.min(nowMs, candidate.createdAtMs) + Math.max(1, ttlMinutes) * 60_000,
     })
     return { ok: true, value: { queued: true, reason: '已入队' } }
   }
@@ -183,9 +185,17 @@ export class ProactiveQueue {
       })
     }
 
-    // 稳定顺序：先到先出，避免"重要的插队"造成饥饿
+    const reviewed = new Map<string, { reason: string; score?: number }>()
+    if (input.review) for (const candidate of this.pending.values()) {
+      const result = input.review(candidate)
+      if (result.score === undefined) {
+        dropped.push({ intentKey: candidate.intentKey, reason: result.reason })
+        this.pending.delete(candidate.intentKey)
+      } else reviewed.set(candidate.intentKey, result)
+    }
     const score = (candidate: ProactiveCandidate) =>
-      scoreProactiveCandidate(candidate, this.sharedToday(contactKeyOf(candidate), input.dayKey), this.config.minScore).score
+      reviewed.get(candidate.intentKey)?.score ??
+        scoreProactiveCandidate(candidate, this.sharedToday(contactKeyOf(candidate), input.dayKey), this.config.minScore).score
     const ordered = [...this.pending.values()].sort((a, b) =>
       (input.maxDeliveries === undefined ? 0 : score(b) - score(a)) || a.queuedAtMs - b.queuedAtMs)
     for (const candidate of ordered) {
@@ -202,8 +212,9 @@ export class ProactiveQueue {
           ? {}
           : { minutesSinceLastShare: (input.nowMs - this.lastShareAtMs) / 60_000 }),
         budgetUsed: {
-          perContact: this.perContactCount.get(contactKey) ?? 0,
-          global: this.globalCount,
+          perContact: (this.perContactCount.get(contactKey) ?? 0) +
+            deliveries.filter(item => (item.contactId ?? item.conversationId) === contactKey).length,
+          global: this.globalCount + deliveries.length,
         },
         muted: this.muted || input.muted === true,
         evaluatedAt: new Date(input.nowMs).toISOString(),
@@ -218,7 +229,7 @@ export class ProactiveQueue {
       )
 
       if (decision.decision === 'deliver') {
-        if (deliveries.length >= (input.maxDeliveries ?? Infinity)) continue
+        if (deliveries.length >= (input.maxDeliveries ?? Infinity) || (deliveries.length && this.config.cooldownMinutes > 0)) continue
         this.pending.delete(candidate.intentKey)
         deliveries.push({
           intentKey: candidate.intentKey,
@@ -230,7 +241,7 @@ export class ProactiveQueue {
           ...(candidate.shareMeta === undefined ? {} : { shareMeta: candidate.shareMeta }),
           ...(candidate.materialText === undefined ? {} : { materialText: candidate.materialText }),
           dedupeKey: candidate.dedupeKey,
-          reason: decision.reason,
+          reason: reviewed.get(candidate.intentKey)?.reason ?? decision.reason,
         })
         continue
       }
@@ -259,12 +270,13 @@ export class ProactiveQueue {
     dayKey?: string,
     contactKey?: string,
   ): void {
+    if (this.deliveredIntentKeys.has(intentKey)) return
     this.deliveredIntentKeys.add(intentKey)
     if (state === 'failed') return
     // 记下投递发生在哪个世界本地日：否则第一次 tick 的"跨日重置"会把刚花的预算抹掉
     if (dayKey !== undefined) this.beginDay(dayKey)
     this.deliveredDedupeKeys.add(dedupeKey)
-    this.lastShareAtMs = atMs
+    this.lastShareAtMs = Math.max(this.lastShareAtMs ?? atMs, atMs)
     const contactKeyFromIntent = contactKey ?? intentKey.split(':')[1] ?? 'unknown'
     this.perContactCount.set(contactKeyFromIntent, (this.perContactCount.get(contactKeyFromIntent) ?? 0) + 1)
     this.globalCount += 1
@@ -277,7 +289,7 @@ export class ProactiveQueue {
     this.lastShareAtMs = atMs
   }
 
-  markSharedInChat(contactKey: string, dedupeKeys: readonly string[], atMs: number, dayKey: string): boolean {
+  markSharedInChat(_contactKey: string, dedupeKeys: readonly string[], _atMs: number, dayKey: string): boolean {
     const fresh = dedupeKeys.filter((key) => !this.deliveredDedupeKeys.has(key))
     if (fresh.length === 0) return false
     this.beginDay(dayKey)
@@ -285,7 +297,7 @@ export class ProactiveQueue {
     for (const [intentKey, pending] of this.pending) {
       if (this.deliveredDedupeKeys.has(pending.dedupeKey)) this.pending.delete(intentKey)
     }
-    this.recordExternalShare(contactKey, atMs)
+    // A normal answer retires the material without consuming a standalone share.
     return true
   }
 

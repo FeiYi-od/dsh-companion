@@ -57,34 +57,9 @@ RUNTIME = MAPS | RESIDENT | EMOTES | {
     'scripts/dsh-models.zip', 'scripts/web-art-desktop.zip', 'scripts/voice-lab.zip',
 }
 MODERN = REQUIRED | DEPLOY | WHALE | RUNTIME
-PUBLIC_M185 = frozenset({
-    'LICENSE',
-    'README.md',
-    'THIRD_PARTY_NOTICES.md',
-    'assets/maps/desktop.webp',
-    'assets/maps/neighborhood.webp',
-    'assets/maps/nook.webp',
-    'cordis.patch.yml',
-    'lib/chat-pdf-worker.js',
-    'lib/client.js',
-    'lib/index.js',
-    'lib/silk-codec.mjs',
-    'lib/silk.wasm',
-    'licenses/silk-wasm.txt',
-    'licenses/unpdf-and-pdfjs.txt',
-    'package.json',
-    'persona/packs/whale-default/character.json',
-    'persona/packs/whale-default/creative-plan.json',
-    'persona/packs/whale-default/manifest.json',
-    'persona/packs/whale-default/materials/start.md',
-    'persona/packs/whale-default/relationships.json',
-    'persona/packs/whale-default/week-schedule.json',
-    'persona/packs/whale-default/worldbook.json',
-    'scripts/dsh-models.zip',
-    'scripts/voice-lab.zip',
-    'scripts/web-art-desktop.zip',
-})
-STAGED = RUNTIME | WHALE | frozenset(LIB)
+GUIDE = 'AGENT_GUIDE.md'
+STAGED = RUNTIME | WHALE | frozenset(LIB) | {GUIDE}
+PORTRAITS = ('classic.jpg', 'profile.jpg', 'mature.png')
 
 
 def require(ok):
@@ -155,6 +130,8 @@ def verified_files(folder, ticket, release):
     modern = version(target) >= version('0.1.0-m176')
     if modern:
         allowed = MODERN if version(target) >= version('0.1.0-m182') else MODERN - {NEIGHBORHOOD}
+        if version(target) >= version('0.1.0-m193'):
+            allowed = allowed | {GUIDE}
     else:
         allowed = REQUIRED | DISTRIBUTION | maps | RESIDENT
     with tarfile.open(fileobj=io.BytesIO(blob), mode='r:gz') as tar:
@@ -166,10 +143,8 @@ def verified_files(folder, ticket, release):
             contents[key] = tar.extractfile(member).read()
     members = set(contents)
     if modern:
-        public = target == '0.1.0-m185' and members == PUBLIC_M185
-        require((public or members == allowed) and all(contents.values()))
-        if not public:
-            verify_emotes(contents)
+        require(members == allowed and all(contents.values()))
+        verify_emotes(contents)
     else:
         require(REQUIRED <= members)
         require(members.isdisjoint(DISTRIBUTION) or DISTRIBUTION <= members)
@@ -210,6 +185,34 @@ def stage_assets(stage, names, contents):
         os.replace(temp.name, path)
 
 
+def portrait_inventory(home, migrate=False):
+    """Preserve private files apart from the replaceable package. Never overwrite a newer file."""
+    data = home / 'data'
+    dest = data / 'identity'
+    require(data.is_dir() and not data.is_symlink() and not dest.is_symlink())
+    legacy = home / 'plugin/assets/identity'
+    hashes = {}
+    for name in PORTRAITS:
+        path = dest / name
+        require(not path.is_symlink())
+        if migrate and not path.exists() and (legacy / name).exists():
+            src = legacy / name
+            require(src.resolve() == src and src.is_file() and 8 <= src.stat().st_size <= 3 * 1024 * 1024)
+            dest.mkdir(mode=0o700, exist_ok=True)
+            with path.open('xb') as output:
+                output.write(src.read_bytes())
+        if path.exists():
+            require(path.is_file() and 8 <= path.stat().st_size <= 3 * 1024 * 1024)
+            hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashes
+
+
+def verify_stage(plugin, inventory):
+    check_asset_paths(plugin, inventory)
+    for key, digest in inventory.items():
+        require(hashlib.sha256((plugin / key).read_bytes()).hexdigest() == digest)
+
+
 def prepare(home, folder, ticket):
     plugin = home / 'plugin'
     require(not plugin.is_symlink() and not (plugin / 'lib').is_symlink())
@@ -233,18 +236,25 @@ def prepare(home, folder, ticket):
         check_asset_paths(plugin, WHALE)
         if not (plugin / DEFAULT_PACK).exists():
             assets = assets | WHALE
+    if GUIDE in contents:
+        assets = assets | {GUIDE}
     check_asset_paths(plugin, [*LIB, *assets])
+    portraits = portrait_inventory(home, migrate=True)
+    inventory = {key: hashlib.sha256(contents[key]).hexdigest() for key in (*LIB, *assets)}
     stage = Path(tempfile.mkdtemp(prefix='.update-', dir=home))
     try:
         shutil.copytree(plugin, stage, symlinks=True, dirs_exist_ok=True)
         require(all((stage / name).is_file() for name in LIB))
         stage_assets(stage, [*LIB, *sorted(assets)], contents)
-        save(stage / 'package.json', {**manifest, 'version': ticket['version']})
+        verify_stage(stage, inventory)
+        fields = {key: incoming[key] for key in ('version', 'releasedAt', 'files') if key in incoming}
+        save(stage / 'package.json', {**manifest, **fields})
         backup = home / 'deploy-backups'
         backup.mkdir(exist_ok=True, mode=0o700)
         require(not backup.is_symlink())
         dest = Path(tempfile.mkdtemp(prefix='auto-' + ticket['from'] + '-', dir=backup))
-        save(folder / 'swap.json', {'backup': dest.name, 'version': ticket['version']})
+        save(folder / 'swap.json', {'backup': dest.name, 'version': ticket['version'],
+                                    'portraits': portraits, 'inventory': inventory})
         (folder / 'running.json').unlink(missing_ok=True)
         plugin.rename(dest / 'plugin')
         try:
@@ -288,6 +298,9 @@ def worker(home, action):
         require(not (folder / 'swap.json').exists())
         prepare(home, folder, ticket)
     elif action == 'health':
+        swap = load(folder / 'swap.json')
+        require(swap['portraits'] == portrait_inventory(home))
+        verify_stage(home / 'plugin', swap['inventory'])
         for _ in range(45):
             time.sleep(1)
             try:

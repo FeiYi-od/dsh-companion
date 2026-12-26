@@ -17,7 +17,7 @@
 }
 
 /* 一句话大白话总览卡 */
-.dshc-root .dshc-guide-tldr {
+.dshc-root .dshc-guide-content .dshc-guide-tldr {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -27,7 +27,7 @@
   border: 1px solid var(--dshc-bd-1);
 }
 
-.dshc-root .dshc-guide-tldr__badge {
+.dshc-root .dshc-guide-content .dshc-guide-tldr__badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -49,7 +49,7 @@
 }
 
 /* 带标题栏和白话图注的示意图画框 */
-.dshc-root .dshc-guide-figure {
+.dshc-root .dshc-guide-content .dshc-guide-figure {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -59,7 +59,7 @@
   border: 1px solid var(--dshc-bd-1);
 }
 
-.dshc-root .dshc-guide-figure__bar {
+.dshc-root .dshc-guide-content .dshc-guide-figure__bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -69,7 +69,7 @@
   color: var(--dshc-fg-2);
 }
 
-.dshc-root .dshc-guide-figure__legend {
+.dshc-root .dshc-guide-content .dshc-guide-figure__legend {
   font-size: 11px;
   font-weight: 500;
   color: var(--dshc-fg-3);
@@ -100,7 +100,7 @@
   letter-spacing: normal;
 }
 
-.dshc-root .dshc-guide-figure__caption {
+.dshc-root .dshc-guide-content .dshc-guide-figure__caption {
   font-size: 12.5px;
   line-height: 1.5;
   color: var(--dshc-fg-2);
@@ -111,7 +111,7 @@
 }
 
 /* 手把手步骤卡 */
-.dshc-root .dshc-guide-section-title {
+.dshc-root .dshc-guide-content .dshc-guide-section-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -147,7 +147,7 @@
   block-size: 24px;
   margin-block-start: 1px;
   border-radius: 999px;
-  color: #ffffff;
+  color: var(--dshc-fg-on-accent);
   background: var(--dshc-fg-link);
   font-size: 12px;
   font-weight: 700;
@@ -156,7 +156,7 @@
 }
 
 /* 步骤里自动高亮的按钮胶囊 「xxx」 */
-.dshc-root .dshc-guide-btn-chip {
+.dshc-root .dshc-guide-content .dshc-guide-btn-chip {
   display: inline-block;
   padding: 0 6px;
   margin: 0 2px;
@@ -188,8 +188,8 @@
   gap: 4px;
   padding: 12px 15px;
   border-radius: var(--dshc-r-md, 13px);
-  background: color-mix(in srgb, var(--dshc-cw-400, #f59e0b) 10%, var(--dshc-bg-raised));
-  border: 1px solid color-mix(in srgb, var(--dshc-cw-400, #f59e0b) 32%, transparent);
+  background: color-mix(in srgb, var(--dshc-cw-400) 10%, var(--dshc-bg-raised));
+  border: 1px solid color-mix(in srgb, var(--dshc-cw-400) 32%, transparent);
   color: var(--dshc-fg-1);
   font-size: var(--dshc-fs-13);
   line-height: 1.6;
@@ -198,11 +198,11 @@
 .dshc-root .dshc-guide-content__note-title {
   font-size: 12px;
   font-weight: 700;
-  color: var(--dshc-cw-400, #d97706);
+  color: var(--dshc-cw-600);
 }
 
 /* 给 DeepSeek Harness 等 AI 看的部署与操作直达卡 */
-.dshc-root .dshc-guide-ai-box {
+.dshc-root .dshc-guide-content .dshc-guide-ai-box {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -210,11 +210,11 @@
   flex-wrap: wrap;
   padding: 12px 15px;
   border-radius: var(--dshc-r-md, 13px);
-  background: linear-gradient(135deg, rgba(59, 130, 246, 0.09), rgba(99, 102, 241, 0.06));
-  border: 1px solid rgba(59, 130, 246, 0.24);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--dshc-fg-link) 9%, transparent), color-mix(in srgb, var(--dshc-fg-link) 6%, transparent));
+  border: 1px solid color-mix(in srgb, var(--dshc-fg-link) 24%, transparent);
 }
 
-.dshc-root .dshc-guide-ai-box__text {
+.dshc-root .dshc-guide-content .dshc-guide-ai-box__text {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -222,24 +222,24 @@
   flex: 1 1 220px;
 }
 
-.dshc-root .dshc-guide-ai-box__title {
+.dshc-root .dshc-guide-content .dshc-guide-ai-box__title {
   font-size: 13px;
   font-weight: 650;
   color: var(--dshc-fg-1);
 }
 
-.dshc-root .dshc-guide-ai-box__desc {
+.dshc-root .dshc-guide-content .dshc-guide-ai-box__desc {
   font-size: 12px;
   color: var(--dshc-fg-2);
   line-height: 1.5;
 }
 
-.dshc-root .dshc-guide-ai-box__btn {
+.dshc-root .dshc-guide-content .dshc-guide-ai-box__btn {
   padding: 6px 12px;
   border-radius: 9px;
-  border: 1px solid rgba(59, 130, 246, 0.34);
+  border: 1px solid color-mix(in srgb, var(--dshc-fg-link) 34%, transparent);
   background: var(--dshc-fg-link);
-  color: #ffffff;
+  color: var(--dshc-fg-on-accent);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -247,11 +247,11 @@
   transition: opacity 150ms ease, transform 150ms ease;
 }
 
-.dshc-root .dshc-guide-ai-box__btn:hover {
+.dshc-root .dshc-guide-content .dshc-guide-ai-box__btn:hover {
   opacity: 0.92;
 }
 
-.dshc-root .dshc-guide-ai-box__btn:active {
+.dshc-root .dshc-guide-content .dshc-guide-ai-box__btn:active {
   transform: scale(0.98);
 }
 

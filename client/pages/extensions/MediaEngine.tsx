@@ -12,7 +12,9 @@ import {GpuSetup} from './GpuSetup.tsx'
 const names={local:'本机或局域网',api:'外部 API'}
 const order=['local','api'] as const
 const platforms={qq:'QQ',wechat:'微信'}
-const chatModes:Record<ChatVoiceMode,string>={off:'关闭',listen:'仅识别',reply:'语音回复'}
+const listens=(mode:ChatVoiceMode)=>mode==='listen'||mode==='reply'
+const speaks=(mode:ChatVoiceMode)=>mode==='speak'||mode==='reply'
+const modeFor=(listen:boolean,speak:boolean):ChatVoiceMode=>listen?(speak?'reply':'listen'):(speak?'speak':'off')
 const chatDefaults:ChatVoiceSettings={qq:'off',wechat:'off'}
 type VoicePreset=NonNullable<MediaProfile['voices']>[number]
 const voiceLimit=12
@@ -47,7 +49,9 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
   const [aliases,setAliases]=useState({local:'',api:''})
   const [keys,setKeys]=useState(noSecrets)
   const [clear,setClear]=useState({local:false,api:false})
-  const [dirty,setDirty]=useState(false)
+  const [draft,setDraft]=useState<'settings'|'speed'|undefined>(undefined)
+  const dirty=draft!==undefined
+  const [speedMessage,setSpeedMessage]=useState('')
   const [saving,setSaving]=useState(true)
   const [message,setMessage]=useState('')
   const [busy,setBusy]=useState(false)
@@ -64,11 +68,12 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
   const voices=profile.voices??[]
   // 聊天没有逐次授权步骤，外部 API 的配置与本次试听授权都不能用于开启私聊语音。
   const {local}=profile
+  const fishVoice=id==='voice'&&saved.local.enabled&&saved.local.model==='cosyvoice3'&&saved.local.voice==='dafeiyu-03'
   const suggested=id==='selfie'&&local.comfy&&!saved.local.model&&!modelEdited
   const canListen=id==='voice'&&local.enabled&&!!local.asr.trim()
-  const canReply=canListen&&!!local.model.trim()&&!!local.voice.trim()
+  const canTalk=id==='voice'&&local.enabled&&!!local.model.trim()&&!!local.voice.trim()
   const chatInvalid=id==='voice'&&Object.values(chat).some(mode=>
-    (mode==='reply'&&!canReply)||(mode==='listen'&&!canListen))
+    (speaks(mode)&&!canTalk)||(listens(mode)&&!canListen))
 
   async function api(action:string,body:object={}){
     let r:ExtensionReply
@@ -79,13 +84,14 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
     if(action==='view')setMap(r.state.map==='on')
     return r.media
   }
-  async function config(next?:MediaProfile,localOnly=false){
+  async function config(next?:MediaProfile,localOnly=false,notice='模型设置已保存。',report=setMessage){
     if(next&&chatInvalid)return
     changes.current++
     const n=++runId.current
     setSaving(true)
     setExternal(false)
     setMessage('')
+    setSpeedMessage('')
     // media-save 要求提交两条路线。快捷配置只发送上次读取的外部路线，密钥草稿也留在页面。
     const keepApi=localOnly&&(profile.api!==saved.api||!!keys.api||clear.api)
     const fields=(name:MediaRoute,target:MediaTarget)=>{
@@ -96,13 +102,13 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
       // MediaTarget 的两个字符串字段在图像接口中也必填，只传空值。
       return {enabled,baseUrl,model,hasKey,
         ...(id==='voice'?{voice,asr,speed:speed??1}:{voice:'',asr:'',...(name==='local'?{comfy:!!comfy}:{})}),
-        ...(savedApi?{}:clear[name]?{key:''}:keys[name]?{key:keys[name]}:{}),
+        ...(savedApi||draft==='speed'?{}:clear[name]?{key:''}:keys[name]?{key:keys[name]}:{}),
       }
     }
     try{
       const r=next?await api('save',{
         version:next.version,local:fields('local',next.local),api:fields('api',next.api),
-        ...(id==='voice'?{chat,voices:next.voices??[]}:{}),
+        ...(id==='voice'?{chat:next.chat??chat,voices:next.voices??[]}:{}),
       }):await api('view')
       if(n!==runId.current||r.status!=='profile')return
       setSaved(r.profile);setAliases({local:'',api:''})
@@ -110,14 +116,14 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
       initialLocal.current=fresh===r.profile?undefined:fresh.local
       setModelEdited(false)
       setProfile(keepApi?{...fresh,api:profile.api}:fresh)
-      setDirty(keepApi)
+      setDraft(keepApi?'settings':undefined)
       setKeys({local:'',api:keepApi?keys.api:''})
       setClear({local:false,api:keepApi&&clear.api})
       if(next){
         setOpen(keepApi)
-        setMessage(keepApi?'本地模型已保存，外部 API 的更改仍未保存。':'模型设置已保存。')
+        report(keepApi?'本地模型已保存，外部 API 的更改仍未保存。':notice)
       }
-    }catch(e){if(n===runId.current)setMessage((e as Error).message)}
+    }catch(e){if(n===runId.current)report((e as Error).message)}
     finally{if(n===runId.current)setSaving(false)}
   }
   function cancel(){
@@ -132,7 +138,7 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
     return ()=>{runId.current++;cancel()}
   },[transport,revision,id])
 
-  async function run(prepare:()=>Promise<object>){
+  async function run(prepare:()=>Promise<object>,allowExternal=external){
     if(lock||pending.current||dirty)throw new Error('请先完成模型设置或等待上一次任务结束。')
     const value=token()
     pending.current=value
@@ -141,7 +147,7 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
     try{
       const payload=await prepare()
       if(!valid())throw new Error('任务已取消。')
-      let r=await api('start',{token:value,version:profile.version,external,...payload})
+      let r=await api('start',{token:value,version:profile.version,external:allowExternal,...payload})
       if(!valid()){
         if(r.status==='running')void api('cancel',{token:value}).catch(()=>{})
         throw new Error('任务已取消。')
@@ -160,7 +166,7 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
       return r.value
     }finally{if(valid()){pending.current='';setBusy(false)}}
   }
-  const edit=()=>{changes.current++;setDirty(true);setExternal(false);setMessage('')}
+  const edit=()=>{changes.current++;setDraft('settings');setExternal(false);setMessage('');setSpeedMessage('')}
   const update=(name:MediaRoute,changes:Partial<MediaTarget>)=>{
     if(id==='selfie'&&name==='local'){
       if(changes.model!==undefined)setModelEdited(true)
@@ -170,6 +176,24 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
     edit()
     setProfile(prev=>({...prev,[name]:{...prev[name],...changes}}))
   }
+  // 首页和高级设置共用语速值。只有单独调速时才允许从首页提交已保存配置的副本。
+  const speedRoute=id==='voice'?order.find(name=>saved[name].enabled&&saved[name].model&&saved[name].voice):undefined
+  const speedControl=speedRoute?{
+    route:speedRoute,target:saved[speedRoute],value:profile[speedRoute].speed??1,
+    changed:draft==='speed',blocked:draft==='settings'||chatInvalid,message:speedMessage,
+    change(speed:number){
+      if(lock||draft==='settings'||chatInvalid)return
+      update(speedRoute,{speed})
+      setDraft(speed===(saved[speedRoute].speed??1)?undefined:'speed')
+    },
+    save(){
+      if(lock||draft!=='speed'||chatInvalid)return
+      const speed=profile[speedRoute].speed??1
+      const scope=speedRoute==='local'?'试听和主人私聊':'外部 API 试听'
+      void config({...saved,[speedRoute]:{...saved[speedRoute],speed}},false,
+        '语速已保存为 '+speed+'×，用于'+scope+'。',setSpeedMessage)
+    },
+  }:undefined
   // 每次编辑都使先前的检测和下载失去自动写入资格，即使又改回了原值。
   const snapshot=changes.current
   const chooseModel=(model:string,save:boolean)=>{
@@ -226,19 +250,25 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
     }))}]
   }):[]
   const chatControl=(platform:keyof ChatVoiceSettings)=>{
-    const label=platforms[platform]+' 私聊语音'
-    return <label key={platform}>{label}
-      <select className="dshc-input" aria-label={label} aria-describedby={chatHelp} value={chat[platform]}
-        onChange={event=>{
-          const mode=event.currentTarget.value as ChatVoiceMode
-          edit()
-          setProfile(prev=>({...prev,chat:{...chatDefaults,...prev.chat,[platform]:mode}}))
-        }}>
-        <option value="off">{chatModes.off}</option>
-        <option value="listen" disabled={!canListen}>{chatModes.listen}</option>
-        <option value="reply" disabled={!canReply}>{chatModes.reply}</option>
-      </select>
-    </label>
+    const name=platforms[platform]
+    const listen=listens(chat[platform]),speak=speaks(chat[platform])
+    function change(mode:ChatVoiceMode){
+      if(lock)return
+      if(!open){
+        if(!dirty&&!chatInvalid)void config({...saved,chat:{...chat,[platform]:mode}},false,'私聊设置已保存。')
+        return
+      }
+      edit()
+      setProfile(prev=>({...prev,chat:{...chatDefaults,...prev.chat,[platform]:mode}}))
+    }
+    const disabled=lock||(!open&&(dirty||chatInvalid))
+    return <div className="dshc-voice-modes" role="group" aria-label={name+' 私聊语音'}>
+      <strong>{name}</strong>
+      <label>听懂语音<input type="checkbox" role="switch" aria-label={name+' 听懂语音'} aria-describedby={chatHelp}
+        checked={listen} disabled={disabled||(!listen&&!canListen)} onChange={()=>change(modeFor(!listen,speak))}/></label>
+      <label>自主发语音<input type="checkbox" role="switch" aria-label={name+' 自主发语音'} aria-describedby={chatHelp}
+        checked={speak} disabled={disabled||(!speak&&!canTalk)} onChange={()=>change(modeFor(listen,!speak))}/></label>
+    </div>
   }
   const channel=(name:MediaRoute)=>{
     const target=profile[name]
@@ -283,43 +313,47 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
   }).join(' → ')
   const settings=<section className="dshc-atlas-card dshc-engine">
     <div className="dshc-atlas-bar">
-      <div><strong>{id==='voice'?'语音模型':'图像模型'}</strong><p>{dirty?'有未保存的更改':summary||'尚未配置模型'}</p>
-        {id==='voice'&&!saving&&!open&&!dirty?<small>私聊语音　QQ · {chatModes[chat.qq]}　微信 · {chatModes[chat.wechat]}
-          {canReply&&(chat.qq==='reply'||chat.wechat==='reply')?'　语音回复仅限已验证主人私聊。':''}</small>:null}
-      </div>
+      {id==='voice'?<div className="dshc-voice-chat">
+        <strong>私聊语音</strong>
+        <small>{open?(dirty?'有未保存的更改':'调整后请保存模型设置'):dirty?
+          (draft==='speed'?'请先保存或还原语速':'有未保存的更改，请打开配置模型。'):'切换后自动保存'}</small>
+      </div>:<div>
+        <strong>图像模型</strong><p>{dirty?'有未保存的更改':summary||'尚未配置模型'}</p>
+      </div>}
       <Button size="sm" variant="ghost" disabled={lock} onClick={()=>setOpen(!open)}>{open?'收起设置':'配置模型'}</Button>
     </div>
+    {id==='voice'?<div role="group" aria-label="聊天语音" className="dshc-engine-chat">
+      <div className="dshc-engine-routes">{chatControl('qq')}{chatControl('wechat')}</div>
+      <div id={chatHelp}>
+        <small>仅限已验证的主人私聊。开启「自主发语音」后，即使主人发来文字，她也可以用语音回复，主动问候时也可以发语音。群聊和其他私聊不会触发。</small>
+        {(!canTalk||!canListen)?<small role="status" data-invalid={chatInvalid}>
+          {!local.enabled?'请先启用「本机或局域网」。':<>
+            {!canListen?'听懂语音需要识别模型。':null}
+            {!canTalk?'自主发语音需要合成模型和合成音色。':null}
+          </>}
+          {chatInvalid?'请在配置模型中补齐设置或关闭对应开关后再保存。':null}
+        </small>:null}
+        {open?<GuideDetail title="离线回退">聊天语音仅使用本机或局域网模型。模型离线时会提示或改用文字回复，发送回执不明时不重发。</GuideDetail>:null}
+      </div>
+    </div>:null}
     {open||id==='selfie'?<div className="dshc-engine-config" hidden={!open}>
       <small>兼容 OpenAI 的接口只填域名时自动补 /v1。请求从插件所在主机发出，在 NAS 上请使用独显主机的内网 IP。密钥保存在插件私有数据目录。</small>
-      {id==='voice'?<GuideDetail title="常用声线">将合成模型、音色和语速加到本组常用声线。点击“保存模型设置”后生效，之后可在“模型合成”中一键套用。本地语速也用于私聊语音回复。</GuideDetail>:null}
+      {id==='voice'?<GuideDetail title="常用声线">将合成模型、音色和语速加到本组常用声线。点击“保存模型设置”后生效，可在这里套用并保存。本地语速也用于私聊语音回复。</GuideDetail>:null}
       <div className="dshc-engine-routes">{order.map(channel)}</div>
-      {id==='voice'?<fieldset className="dshc-engine-chat" disabled={lock}>
-        <legend>聊天语音</legend>
-        <GuideDetail title="语音私聊">仅在私聊收到语音时生效。「仅识别」将语音转为文字。「语音回复」仅对已验证主人的私聊语音生效。文字消息照常处理。</GuideDetail>
-        <div className="dshc-engine-routes">{chatControl('qq')}{chatControl('wechat')}</div>
-        <div id={chatHelp}>
-          <small>语音回复仅限已验证主人私聊。群聊和其他私聊不会触发语音回复。</small>
-          {!canReply?<small role="status" data-invalid={chatInvalid}>
-            {!canListen?'请先启用“本机或局域网”并填写识别模型。':'使用语音回复还需填写本地合成模型和合成音色。'}
-            {chatInvalid?'请补齐设置或调整已选档位后再保存。':null}
-          </small>:null}
-          <GuideDetail title="离线回退">聊天语音仅使用本机或局域网模型。模型离线时会提示或改用文字回复，发送回执不明时不重发。</GuideDetail>
-        </div>
-      </fieldset>:null}
       <div className="dshc-atlas-line">
         <Button size="sm" variant="primary" disabled={lock||!dirty||chatInvalid} onClick={()=>void config(profile)}>保存模型设置</Button>
         <Button size="sm" disabled={lock} onClick={()=>void config()}>{dirty?'放弃更改':'重新读取'}</Button>
       </div>
     </div>:null}
-    {profile.api.enabled&&!dirty?<label className="dshc-engine-permission"><input type="checkbox" disabled={lock}
+    {profile.api.enabled&&!dirty&&(!fishVoice||profile.api.asr)?<label className="dshc-engine-permission"><input type="checkbox" disabled={lock}
       checked={external} onChange={e=>setExternal(e.currentTarget.checked)}/>
-      允许本次将{ id==='voice'?'录音或文字':'提示词和参考图' }发往 {profile.api.baseUrl}，可能产生费用。优先使用可用的本地模型。</label>:null}
+      允许本次将{fishVoice?'录音':id==='voice'?'录音或文字':'提示词和参考图'}发往 {profile.api.baseUrl}，可能产生费用。优先使用可用的本地模型。</label>:null}
     {message?<p role="status">{message}</p>:null}
   </section>
   const available=(field:'model'|'asr')=>!dirty&&!saving&&order.some(name=>
     profile[name].enabled&&profile[name][field]&&(name==='local'||external))
-  return {settings,busy,route,cancel,ready:available('model')||available('asr'),canSpeak:available('model'),canRead:available('asr'),
-    configured:!!summary,map,local:saved.local,version:profile.version,quickVoices,saving,dirty,
+  return {settings,busy,route:fishVoice&&route===names.local?'':route,cancel,ready:available('model')||available('asr'),canSpeak:available('model'),canRead:available('asr'),
+    fishVoice,configured:!!summary,map,local:saved.local,version:profile.version,quickVoices,speedControl,saving,dirty,
     deviceStamp:revision+'-'+profile.version+'-'+changes.current,
     chooseDevice:(caps:LabCapabilities,picked?:number)=>{
       if(snapshot!==changes.current||lock||dirty||pending.current||!saved.local.enabled||!saved.local.hasKey)return
@@ -368,7 +402,7 @@ export function useMediaEngine(transport:AnyTransport,revision:number,id:StudioI
     async image(prompt:string,refs:Blob[],size:string){
       return output(await run(async()=>({kind:'image',size,prompt,refs:await Promise.all(refs.map(encode))})))
     },
-    async speak(text:string){return output(await run(async()=>({kind:'speak',text})))},
+    async speak(text:string){return output(await run(async()=>({kind:'speak',text}),external&&!fishVoice))},
     async transcribe(blob:Blob){return run(async()=>({kind:'transcribe',mime:blob.type,audio:await encode(blob)}))},
   }
 }

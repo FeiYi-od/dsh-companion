@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Icon, Notice, Panel } from '../../design-system/components/index.ts'
 import { EmptyArt } from '../../design-system/components/EmptyArt.tsx'
 import { PageShell } from '../PageShell.tsx'
@@ -12,6 +12,7 @@ import type {
   PanelApi,
 } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
+import { buildGamePreviewHtml, buildScriptRunnerHtml } from './creative-sandbox.ts'
 
 export interface CreativeWorksPageProps {
   readonly api?: PanelApi
@@ -191,90 +192,6 @@ function stripMarkdownFence(raw: string): string {
   return match?.[1] ? match[1].trim() : trimmed
 }
 
-/** 为单文件 JS 小程序生成离线安全沙箱运行页面（零外链，拦截 console 输出与导出函数）。 */
-function buildScriptRunnerHtml(rawCode: string, title: string): string {
-  const code = stripMarkdownFence(rawCode)
-  const exportedNames: string[] = []
-  const runnable = code.replace(
-    /^([ \t]*)export\s+(?:default\s+)?(async\s+function|function|class|const|let|var)\s+([A-Za-z_$][\w$]*)/gmu,
-    (_m, indent: string, kw: string, name: string) => {
-      exportedNames.push(name)
-      return `${indent}${kw} ${name}`
-    },
-  )
-  const escapedTitle = title.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch] ?? ch))
-  const encodedCode = JSON.stringify(runnable)
-  const encodedExports = JSON.stringify(exportedNames)
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';">
-<title>${escapedTitle}</title>
-<style>
-  * { box-sizing: border-box; }
-  body { margin: 0; padding: 14px 16px; font: 13px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #0f172a; color: #e2e8f0; }
-  .head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid rgba(148,163,184,.25); font-family: system-ui, sans-serif; }
-  .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(56,189,248,.16); color: #7dd3fc; }
-  .line { padding: 4px 8px; border-radius: 6px; margin-bottom: 4px; white-space: pre-wrap; word-break: break-word; background: rgba(30,41,59,.7); }
-  .warn { color: #fbbf24; background: rgba(245,158,11,.12); }
-  .err { color: #f87171; background: rgba(239,68,68,.14); }
-  .ok { color: #34d399; font-size: 12px; margin-top: 10px; font-family: system-ui, sans-serif; }
-  .exports { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(59,130,246,.12); color: #bfdbfe; font-size: 12px; font-family: system-ui, sans-serif; }
-</style>
-</head>
-<body>
-<div class="head"><strong>${escapedTitle} · 沙箱运行输出</strong><span class="badge">离线安全沙箱</span></div>
-<div id="out"></div>
-<script>
-(function(){
-  const out = document.getElementById('out');
-  const format = (v) => {
-    if (typeof v === 'string') return v;
-    try { return JSON.stringify(v, null, 2); } catch { return String(v); }
-  };
-  let count = 0;
-  const push = (cls, args) => {
-    count++;
-    const div = document.createElement('div');
-    div.className = 'line' + (cls ? ' ' + cls : '');
-    div.textContent = Array.from(args).map(format).join(' ');
-    out.appendChild(div);
-  };
-  const console = {
-    log: (...a) => push('', a),
-    info: (...a) => push('', a),
-    warn: (...a) => push('warn', a),
-    error: (...a) => push('err', a),
-    table: (d) => push('', [d]),
-  };
-  const exportsList = ${encodedExports};
-  const code = ${encodedCode};
-  try {
-    const fn = new Function('console', '"use strict";\\n' + code);
-    fn(console);
-    if (count === 0) {
-      push('', ['脚本执行完毕（未产生 console 输出，可查看下方导出或源码）。']);
-    }
-    if (exportsList.length > 0) {
-      const box = document.createElement('div');
-      box.className = 'exports';
-      box.textContent = '已导出接口：' + exportsList.join('、');
-      out.appendChild(box);
-    }
-    const ok = document.createElement('div');
-    ok.className = 'ok';
-    ok.textContent = '✓ 沙箱试跑成功（共输出 ' + count + ' 条记录）';
-    out.appendChild(ok);
-  } catch (e) {
-    push('err', ['运行出错：' + (e && e.message ? e.message : String(e))]);
-  }
-})();
-</script>
-</body>
-</html>`
-}
-
 function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
   const [message, setMessage] = useState('')
   const isInteractive = work.artifactKind === 'game' || work.artifactKind === 'script'
@@ -284,6 +201,12 @@ function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
   const extension = work.artifactKind === 'script' ? 'mjs' : work.artifactKind === 'game' ? 'html' : undefined
   const label = extension === undefined ? '正文' : '源码'
   const cleanBody = stripMarkdownFence(work.body)
+  const preview = useMemo(() => {
+    if (previewMode !== 'preview') return undefined
+    if (extension === 'mjs') return buildScriptRunnerHtml(cleanBody, work.title)
+    if (extension === 'html') return buildGamePreviewHtml(cleanBody)
+    return undefined
+  }, [previewMode, extension, cleanBody, work.title])
   const charCount = cleanBody.replace(/\s+/gu, '').length
   const readMinutes = Math.max(1, Math.round(charCount / 450))
   const paragraphs = extension === undefined
@@ -375,21 +298,13 @@ function CreativeWorkReader({ work }: { readonly work: CreativeWorkModel }) {
 
       {message ? <span role="status" className="dshc-read__meta">{message}</span> : null}
 
-      {work.artifactKind === 'game' && previewMode === 'preview' ? (
+      {preview !== undefined ? (
         <iframe
-          key={`${work.workId}-game-${runSeed}`}
-          className="dshc-creative-sandbox dshc-creative-sandbox--game"
-          title={`${work.title} 离线小游戏预览`}
+          key={`${work.workId}-${work.artifactKind}-${runSeed}`}
+          className={`dshc-creative-sandbox dshc-creative-sandbox--${work.artifactKind}`}
+          title={`${work.title} ${extension === 'html' ? '离线小游戏预览' : '小程序沙箱试跑'}`}
           sandbox="allow-scripts"
-          srcDoc={cleanBody}
-        />
-      ) : work.artifactKind === 'script' && previewMode === 'preview' ? (
-        <iframe
-          key={`${work.workId}-script-${runSeed}`}
-          className="dshc-creative-sandbox dshc-creative-sandbox--script"
-          title={`${work.title} 小程序沙箱试跑`}
-          sandbox="allow-scripts"
-          srcDoc={buildScriptRunnerHtml(cleanBody, work.title)}
+          srcDoc={preview}
         />
       ) : extension === undefined ? (
         <div className={`dshc-creative-prose dshc-creative-prose--${fontSize}`}>

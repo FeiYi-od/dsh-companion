@@ -2,7 +2,7 @@
 
 > **AI 智能体（DeepSeek Harness / Codex / Claude Code 等）一键部署与操作手册**：请直接阅读根目录内置的 [AGENT_GUIDE.md](AGENT_GUIDE.md)（与面板内面向人类的图文使用说明完全对应）。
 
-## m176 初次使用
+## 初次使用
 
 新安装默认使用 DeepSeek 社区二创「大肥鱼」，带有搬入电脑小窝的背景设定、世界书与作息。用户记忆、联系人、账号和聊天记录从空白开始。升级时保留原有角色和数据。
 
@@ -15,70 +15,27 @@
 
 本包用于作者自用测试。安装和备份步骤见 [安装指南](docs/install-guide.md) 与 [便携部署](docs/portable-deploy.md)。现有平台的收发能力依赖各自通道与登录状态。m33 历史验收仅反映当时环境。
 
-## 目录
+## 更新与数据
 
-```text
-dsh-companion/
-├── package.json                 # 单一 bundle：dsh.bundle.patch + dsh.client
-├── cordis.patch.yml             # 只注册本插件一行（§02.10 唯一命名空间）
-├── tsconfig.json
-├── LICENSE                      # 许可决策记录（尚未定稿）
-├── THIRD_PARTY_NOTICES.md        # 第三方来源与许可分项登记
-├── src/
-│   ├── index.ts                 # DSH 插件入口与宿主装配
-│   └── contracts/               # 跨模块公共契约（唯一依赖源，只放类型与接口）
-├── docs/
-│   ├── baseline-and-sources.md  # 基线与来源锁定（先读这个）
-│   └── architecture.md          # 分层与依赖方向
-├── scripts/                     # 构建、安装和部署检查
-└── client/ persona/ tests/      # 管理面板、角色资源与回归测试
+- 主动分享按角色和世界合并计算主人各平台的用量。默认每天最多 2 条，至少间隔 4 小时，未回应时会延长等待。没有可靠的兴趣证据时可以整天不分享。普通聊天回复、掉线提醒独立处理。可在「通用能力 → 主动分享频次」调整频率或关闭。
+- 私有形象原图放在插件数据目录的 identity/ 子目录，和记忆、账号、聊天记录一起单独备份。代码仓库和安装包不含私有形象。旧版更新器如不认识新版清单，请用新版本的便携安装脚本，或先更新独立的更新器并核对安装路径。
+- 自动阅读会结合可用时段和书长估算进度，允许手动指定每次阅读章数。仅使用有权访问的公开正文或本地文本。
+- 视频观看进度依据已解析的片段记录。遇到平台限制时保留进度，待访问恢复后续看。
+
+## 从源码构建
+
+需要 Node.js 24、pnpm 11、Python 3.10 及以上和 tar。使用发布页安装包时可跳过构建。首次从干净的源码目录安装依赖后，执行以下命令生成配套工具、检查源码、运行回归并验证安装包。
+
+```sh
+pnpm install --frozen-lockfile --ignore-scripts
+python -B scripts/build-helpers.py
+node scripts/build.mjs
+pnpm run gate
+pnpm run pack:check
+python -B scripts/verify-release.py
 ```
 
-## 装机与验证
-
-本机 `node` / `npm` / `pnpm` 不在 PATH 上，用 DSH 内置运行时：
-
-```powershell
-$node = Join-Path $HOME '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe'
-$pnpm = Join-Path $HOME '.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\pnpm\bin\pnpm.mjs'
-
-# 安装依赖（peer 全部 optional，不会被连带拉一堆宿主包）
-& $node $pnpm install
-
-# 清单与 patch 自检 + 禁用命名扫描
-& $node scripts/check-manifest.mjs
-
-# 类型检查
-& $node node_modules\typescript\bin\tsc --noEmit -p tsconfig.json
-```
-
-装进某个 profile（仅本地开发，`link:` 指向本仓库）：
-
-```powershell
-dsh plugin --profile <profile> add "link:<插件目录>"
-```
-
-### 打包与安装验证（交付形态，M4-D）
-
-```powershell
-# 0) 发布门禁：tsc + pack-check（含 G freshness）+ install-verify 三条自动检查 + 两条人确认
-& $node scripts/release-gate.mjs               # 加 --fast 跳过 install-verify
-
-# 1) 构建产物（lib/index.js + lib/client.js）
-& $node scripts/build.mjs
-
-# 2) 产物校验 + 出 tarball（只打包，不发布、不打 tag）
-& $node scripts/pack-check.mjs --tarball
-
-# 3) 一次性目录里真实装一遍：装 → 起 → 面板 200 → 卸 → 无残留
-& $node scripts/install-verify.mjs            # 加 --with-dsh 会连 dsh plugin add/dump-config 一起验
-```
-
-**打新版的规矩**：门禁四条全绿才能打，缺一条就等；**内容变了就升版本后缀**（`0.1.0-m1` → `m2`），
-否则会出现"同名同版本、内容不同"的包——那是最容易误发的状态。
-
-面向使用者的完整说明见 [`docs/install-guide.md`](docs/install-guide.md)（前置条件、三种装法、
-首次启动会发生什么、中文路径注意、卸载与数据清理）。
+验证脚本会离线核对更新器清单、表情摘要和压缩包内嵌文件。线上升级还会请求 GitHub 发布页并核对发布摘要。安装说明见 [安装指南](docs/install-guide.md)。
 
 ## 三条硬约束
 

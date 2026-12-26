@@ -60,16 +60,16 @@ test('soft fatigue tapers ordinary shares while a fascinating discovery still cl
     sharedTodayCount: 0, desireWeight: 1, valueWeight: 0 }).score > 0.7)
 })
 
-test('organic queue uses outcome counts as fatigue and still honors explicit numeric budgets', () => {
+test('organic queue holds at the default cap and honors a custom policy', () => {
   const tick = { nowMs: atMs, dayKey, localMinuteOfDay: 1200, quietHours: false }
   for (const configured of [false, true]) {
-    const queue = new ProactiveQueue({ ...DEFAULT_POLICY, ...(configured ? { perContactDailyBudget: 6 } : {}) })
-    for (let i = 0; i < 7; i++) queue.markDelivered('share:owner:old' + i, 'old' + i, atMs - 46 * 60_000, 'acked', dayKey)
+    const queue = new ProactiveQueue({ ...DEFAULT_POLICY, ...(configured ? { perContactDailyBudget: 3, globalDailyBudget: 3 } : {}) })
+    for (let i = 0; i < 2; i++) queue.markDelivered('share:owner:old' + i, 'old' + i, atMs - 240 * 60_000, 'acked', dayKey)
     queue.enqueue(base, atMs)
     const result = queue.tick(tick)
     assert.ok(result.ok)
-    assert.equal(result.value.deliveries.length, configured ? 0 : 1)
-    if (configured) assert.match(result.value.held[0]?.reason ?? '', /预算/u)
+    assert.equal(result.value.deliveries.length, configured ? 1 : 0)
+    if (!configured) assert.match(result.value.held[0]?.reason ?? '', /预算/u)
   }
 })
 
@@ -112,6 +112,6 @@ test('in-chat discovery dedupe survives snapshots without double-counting later 
   restored.restore(queue.snapshot())
   assert.equal(restored.hasSaid(base.dedupeKey), true)
   assert.equal(restored.size, 0)
-  assert.equal(restored.sharedToday('owner', dayKey), 1)
+  assert.equal(restored.sharedToday('owner', dayKey), 0)
   assert.equal(restored.sharedToday('owner', '2026-12-08'), 0)
 })

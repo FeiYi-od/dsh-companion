@@ -39,7 +39,7 @@ export function audioExtension(blob:Blob){
 
 export function microphoneIssue(){
   if(typeof navigator==='undefined'||!navigator.mediaDevices?.getUserMedia||typeof MediaRecorder==='undefined'){
-    return '录音需要支持麦克风的浏览器和安全页面，也可以直接选择文件。'
+    return '录音需要 HTTPS 和麦克风，当前可选择音频文件。'
   }
   return ''
 }

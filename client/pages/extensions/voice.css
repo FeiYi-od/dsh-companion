@@ -19,8 +19,36 @@
   background: var(--lg-surface-2);
   box-shadow: var(--lg-shadow-card);
 }
-.dshc-root .dshc-voice > .dshc-voice-card:first-child {
+.dshc-root .dshc-voice-demo {
   background: radial-gradient(ellipse at top right,var(--dshc-st-info-bg),transparent 68%),var(--lg-surface-2);
+  box-shadow: var(--lg-specular),var(--lg-shadow-card);
+  backdrop-filter: var(--dshc-appearance-backdrop,var(--lg-blur-card));
+}
+.dshc-root .dshc-voice-studio {
+  display: grid;
+  grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+  gap: clamp(16px,2.4cqi,30px);
+}
+.dshc-root :is(.dshc-voice-tuning,.dshc-voice-language,.dshc-voice-rate) {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 7px;
+  min-width: 0;
+  font-size: .9rem;
+}
+.dshc-root .dshc-voice-tuning {
+  align-content: space-between;
+  gap: 13px;
+  padding: 15px;
+  background: var(--lg-surface-3);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-r-lg);
+  box-shadow: var(--lg-specular);
+}
+.dshc-root .dshc-voice-language {gap: 3px}
+.dshc-root .dshc-voice-rate small {flex: 1 1 9rem}
+@container (max-width: 710px) {
+  .dshc-root .dshc-voice-studio {grid-template-columns: minmax(0,1fr)}
 }
 .dshc-root .dshc-voice-columns {
   display: grid;
@@ -43,10 +71,34 @@
   font-weight: 500;
 }
 .dshc-root .dshc-voice-fields {gap: 14px}
-.dshc-root .dshc-voice-tuning {
-  display: grid;
-  grid-template-columns: repeat(3,minmax(0,1fr));
-  gap: 16px;
+.dshc-root .dshc-voice-source {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: center;
+  align-items: center;
+  gap: 10px;
+  min-block-size: 7rem;
+  border: 1px dashed var(--lg-border);
+  border-radius: var(--dshc-r-md);
+  background: var(--lg-surface-3);
+  padding: 12px;
+  box-sizing: border-box;
+  text-align: center;
+}
+.dshc-root .dshc-voice-source[data-dragging=true] {
+  border-color: var(--dshc-fg-link);
+  background: var(--dshc-st-info-bg);
+}
+.dshc-root .dshc-voice-source small {width: 100%}
+.dshc-root .dshc-voice-source .dshc-voice-row {justify-content: center}
+.dshc-root .dshc-voice-time {font-variant-numeric: tabular-nums}
+.dshc-root .dshc-voice-chat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 5px 12px;
 }
 .dshc-root .dshc-voice-card :is(.dshc-input,.dshc-slider,.dshc-btn) {
   min-width: 0;
@@ -138,6 +190,5 @@
   .dshc-root .dshc-voice-columns {grid-template-columns: minmax(0,1fr)}
 }
 @container (max-width: 400px) {
-  .dshc-root .dshc-voice-tuning {grid-template-columns: minmax(0,1fr); gap: 6px}
   .dshc-root .dshc-voice-row {gap: 6px}
 }

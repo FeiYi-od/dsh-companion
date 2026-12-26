@@ -20,6 +20,20 @@ export interface DiscoveryShare {
 
 type Target = Required<Pick<ProactiveCandidate, 'contactId' | 'conversationId' | 'platform'>>
 
+/** Stable across role days. The queue still keeps the date on each individual opportunity. */
+export function discoveryLinkId(raw: string): string | undefined {
+  let url: URL
+  try { url = new URL(raw) } catch { return undefined }
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return undefined
+  url.hash = ''
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(?:utm_.*|spm_id_from|spm|vd_source|share_source|share_medium|share_plat|from|ref)$/iu.test(key)) url.searchParams.delete(key)
+  }
+  url.searchParams.sort()
+  return createHash('sha256').update(url.hostname.replace(/^www\./u, '') +
+    url.pathname.replace(/\/$/u, '') + url.search).digest('hex').slice(0, 24)
+}
+
 export function discoveryShareCandidate(discovery: DiscoveryShare, target: Target, nowMs: number,
   sharingDesire = 0.58, mode: 'standalone' | 'chat' = 'standalone'): ProactiveCandidate | undefined {
   const createdAtMs = Date.parse(discovery.atIso)
@@ -29,16 +43,8 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
   const line = (value: string, limit: number) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, limit)
   const title = line(discovery.title, 180)
   if (title === '') return undefined
-  let url: URL
-  try { url = new URL(discovery.url) } catch { return undefined }
-  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return undefined
-  url.hash = ''
-  for (const key of [...url.searchParams.keys()]) {
-    if (/^(?:utm_.*|spm_id_from|from|ref)$/iu.test(key)) url.searchParams.delete(key)
-  }
-  url.searchParams.sort()
-  const itemKey = createHash('sha256').update(url.hostname.replace(/^www\./u, '') +
-    url.pathname.replace(/\/$/u, '') + url.search).digest('hex').slice(0, 24)
+  const itemKey = discoveryLinkId(discovery.url)
+  if (!itemKey) return undefined
   const materialId = 'discovery:' + discovery.dateKey + ':' + itemKey
   const source = line(discovery.source, 70)
   const summary = line(discovery.summary ?? '', 280)

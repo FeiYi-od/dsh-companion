@@ -1,17 +1,16 @@
 import {useEffect,useRef,useState} from 'react'
 import type {AnyTransport} from '../../api/transport.ts'
-import {Button,Textarea} from '../../design-system/components/index.ts'
+import {Button,Slider,Textarea} from '../../design-system/components/index.ts'
 import {VoiceLab} from './VoiceLab.tsx'
-import {ReadAloud} from './ReadAloud.tsx'
 import {useMediaEngine} from './MediaEngine.tsx'
 import {audioAccept,audioExtension,inputAudio,microphoneIssue,recordAudio} from './voice-audio.ts'
-import {useSystemSpeech} from './voice-speech.ts'
 
 type Task='speak'|'transcribe'
 type Recording='requesting'|'recording'|'stopping'
-const sample='你好呀，今天过得怎么样？忙了一天，记得给自己留一点休息的时间。'
+const sample='主人，你回来啦？想听听我今天的故事吗？'
+const cosyLanguages='中文、英语、日语、韩语、德语、西班牙语、法语、意大利语、俄语'
 
-function AudioPreview({blob,label,download=false}:{blob:Blob;label:string;download?:boolean}){
+function AudioPreview({blob,label,download=false,autoPlay=false}:{blob:Blob;label:string;download?:boolean;autoPlay?:boolean}){
   const player=useRef<HTMLAudioElement|null>(null)
   const [url,setUrl]=useState('')
   const [error,setError]=useState(false)
@@ -26,31 +25,31 @@ function AudioPreview({blob,label,download=false}:{blob:Blob;label:string;downlo
     }
   },[blob])
   return <div className="dshc-voice-player">
-    <audio ref={player} aria-label={label} src={url||undefined} controls preload="metadata" onError={()=>setError(true)}/>
+    <audio ref={player} aria-label={label} src={url||undefined} controls autoPlay={autoPlay} preload="metadata" onError={()=>setError(true)}/>
     {download?<a href={url||undefined} download={'语音合成.'+audioExtension(blob)}>下载音频</a>:null}
     {error?<small role="alert">浏览器无法播放这段音频，{download?'可下载后使用其他播放器打开。':'请检查文件或更换音频格式。'}</small>:null}
   </div>
 }
 
-function RecordingTime(){
+function Elapsed({recording=false}:{recording?:boolean}){
   const [seconds,setSeconds]=useState(0)
   useEffect(()=>{
     const start=Date.now()
     const timer=window.setInterval(()=>setSeconds(Math.floor((Date.now()-start)/1000)),1000)
     return ()=>window.clearInterval(timer)
   },[])
-  return <span className="dshc-voice-recording">录音中 {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
+  return <span className={recording?'dshc-voice-recording':'dshc-voice-time'}>{recording?'录音中 ':''}{Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
 }
 
 export function VoicePage({transport,revision}:{transport:AnyTransport;revision:number}){
   const engine=useMediaEngine(transport,revision,'voice')
-  const speech=useSystemSpeech()
-  const [preview,setPreview]=useState(sample)
-  const [text,setText]=useState('')
+  const [text,setText]=useState(sample)
   const [input,setInput]=useState<{audio:Blob;name:string}|undefined>(undefined)
   const [result,setResult]=useState('')
   const [output,setOutput]=useState<Blob|undefined>(undefined)
   const [readError,setReadError]=useState('')
+  const [inspect,setInspect]=useState(false)
+  const [dragging,setDragging]=useState(false)
   const [speakError,setSpeakError]=useState('')
   const [recording,setRecording]=useState<Recording|undefined>(undefined)
   const [task,setTask]=useState<Task|undefined>(undefined)
@@ -58,10 +57,16 @@ export function VoicePage({transport,revision}:{transport:AnyTransport;revision:
   const capture=useRef<ReturnType<typeof recordAudio>|undefined>(undefined)
   const picker=useRef<HTMLInputElement|null>(null)
   const page=useRef<HTMLDivElement|null>(null)
-  const speaking=speech.state!=='idle'
   const unavailable=microphoneIssue()
   const busy=!!task||engine.busy||!!recording
   const length=text.trim().length
+  const limit=engine.fishVoice?115:1000
+  const speed=engine.speedControl
+  const target=speed?.target??engine.local
+  const voice=engine.fishVoice?'大肥鱼 · 3 号':target?.enabled&&target.model?target.voice:''
+  const cosy=target?.model==='cosyvoice3'
+  const speedLock=busy||engine.saving||speed?.blocked
+  useEffect(()=>{setOutput(undefined);setSpeakError('')},[engine.version])
 
   function pausePlayers(except?:EventTarget|null){
     page.current?.querySelectorAll('audio').forEach(audio=>{if(audio!==except)audio.pause()})
@@ -80,14 +85,12 @@ export function VoicePage({transport,revision}:{transport:AnyTransport;revision:
   useEffect(()=>{
     const host=page.current
     function play(event:Event){
-      speech.stop()
       pausePlayers(event.target)
     }
     function leave(){
       discard()
       cancel()
       pausePlayers()
-      speech.stop()
     }
     host?.addEventListener('play',play,true)
     window.addEventListener('pagehide',leave)
@@ -113,7 +116,6 @@ export function VoicePage({transport,revision}:{transport:AnyTransport;revision:
   }
   function record(){
     if(busy||capture.current||unavailable)return
-    speech.stop()
     pausePlayers()
     setRecording('requesting')
     setReadError('')
@@ -131,7 +133,8 @@ export function VoicePage({transport,revision}:{transport:AnyTransport;revision:
   // 取消后即使引擎的旧 Promise 较晚返回，也不能覆盖下一次操作。
   async function run(kind:Task){
     if(!engine.ready||busy||request.current)return
-    if(kind==='speak'?(!engine.canSpeak||!length||length>1000):(!engine.canRead||!input))return
+    if(kind==='speak'?(!engine.canSpeak||!length||length>limit):(!engine.canRead||!input))return
+    pausePlayers()
     const job={cancel:engine.cancel}
     request.current=job
     setTask(kind)
@@ -162,100 +165,151 @@ export function VoicePage({transport,revision}:{transport:AnyTransport;revision:
   }
 
   return <div className="dshc-voice" ref={page}>
-    <section className="dshc-voice-card" aria-label="本机语音">
+    <section className="dshc-voice-card dshc-voice-demo" aria-label="声音试听">
+      <div className="dshc-voice-bar">
+        <div className="dshc-voice-row">
+          <h2>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M2 10v4m4-8v12m4-16v20m4-14v8m4-11v14m4-9v4"/>
+            </svg>
+            {voice||'声音试听'}
+          </h2>
+          {voice?<span className="dshc-voice-status">{engine.fishVoice?'默认声线':speed?.route==='api'?'外部 API':'本地声线'} · {target.speed??1}×</span>:null}
+        </div>
+        <Button size="sm" aria-expanded={inspect} disabled={!!recording||task==='transcribe'}
+          onClick={()=>setInspect(!inspect)}>识别自检</Button>
+      </div>
+      <div className={voice?'dshc-voice-studio':'dshc-voice-fields'}>
+        {voice?<div className="dshc-voice-tuning">
+          <div className="dshc-voice-language">
+            <strong>{cosy?'CosyVoice3':target.model} · 适用语言</strong>
+            <small>{cosy?'完整模型支持'+cosyLanguages+'。':'语言支持未知，请以当前模型和声线的说明为准。'}</small>
+            {cosy?<small>{engine.fishVoice?'NAS 备用仅支持中文短句，试听最多 '+limit+' 字。':''}实际支持取决于服务和声线，请先试听。</small>:null}
+          </div>
+          {speed?<div className="dshc-voice-rate">
+            <Slider label="语速" value={speed.value} min={.5} max={2} step={.01} unit="×"
+              disabled={speedLock} onChange={speed.change}/>
+            <div className="dshc-voice-row">
+              <Button size="sm" disabled={speedLock||!speed.changed}
+                loading={engine.saving&&speed.changed} onClick={speed.save}>保存语速</Button>
+              {speed.changed?<Button size="sm" variant="ghost" disabled={speedLock}
+                onClick={()=>speed.change(target.speed??1)}>还原</Button>:null}
+              {speed.message?<small role={speed.changed?'alert':'status'}>{speed.message}</small>:
+                <small>{speed.blocked?'请先在配置模型中保存或放弃更改。':engine.saving&&speed.changed?'正在保存…':
+                  speed.changed?'尚未保存':speed.route==='local'?'用于试听和主人私聊':'仅用于外部 API 试听'}</small>}
+            </div>
+          </div>:null}
+        </div>:null}
+        <div className="dshc-voice-fields">
+          <label>想让她说什么？
+            <Textarea aria-label="合成文本" rows={4} disabled={task==='speak'} value={text} placeholder="输入一句想听的话"
+              onChange={event=>compose(event.target.value)}/>
+          </label>
+          <div className="dshc-voice-bar">
+            <div className="dshc-voice-row">
+              <Button variant="primary" loading={task==='speak'} disabled={!engine.canSpeak||busy||!length||length>limit}
+                onClick={()=>void run('speak')}>{task==='speak'?'正在合成':'生成并试听'}</Button>
+              {task==='speak'?<><Elapsed/><Button onClick={cancel}>取消合成</Button></>:
+                <Button variant="ghost" size="sm" disabled={busy} onClick={()=>compose(sample)}>恢复示例</Button>}
+            </div>
+            <small role={length>limit?'alert':undefined}>{length>limit?'请缩短文本 · ':''}{length} / {limit}</small>
+          </div>
+          {!engine.canSpeak&&!busy&&!engine.saving&&!engine.dirty?<small>请在「配置模型」中设置合成模型和音色，或授权本次使用外部服务。</small>:null}
+          {speakError?<div>
+            <p role="alert">{speakError}</p>
+            {engine.fishVoice?<small>未切换声线。请检查 3 号语音服务，或用「恢复示例」试一句中文短句。</small>:null}
+          </div>:null}
+          {output?<div hidden={!!recording}><AudioPreview blob={output} label="模型合成试听" download autoPlay/></div>:null}
+        </div>
+      </div>
+      {!engine.fishVoice&&engine.quickVoices?.length?<div className="dshc-voice-shortcuts">
+        <small>点击声线即保存到对应路线。主人私聊使用本地声线，外部 API 仍需逐次授权。</small>
+        {engine.quickVoices.map(group=><div key={group.route} role="group" aria-label={group.label+'常用声线'}>
+          <strong>{group.label}</strong>
+          <div className="dshc-voice-row">{group.items.map(item=>
+            <Button size="sm" key={item.name} aria-pressed={item.active} disabled={busy||engine.saving||item.active}
+              title={item.model+' · '+item.voice} onClick={item.apply}>{item.name} · {item.speed}×</Button>
+          )}</div>
+        </div>)}
+      </div>:null}
+    </section>
+    {inspect?<section className="dshc-voice-card dshc-voice-inspect" aria-label="识别自检">
       <div className="dshc-voice-bar">
         <h2>
-          <svg aria-hidden="true" viewBox="0 0 32 32" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-            <path d="M4 14v4m5-9v14m5-18v22m5-16v10m5-13v16m5-10v4"/>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 10v1a7 7 0 0 0 14 0v-1m-7 8v4m-3 0h6"/>
           </svg>
-          本机语音
+          识别自检
         </h2>
-        <span className="dshc-voice-status dshc-read-status" role="status" data-playing={speaking}>
-          {speaking?speech.state==='paused'?'已暂停':'正在朗读':speech.finished?'朗读完成':'系统音色 · 无需模型'}
-        </span>
+        <small>最多 8 MiB</small>
       </div>
-      <ReadAloud speech={speech} text={preview} onChange={setPreview} recording={!!recording} pausePlayers={pausePlayers}/>
-    </section>
-
-    {engine.settings}
-    <VoiceLab engine={engine} source={input?.audio} disabled={busy||engine.dirty||engine.saving}
-      onPlay={()=>{speech.stop();pausePlayers()}} Player={AudioPreview}/>
-    {!engine.ready&&!task?<p role="status">使用识别和合成前，请检查上方的模型设置和本次授权。</p>:null}
-    {engine.route?<small>最近使用的渠道 · {engine.route}</small>:null}
-    <div className="dshc-voice-columns">
-      <section className="dshc-voice-card" aria-label="语音识别">
-        <h2>语音识别</h2>
-        <p>支持 WebM、MP3、WAV、OGG、MP4、M4A，最大 8 MiB。点击开始识别后才会提交音频。</p>
-        <input ref={picker} hidden type="file" aria-label="选择音频文件" accept={audioAccept} disabled={busy}
-          onChange={event=>{
-            const file=event.target.files?.[0]
-            event.target.value=''
-            if(file)choose(file)
-          }}/>
-        <div className="dshc-voice-row">
-          {recording?<>
-            {recording==='recording'?<>
-              <RecordingTime/>
-              <Button onClick={()=>{setRecording('stopping');capture.current?.stop()}}>停止录音</Button>
-            </>:<span role="status">{recording==='requesting'?'等待麦克风授权…':'正在保存录音…'}</span>}
-            <Button variant="ghost" onClick={discard}>取消录音</Button>
-          </>:<>
+      <input ref={picker} hidden type="file" aria-label="选择音频文件" accept={audioAccept} disabled={busy}
+        onChange={event=>{
+          const file=event.target.files?.[0]
+          event.target.value=''
+          if(file)choose(file)
+        }}/>
+      <div className="dshc-voice-source" data-dragging={dragging&&!busy}
+        onDragOver={event=>{
+          event.preventDefault()
+          if(!event.dataTransfer)return
+          event.dataTransfer.dropEffect=busy?'none':'copy'
+          setDragging(!busy&&event.dataTransfer.types.includes('Files'))
+        }}
+        onDragLeave={event=>{
+          if(event.currentTarget instanceof Node&&event.relatedTarget instanceof Node&&event.currentTarget.contains(event.relatedTarget))return
+          setDragging(false)
+        }}
+        onDrop={event=>{
+          event.preventDefault()
+          setDragging(false)
+          if(busy||!event.dataTransfer)return
+          const files=event.dataTransfer.files
+          if(files.length===1&&files[0])choose(files[0])
+          else{
+            setInput(undefined)
+            setResult('')
+            setReadError('请一次拖入一个音频文件。')
+          }
+        }}>
+        {recording?<>
+          {recording==='recording'?<>
+            <Elapsed recording/>
+            <Button onClick={()=>{setRecording('stopping');capture.current?.stop()}}>停止录音</Button>
+          </>:<span role="status">{recording==='requesting'?'等待麦克风授权…':'正在保存录音…'}</span>}
+          <Button variant="ghost" onClick={discard}>取消录音</Button>
+        </>:<>
+          <div className="dshc-voice-row">
             <Button disabled={busy} onClick={()=>picker.current?.click()}>选择文件</Button>
             <Button disabled={busy||!!unavailable} onClick={record}>开始录音</Button>
-          </>}
-        </div>
-        {unavailable?<small>{unavailable}</small>:null}
-        {engine.ready&&!engine.canRead&&!busy?<small>请在上方配置识别模型或确认本次授权。</small>:null}
-        {input&&!recording?<>
-          <div className="dshc-voice-bar">
-            <small>{input.name} · {Math.ceil(input.audio.size/1024)} KiB</small>
-            <Button variant="ghost" size="sm" disabled={busy}
-              onClick={()=>{setInput(undefined);setResult('');setReadError('')}}>移除</Button>
           </div>
-          <AudioPreview blob={input.audio} label="待识别音频"/>
-        </>:null}
-        {readError?<p role="alert">{readError}</p>:null}
-        <div className="dshc-voice-row">
-          <Button variant="primary" loading={task==='transcribe'} disabled={!engine.canRead||busy||!input}
-            onClick={()=>void run('transcribe')}>{task==='transcribe'?'正在识别':'开始识别'}</Button>
-          {task==='transcribe'?<Button onClick={cancel}>取消识别</Button>:null}
-        </div>
-        {result?<div className="dshc-voice-fields">
-          <label>识别结果<Textarea aria-label="识别结果" readOnly rows={3} value={result}/></label>
-          <Button size="sm" disabled={busy} onClick={()=>compose(result)}>填入合成文本</Button>
-        </div>:null}
-      </section>
-      <section className="dshc-voice-card" aria-label="模型合成">
+          <small>拖放音频到这里 · 支持 MP3、WAV、M4A、WebM、OGG、MP4</small>
+          {unavailable?<small>{unavailable}</small>:null}
+        </>}
+      </div>
+      {!engine.canRead&&!busy&&!engine.saving&&!engine.dirty?<small>请在「配置模型」中设置识别模型，或授权本次使用外部服务。</small>:null}
+      {input&&!recording?<>
         <div className="dshc-voice-bar">
-          <h2>模型合成</h2>
-          <Button variant="ghost" size="sm" disabled={!preview.trim()||busy} onClick={()=>compose(preview)}>使用试听文本</Button>
+          <small>{input.name} · {Math.ceil(input.audio.size/1024)} KiB</small>
+          <Button variant="ghost" size="sm" disabled={busy}
+            onClick={()=>{setInput(undefined);setResult('');setReadError('')}}>移除</Button>
         </div>
-        {engine.quickVoices?.length?<div className="dshc-voice-shortcuts">
-          <small>点击声线即保存到对应路线。语音回复仅限已验证主人私聊，使用本地声线。外部 API 仍需逐次授权。</small>
-          {engine.quickVoices.map(group=><div key={group.route} role="group" aria-label={group.label+'常用声线'}>
-            <strong>{group.label}</strong>
-            <div className="dshc-voice-row">{group.items.map(item=>
-              <Button size="sm" key={item.name} aria-pressed={item.active} disabled={busy||engine.saving||item.active}
-                title={item.model+' · '+item.voice} onClick={item.apply}>{item.name} · {item.speed}×</Button>
-            )}</div>
-          </div>)}
-        </div>:null}
-        <label>合成文本
-          <Textarea aria-label="合成文本" rows={4} disabled={task==='speak'} value={text} placeholder="输入要合成的文字，最多 1000 字"
-            onChange={event=>compose(event.target.value)}/>
-        </label>
-        {engine.ready&&!engine.canSpeak&&!busy?<small>请在上方配置合成模型或确认本次授权。</small>:null}
-        <div className="dshc-voice-bar">
-          <div className="dshc-voice-row">
-            <Button variant="primary" loading={task==='speak'} disabled={!engine.canSpeak||busy||!length||length>1000}
-              onClick={()=>void run('speak')}>{task==='speak'?'正在合成':'合成语音'}</Button>
-            {task==='speak'?<Button onClick={cancel}>取消合成</Button>:null}
-          </div>
-          <small role={length>1000?'alert':undefined}>{length>1000?'请缩短文本 · ':''}{length} / 1000</small>
-        </div>
-        {speakError?<p role="alert">{speakError}</p>:null}
-        {output&&!recording?<AudioPreview blob={output} label="模型合成试听" download/>:null}
-      </section>
-    </div>
+        <AudioPreview blob={input.audio} label="待识别音频"/>
+      </>:null}
+      {readError?<p role="alert">{readError}</p>:null}
+      <div className="dshc-voice-row">
+        <Button variant="primary" loading={task==='transcribe'} disabled={!engine.canRead||busy||!input}
+          onClick={()=>void run('transcribe')}>{task==='transcribe'?'正在识别':'开始识别'}</Button>
+        {task==='transcribe'?<Button onClick={cancel}>取消识别</Button>:<small>点击识别才会提交音频。个人声线可直接使用这段音频，无需先识别。</small>}
+      </div>
+      {result?<div className="dshc-voice-fields">
+        <label>识别结果<Textarea aria-label="识别结果" readOnly rows={3} value={result}/></label>
+        <Button size="sm" disabled={busy} onClick={()=>compose(result)}>填入合成文本</Button>
+      </div>:null}
+    </section>:null}
+    {engine.settings}
+    <VoiceLab engine={engine} source={input?.audio} disabled={busy||engine.dirty||engine.saving}
+      onPlay={()=>pausePlayers()} Player={AudioPreview}/>
+    {engine.route?<small>最近使用的渠道 · {engine.route}</small>:null}
   </div>
 }

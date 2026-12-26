@@ -1,4 +1,5 @@
 import { makeRng } from './random.ts'
+import { novelSessionPace } from './novel-pace.ts'
 import { creativeKindOf } from './creative-artifacts.ts'
 import { shiftWeekSchedule, weekScopedBlockId } from './schedule-view.ts'
 import { synthesizeWeek } from './schedule-synth.ts'
@@ -422,7 +423,7 @@ function leisureDetail(
   fallback: string,
   interestNames: readonly string[],
   novelTopics: readonly string[],
-  chapters: number,
+  chapters: number | undefined,
   focusTopic = '',
 ): string {
   const placeName = place.name
@@ -441,7 +442,8 @@ function leisureDetail(
       return `在${placeName}逛逛贴吧，${hint === '' ? '看看常逛贴吧的新帖和讨论' : `看看${hint}相关贴吧的新帖和讨论`}，有意思的帖子就点进去读读${focusSuffix}`
     case 'novel': {
       const topic = novelTopics.slice(0, 2).join('、')
-      return `在${placeName}接着追更书架上的 TXT 小说，连看 ${chapters} 集。${topic === '' ? '' : `最近偏爱${topic}题材，`}遇到喜欢的段落就停下来多读两遍`
+      const pace = chapters === undefined ? '按书长和本周阅读次数自动分章' : `每次最多读 ${chapters} 章`
+      return `在${placeName}接着读书架上的小说，${pace}。${topic === '' ? '' : `最近偏爱${topic}题材，`}遇到喜欢的段落就停下来多读两遍`
     }
     case 'news':
       return `在${placeName}翻翻网页新闻，${hint === '' ? '挑几篇想读的报道' : `挑几篇和${hint}有关的报道`}，把值得留意的记下来`
@@ -464,7 +466,7 @@ function extendedLeisureBlocks(
   options: LeisureOptions,
 ): readonly LeisurePlacement[] {
   const slots = Math.max(1, Math.min(4, Math.trunc(options.slots)))
-  const chapters = Math.max(1, Math.min(8, Math.trunc(options.generation?.novelChaptersPerSession ?? 3)))
+  const { chaptersPerSession: chapters } = novelSessionPace(options.generation ?? {})
   const interests = readCharacterInterests(options.character)
   const interestNames = interests.map((interest) => interest.name)
   const topics = novelTopicsOf(options.character, options.generation)
@@ -485,9 +487,14 @@ function extendedLeisureBlocks(
 
     const rotation = options.generation?.rotateBrowsePlatforms
       ? rotatingPlatforms(day, slots, weights) : []
+    // 保留权重抽取。若本周还没排上，最后两天尝试留一个时段，避免平台轮换占满整周。
+    const reserveNovel = weights.novel > 0 && day >= days[days.length - 2]! &&
+      !placements.some(({ block }) => block.activityKind === 'novel-reading')
     for (let slot = 0; slot < slots; slot += 1) {
       const draw = random()
-      const key = rotation[slot] ?? pickWeightedLeisure(LEISURE_KEYS, weights, chosen, draw)
+      const weighted = pickWeightedLeisure(LEISURE_KEYS, weights, chosen, draw)
+      const key = (reserveNovel && slot === slots - 1 && !chosen.has('novel')) || (slots === 1 && weighted === 'novel')
+        ? 'novel' : rotation[slot] ?? weighted
       if (key === undefined) break
       chosen.add(key)
       const affinity = BROWSE_PLATFORM_SET.has(key) ? options.platformAffinity?.[key as BrowsePlatformKey] : undefined
@@ -514,7 +521,7 @@ function extendedLeisureBlocks(
       if (placement === undefined) continue
 
       const activity = leisureActivities[key]
-      const title = key === 'novel' ? `连看 ${chapters} 集小说` : activity.title
+      const title = key !== 'novel' ? activity.title : chapters === undefined ? '读小说（自动分章）' : `读小说（最多 ${chapters} 章）`
       const block: ScheduleBlock = {
         blockId: GENERATED_PREFIX + activity.kind + '-' + day,
         dateIso: day,
@@ -723,7 +730,10 @@ export function buildRotatingWeek(input: {
       hasOwn(input.leisureWeights, 'douyin') ||
       hasOwn(input.leisureWeights, 'tieba') ||
       hasOwn(input.leisureWeights, 'novel'))
+  const hasNovelSettings = generation !== undefined && (generation.enableNovelReading === true ||
+    hasOwn(generation, 'novelReadingMode') || hasOwn(generation, 'novelChaptersPerSession'))
   const hasExtendedGeneration = generation !== undefined && (
+    hasNovelSettings ||
     hasOwn(generation, 'enableZhihuBrowsing') ||
     hasOwn(generation, 'enableXiaoheiheBrowsing') ||
     hasOwn(generation, 'enableDouyinBrowsing') ||
@@ -731,7 +741,7 @@ export function buildRotatingWeek(input: {
     hasOwn(generation, 'enableNovelReading') ||
     hasOwn(generation, 'dailyLeisureSlots'))
   const extended = hasExtendedWeights || hasExtendedGeneration || hasConnectedBrowse || hasExplicitDouyin || hasExplicitTieba || hasAnyAffinityBoost
-  const legacy = input.leisureWeights === undefined && !hasConnectedBrowse && !hasExplicitDouyin && !hasExplicitTieba && !hasAnyAffinityBoost
+  const legacy = input.leisureWeights === undefined && !hasNovelSettings && !hasConnectedBrowse && !hasExplicitDouyin && !hasExplicitTieba && !hasAnyAffinityBoost
   const wantsLeisure = input.leisureWeights !== undefined || input.scheduleBilibiliBrowsing === true || extended
   let leisure: readonly LeisurePlacement[] = []
   if (wantsLeisure) {

@@ -24,6 +24,8 @@ export interface SavedVideoPrefix {
   audio:boolean
   end:number
   segments:SavedVideoSegment[]
+  /** Valid answers beyond a hole. These do not count towards end or progress. */
+  later?:SavedVideoSegment[]
 }
 export interface LoadPrefixOptions {
   /** Duration of the clip being played now. A larger drift invalidates the prefix. */
@@ -92,38 +94,43 @@ export function createVideoCheckpointStore(db:DatabaseSync):VideoCheckpointStore
     const expected=options?.duration
     const rows=select.all(key.identity,key.sourceKey,key.page,key.modelKey) as Record<string,unknown>[]
     const segments:SavedVideoSegment[]=[]
+    const later:SavedVideoSegment[]=[]
     let end=0
     let first:SavedVideoSegment|undefined
     for(const row of rows) {
       const index=Number(row.segment_index)
-      // Only a strictly contiguous run starting at the first segment is resumable.
-      if(!Number.isInteger(index) || index!==segments.length)break
+      if(!Number.isInteger(index) || index<0 || index>=400)continue
       const updated=Number(row.updated_at)
-      if(!Number.isFinite(updated) || now-updated>ttl)break
+      if(!Number.isFinite(updated) || now-updated>ttl)continue
       const duration=Number(row.duration)
-      if(!seconds(duration,1,MAX_DURATION))break
-      if(seconds(expected,1,MAX_DURATION) && Math.abs(duration-expected!)>DURATION_TOLERANCE)break
-      if(first && Math.abs(duration-first.duration)>DURATION_TOLERANCE)break
+      if(!seconds(duration,1,MAX_DURATION))continue
+      if(seconds(expected,1,MAX_DURATION) && Math.abs(duration-expected!)>DURATION_TOLERANCE)continue
+      if(first && Math.abs(duration-first.duration)>DURATION_TOLERANCE)continue
       const start=Number(row.start_sec)
       const stop=Number(row.end_sec)
-      if(!seconds(start,0,MAX_DURATION) || !Number.isFinite(stop) || stop<=start || stop>duration+0.1)break
-      if(segments.length ? (start>end+0.05 || stop<=end) : start>0.05)break
+      if(!seconds(start,0,MAX_DURATION) || !Number.isFinite(stop) || stop<=start || stop>duration+0.1)continue
+      if(index===0 && start>0.05)continue
       const note=typeof row.note==='string'?row.note:''
-      if(!normalizeNote(note))break
+      if(!normalizeNote(note))continue
       const title=typeof row.title==='string'?row.title:''
-      if(first && title && first.title && title!==first.title)break
+      if(first && title!==first.title)continue
       const segment:SavedVideoSegment={segmentIndex:index,start,end:stop,duration,audio:Boolean(row.audio),title,note}
-      segments.push(segment)
       first??=segment
+      if(index!==segments.length || start>end+0.05 || stop<=end){
+        later.push(segment)
+        continue
+      }
+      segments.push(segment)
       end=stop
     }
     if(!first)return undefined
     return {
       title:first.title,
       duration:first.duration,
-      audio:segments.every(segment=>segment.audio),
+      audio:segments.length>0 && segments.every(segment=>segment.audio),
       end,
       segments,
+      ...(later.length?{later}:{}),
     }
   }
 

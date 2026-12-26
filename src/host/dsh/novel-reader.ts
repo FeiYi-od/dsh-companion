@@ -16,7 +16,10 @@ import type { DatabaseSync } from 'node:sqlite'
 import { hostname, publicAddress, targetUrl } from './public-web.ts'
 import type { WorkspaceRootKind } from '../../contracts/workspace-storage.ts'
 import { MAX_INPUT_BYTES } from '../../core/format/chat-document.ts'
+import { computeChaptersPerSession, novelSessionPace } from '../../core/life/novel-pace.ts'
 import type { WorkspaceFsGuard } from './workspace-fs-guard.ts'
+
+export { computeChaptersPerSession }
 
 export interface NovelChapter {
   readonly index: number
@@ -25,7 +28,7 @@ export interface NovelChapter {
   readonly charCount: number
 }
 
-export type NovelShelfStatus = 'reading' | 'finished'
+export type NovelShelfStatus = 'reading' | 'finished' | 'waiting'
 
 export interface NovelShelfEntry {
   readonly identity: string
@@ -35,6 +38,7 @@ export interface NovelShelfEntry {
   readonly localPath?: string
   readonly genre?: string
   readonly totalChapters: number
+  /** 对外为下一章编号（从 1 开始），数据库 next_chapter 保留旧版已读章数。 */
   readonly nextChapter: number
   readonly status: NovelShelfStatus
   readonly updatedAt: string
@@ -50,6 +54,9 @@ export interface NovelReadingRun {
   readonly fromChapter: number
   readonly toChapter: number
   readonly chaptersRead: number
+  /** 旧记录未保存字数和提要，不按抽样摘录反推。 */
+  readonly charsRead?: number
+  readonly summary?: string
   readonly chapterTitles: readonly string[]
   readonly excerptNotes: readonly string[]
   readonly sourceLabel: string
@@ -68,9 +75,11 @@ export interface NovelReaderDeps {
   readonly storageGuard?: WorkspaceFsGuard
   readonly extraDirs?: readonly string[]
   readonly search?: (query: string, signal: AbortSignal) => Promise<readonly NovelSearchHit[]>
-  readonly fetchText?: (url: string, signal: AbortSignal) => Promise<{ url: string; bytes: Uint8Array } | undefined>
+  readonly fetchText?: (url: string, signal: AbortSignal) => Promise<NovelDownload | undefined>
   readonly now?: () => number
 }
+
+interface NovelDownload { readonly url: string; readonly bytes: Uint8Array; readonly contentType?: string }
 
 const MAX_NOVEL_BYTES = MAX_INPUT_BYTES
 const MIN_NOVEL_BYTES = 300
@@ -86,67 +95,123 @@ const DEFAULT_DISCOVERY_TOPICS: readonly string[] = [
   '轻松 日常 完本',
 ]
 
-/**
- * 按「约 1 个月（30 天）看完一本长篇网络小说」动态计算每次追更章数：
- * - 短篇/测试文本（≤12 章）默认每次 3 章，保持节奏自然；
- * - 中长篇网文（>12 章）按 totalChapters / 30 动态取 [10, 45] 章（约 5–10 万字/天）。
- */
-export function computeChaptersPerSession(totalChapters: number, explicit?: number): number {
-  if (explicit !== undefined && Number.isFinite(explicit)) {
-    return Math.max(1, Math.min(50, Math.trunc(explicit)))
-  }
-  if (totalChapters <= 12) return 3
-  return Math.max(10, Math.min(45, Math.ceil(totalChapters / 30)))
-}
+const NOT_A_BOOK = /购物车|加入购物袋|商品详情|商品目录|商品编号|图书商城|在线商城|当当网|京东商城|淘宝网|立即购买|领券|优惠券|图书批发|二手书|小说排行榜|小说推荐榜|小说书单|读后感|书评|百科词条|百度百科|新闻报道|新闻资讯|用户协议|隐私政策|产品说明|操作手册|使用教程|access denied|captcha|shopping cart|add to cart/iu
+const PROMOTION = /扫码(?:下载|关注|阅读)|下载.{0,8}(?:客户端|APP)|打开.{0,8}(?:客户端|APP)|请收藏|加入书架|推荐票|求月票|打赏作者|投月票|广告位|点击下载|^广告[：:\s]|^推广[：:\s]|^(?:上一[章页]|下一[章页]|章节目录|返回目录|本章完|手机阅读|最新网址|记住本站)/iu
+const PAYWALL = /付费解锁|本章为?VIP|订阅本章|购买本章|(?:请先)?登录后(?:才能|可)?(?:继续)?阅读|解锁(?:本章|后续)|验证码验证|请完成安全验证/iu
+const NONFICTION = /新华社|中新网|本报讯|责任编辑[:：]|记者[：:]|来源[:：].{0,12}新闻|课后习题|本章学习目标|技术文档|安装指南|软件教程|学术论文|研究报告|常见问题解答|图书参数|作者简介[\s\S]{0,60}出版信息/u
 
-/** 从公开网页 HTML 中清洗并提取纯文本小说正文（去除脚本、样式、导航与标签）。 */
-function extractProseFromHtml(html: string): string {
-  const withoutBlocks = html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/giu, '\n')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/giu, '\n')
-    .replace(/<(?:nav|header|footer|aside|noscript)\b[^>]*>[\s\S]*?<\/(?:nav|header|footer|aside|noscript)>/giu, '\n')
-    .replace(/<(?:br|\/p|\/div|\/li|\/h[1-6]|\/section|\/article)\b[^>]*>/giu, '\n')
-    .replace(/<[^>]+>/gu, '')
+function unescapeHtml(value: string): string {
+  return value
+    .replace(/&#(x[\da-f]{1,6}|\d{1,7});/giu, (_, n: string) => {
+      const code = Number.parseInt(n.replace(/^x/iu, ''), /^x/iu.test(n) ? 16 : 10)
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+    })
     .replace(/&nbsp;/giu, ' ')
+    .replace(/&(?:emsp|ensp);/giu, ' ')
     .replace(/&amp;/giu, '&')
     .replace(/&lt;/giu, '<')
     .replace(/&gt;/giu, '>')
     .replace(/&quot;/giu, '"')
-    .replace(/&#39;/giu, "'")
-  const lines = cleanText(withoutBlocks)
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.length >= 6 || HEADER_PATTERN.test(line))
-  return lines.join('\n\n')
+    .replace(/&apos;/giu, "'")
 }
 
-function sampleRepresentativeChapters(selected: readonly NovelChapter[], maxNotes = 6): readonly NovelChapter[] {
-  if (selected.length <= maxNotes) return selected
-  const picked: NovelChapter[] = []
-  const lastIndex = selected.length - 1
-  for (let i = 0; i < maxNotes; i += 1) {
-    const idx = Math.round((i * lastIndex) / (maxNotes - 1))
-    const ch = selected[idx]
-    if (ch && !picked.includes(ch)) picked.push(ch)
+/** 只读可见的静态文字。保留短对话，跳过链接目录、评论、推广及脚本中的伪正文。 */
+function extractProseFromHtml(html: string) {
+  const title = unescapeHtml(/<title\b[^>]*>([^<]{1,300})</iu.exec(html)?.[1] ?? '').trim()
+  const novelMarkup = /\bog:novel:|(?:class|id)\s*=\s*["'][^"']{0,80}(?:chapter|novel|read)[-_]?(?:content|text|body)/iu.test(html)
+  const markup = html.replace(/<!--[\s\S]*?-->/gu, '')
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, '')
+  const parts: string[] = []
+  let blocked = ''
+  let depth = 0
+  for (const match of markup.matchAll(/<(\/?)([\w-]+)\b([^<>]*)>|<![^<>]*>|[^<]+/gu)) {
+    const tag = match[2]?.toLowerCase()
+    if (!tag) {
+      if (!blocked && !match[0].startsWith('<')) parts.push(match[0])
+      continue
+    }
+    const attrs = (match[3] ?? '').replaceAll('_', '-')
+    if (blocked) {
+      if (tag === blocked) {
+        depth += match[1] ? -1 : 1
+        if (depth === 0) blocked = ''
+      }
+      continue
+    }
+    if (!match[1] && !/^(?:br|hr|img|input|meta|link|source|wbr)$/u.test(tag) && !attrs.endsWith('/') &&
+      (/^(?:head|title|script|style|noscript|template|nav|header|footer|aside|form|select|button|svg|iframe|table|a|ul|ol)$/u.test(tag) ||
+        /\b(?:class|id)\s*=\s*["']?[^"'>]*\b(?:ad|ads|advert\w*|banner|catalog|toc|comment\w*|recommend\w*|sidebar|toolbar|copyright|promotion|pagination|footer|menu)\b|(?:^|\s)hidden\b|display:\s*none/iu.test(attrs))) {
+      blocked = tag
+      depth = 1
+      parts.push('\n')
+      continue
+    }
+    if (/^(?:br|p|div|h[1-6]|section|article|main|pre)$/u.test(tag)) parts.push('\n')
   }
-  return picked
+  const text = cleanText(unescapeHtml(parts.join(''))).split('\n').map(line => line.trim())
+    .filter(line => line && !PROMOTION.test(line)).join('\n\n')
+  return { title, text, novelMarkup }
 }
+
+/** TXT 和网页共用正文门槛，避免把长目录、新闻、商品介绍或下载提示分集入架。 */
+function isNovelProse(text: string, title: string, plainTextOrReader: boolean): boolean {
+  if (text.length < MIN_ONLINE_CHARS || NOT_A_BOOK.test(title) || PAYWALL.test(text)) return false
+  const sample = text.slice(0, 16000)
+  if (NOT_A_BOOK.test(sample.slice(0, 500)) || NONFICTION.test(title + '\n' + sample)) return false
+  if ((sample.match(/ISBN|出版社[：:]|定价[：:]|售价|京东价|会员价|包邮|折扣价|￥\s*\d|加入购物车|立即购买|商品参数|限时抢购|扫码下载|点击下载|广告推广|https?:\/\//giu) ?? []).length >= 3) return false
+  const body = sample.replace(HEADER_PATTERN, '').replace(/\s+/gu, '')
+  if (body.length < 360 || body.length < sample.length * 0.35 || (body.match(/[。！？!?….]/gu) ?? []).length < 4) return false
+  if ((body.match(/\p{L}/gu) ?? []).length < body.length * 0.55) return false
+  const chapter = new RegExp(HEADER_PATTERN.source, 'imu').test(sample)
+  const story = /小说|言情|武侠|科幻|短篇|连载|第[零一二三四五六七八九十百千万\d]+[章回节]|chapter\s+\d|fiction|novel/iu.test(title)
+  const narrative = /[“「『].{1,80}[”」』]|说道|问道|答道|低声|转身|抬头|回头|望着|看着|忽然|突然|只见|不由得|他[们的走说想看听]|她[们的走说想看听]|(?:he|she) (?:said|asked|looked)/iu.test(sample)
+  return chapter || (plainTextOrReader && story) || (narrative && (story || plainTextOrReader || /《[^》]+》/u.test(title)))
+}
+
+/** 大批量阅读按连续区间记提要，标出摘录的真实来源，全文覆盖另计。 */
+function readingNotes(selected: readonly NovelChapter[]) {
+  const chapterTitles: string[] = []
+  const excerptNotes: string[] = []
+  const count = Math.min(6, selected.length)
+  for (let i = 0; i < count; i++) {
+    const first = selected[Math.floor(i * selected.length / count)]!
+    const last = selected[Math.floor((i + 1) * selected.length / count) - 1]!
+    if (first === last) {
+      chapterTitles.push(first.title)
+      excerptNotes.push(summarizeChapterExcerpt(first))
+    } else {
+      chapterTitles.push(`第 ${first.index}–${last.index} 章 · ${first.title} 至 ${last.title}`)
+      excerptNotes.push([first, last].map(ch => `第 ${ch.index} 章「${clipExcerpt(summarizeChapterExcerpt(ch), 58)}」`).join(' … '))
+    }
+  }
+  const charsRead = selected.reduce((sum, ch) => sum + ch.charCount, 0)
+  const summary = `第 ${selected[0]!.index}–${selected.at(-1)!.index} 章，共 ${selected.length} 章，${charsRead} 字。`
+    + excerptNotes.map(note => clipExcerpt(note, 52)).join(' … ')
+  return { chapterTitles, excerptNotes, charsRead, summary }
+}
+
+function endStatus(title: string, tail: string): NovelShelfStatus {
+  if (/全文完|全书完|正文完结|大结局|全文结束/u.test(tail.slice(-100))) return 'finished'
+  return /连载|待续|更新中|to be continued/iu.test(title + tail.slice(-100)) ? 'waiting' : 'finished'
+}
+
 const MAX_EXCERPT_CHARS = 140
 const HEADER_PATTERN =
-  /^[ \t\u3000]*(?:第[零一二三四五六七八九十百千万两0-9０-９]{1,9}[章回节集卷部话][^\n]{0,40}|(?:序章|楔子|尾声|番外)[^\n]{0,30}|Chapter\s+\d+[^\n]{0,40})$/gimu
+  /^[ \t\u3000]*(?:第[ \t\u3000]*[零一二三四五六七八九十百千万两0-9０-９]{1,9}[ \t\u3000]*[章回节集卷部话][^\n]{0,40}|(?:序章|楔子|尾声|番外)[^\n]{0,30}|Chapter[ \t]+\d+[^\n]{0,40})$/gimu
 
 const ENSURE_TABLES_SQL = `
 CREATE TABLE IF NOT EXISTS companion_novel_shelf (
   identity TEXT NOT NULL, book_id TEXT NOT NULL, title TEXT NOT NULL, source_url TEXT,
   local_path TEXT, genre TEXT, total_chapters INTEGER NOT NULL, next_chapter INTEGER NOT NULL,
-  status TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(identity, book_id)
+  status TEXT NOT NULL, updated_at TEXT NOT NULL, content_hash TEXT, file_bytes INTEGER,
+  PRIMARY KEY(identity, book_id)
 );
 CREATE TABLE IF NOT EXISTS companion_novel_runs (
   identity TEXT NOT NULL, day TEXT NOT NULL, block_id TEXT NOT NULL, at_iso TEXT NOT NULL,
   book_id TEXT NOT NULL, book_title TEXT NOT NULL, from_chapter INTEGER NOT NULL,
   to_chapter INTEGER NOT NULL, chapters_read INTEGER NOT NULL, chapter_titles TEXT NOT NULL,
   excerpt_notes TEXT NOT NULL, source_label TEXT NOT NULL, source_url TEXT,
-  PRIMARY KEY(identity, day, block_id)
+  chars_read INTEGER, summary TEXT, PRIMARY KEY(identity, day, block_id)
 );
 `
 
@@ -254,7 +319,7 @@ function splitIntoEpisodes(text: string): readonly NovelChapter[] {
   return chapters
 }
 
-/** 标准中文/英文章回标题优先，识别不足 2 章时按自然段切分为固定字数分集。 */
+/** 单章连载也保留章名。没有有效正文标题时才按自然段分集。 */
 export function splitNovelChapters(rawText: string): readonly NovelChapter[] {
   const text = cleanText(rawText).trim()
   if (text === '') return []
@@ -267,7 +332,7 @@ export function splitNovelChapters(rawText: string): readonly NovelChapter[] {
     headers.push({ at: match.index, title, lineLength: rawTitle.length })
   }
 
-  if (headers.length >= 2) {
+  if (headers.length > 0) {
     const chapters: NovelChapter[] = []
     for (let index = 0; index < headers.length; index += 1) {
       const header = headers[index]
@@ -279,7 +344,7 @@ export function splitNovelChapters(rawText: string): readonly NovelChapter[] {
       if (content.length === 0) continue
       chapters.push({ index: chapters.length + 1, title: readable(header.title, 80), content, charCount: content.length })
     }
-    if (chapters.length >= 2) return chapters
+    if (chapters.length > 0) return chapters
   }
   return splitIntoEpisodes(text)
 }
@@ -332,8 +397,8 @@ function shelfFromRow(row: Record<string, unknown>): NovelShelfEntry {
     ...(localPath === undefined ? {} : { localPath }),
     ...(genre === undefined ? {} : { genre }),
     totalChapters: asNumber(row.total_chapters),
-    nextChapter: asNumber(row.next_chapter),
-    status: row.status === 'finished' ? 'finished' : 'reading',
+    nextChapter: asNumber(row.next_chapter) + 1,
+    status: row.status === 'finished' || row.status === 'waiting' ? row.status : 'reading',
     updatedAt: String(row.updated_at),
   }
 }
@@ -350,6 +415,8 @@ function runFromRow(row: Record<string, unknown>): NovelReadingRun {
     fromChapter: asNumber(row.from_chapter),
     toChapter: asNumber(row.to_chapter),
     chaptersRead: asNumber(row.chapters_read),
+    ...(typeof row.chars_read === 'number' ? { charsRead: row.chars_read } : {}),
+    ...(typeof row.summary === 'string' ? { summary: row.summary } : {}),
     chapterTitles: safeJsonStrings(row.chapter_titles),
     excerptNotes: safeJsonStrings(row.excerpt_notes),
     sourceLabel: String(row.source_label),
@@ -394,6 +461,26 @@ function bookIdFor(prefix: 'local' | 'web', key: string): string {
   return prefix + '-' + createHash('sha1').update(key).digest('hex').slice(0, 16)
 }
 
+/** 跨链接和编码比较正文，忽略排版与可变的连载尾标。 */
+function contentHash(chapters: readonly NovelChapter[], count = chapters.length): string {
+  const hash = createHash('sha256')
+  for (let i = 0; i < count; i++) {
+    hash.update(chapters[i]!.content.replace(/\s+/gu, '')
+      .replace(/[（(【\[]?(?:未完待续|待续|连载中|更新中)[。…）)】\]]*$/u, ''))
+  }
+  return hash.digest('hex')
+}
+
+function urlKey(value: string): string {
+  if (!URL.canParse(value)) return value
+  const url = new URL(value)
+  for (const key of [...url.searchParams.keys()]) {
+    if (/^(?:utm_.*|from|spm|ref|source|fbclid|gclid)$/iu.test(key)) url.searchParams.delete(key)
+  }
+  url.searchParams.sort()
+  return url.href
+}
+
 function slugFor(title: string, url: string): string {
   const base = title
     .replace(/[<>:"/\\|?*\u0000-\u001F]/gu, ' ')
@@ -416,7 +503,7 @@ function publicNovelUrl(value: string): string | undefined {
   }
 }
 
-async function defaultFetchText(value: string, callerSignal: AbortSignal): Promise<{ url: string; bytes: Uint8Array } | undefined> {
+async function defaultFetchText(value: string, callerSignal: AbortSignal): Promise<NovelDownload | undefined> {
   const deadline = AbortSignal.timeout(20_000)
   const signal = AbortSignal.any([callerSignal, deadline])
   try {
@@ -437,7 +524,7 @@ async function defaultFetchText(value: string, callerSignal: AbortSignal): Promi
         credentials: 'omit',
         signal,
         headers: {
-          accept: 'text/plain, application/octet-stream, application/xml, text/xml, */*;q=0.5',
+          accept: 'text/plain, text/html, application/xhtml+xml, application/octet-stream;q=0.8',
           'accept-encoding': 'identity',
           'user-agent': 'DSH-Companion/0.1 (novel txt reader)',
         },
@@ -454,8 +541,8 @@ async function defaultFetchText(value: string, callerSignal: AbortSignal): Promi
         await response.body?.cancel()
         return undefined
       }
-      const type = (response.headers.get('content-type') ?? '').toLowerCase()
-      if (type.includes('text/html') || type.includes('application/xhtml+xml')) {
+      const type = (response.headers.get('content-type') ?? '').split(';')[0]!.trim().toLowerCase()
+      if (type && !['text/plain', 'text/html', 'application/xhtml+xml', 'application/octet-stream'].includes(type)) {
         await response.body.cancel()
         return undefined
       }
@@ -481,7 +568,7 @@ async function defaultFetchText(value: string, callerSignal: AbortSignal): Promi
         reader.releaseLock()
       }
       if (total === 0) return undefined
-      return { url: url.href, bytes: Buffer.concat(chunks, total) }
+      return { url: url.href, bytes: Buffer.concat(chunks, total), contentType: type }
     }
     return undefined
   } catch {
@@ -498,35 +585,49 @@ export function createNovelReader(deps: NovelReaderDeps) {
   let disposed = false
 
   db.exec(ENSURE_TABLES_SQL)
+  // 存量书架保留原主键和进度。缺少元数据的旧记录在下次扫描时补齐。
+  for (const [table, fields] of [
+    ['companion_novel_shelf', ['content_hash TEXT', 'file_bytes INTEGER']],
+    ['companion_novel_runs', ['chars_read INTEGER', 'summary TEXT']],
+  ] as const) {
+    const existing = db.prepare('PRAGMA table_info(' + table + ')').all()
+    for (const field of fields) {
+      if (!existing.some(row => row.name === field.split(' ')[0])) db.exec('ALTER TABLE ' + table + ' ADD COLUMN ' + field)
+    }
+  }
 
   const insertShelf = db.prepare(
     `INSERT INTO companion_novel_shelf
-       (identity, book_id, title, source_url, local_path, genre, total_chapters, next_chapter, status, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       (identity, book_id, title, source_url, local_path, total_chapters, next_chapter, status, updated_at, content_hash, file_bytes)
+     VALUES (?, ?, ?, ?, ?, ?, 0, 'reading', ?, ?, ?)
      ON CONFLICT(identity, book_id) DO UPDATE SET
-       title = excluded.title,
-       source_url = COALESCE(excluded.source_url, companion_novel_shelf.source_url),
-       local_path = COALESCE(excluded.local_path, companion_novel_shelf.local_path),
-       genre = COALESCE(excluded.genre, companion_novel_shelf.genre),
+       local_path = excluded.local_path,
+       content_hash = excluded.content_hash,
+       file_bytes = excluded.file_bytes,
+       status = CASE WHEN excluded.total_chapters > companion_novel_shelf.total_chapters
+                     THEN 'reading' ELSE companion_novel_shelf.status END,
        total_chapters = excluded.total_chapters,
-       updated_at = excluded.updated_at`,
+       updated_at = CASE WHEN excluded.total_chapters > companion_novel_shelf.total_chapters
+                         THEN excluded.updated_at ELSE companion_novel_shelf.updated_at END`,
   )
   const listAll = db.prepare('SELECT * FROM companion_novel_shelf WHERE identity = ? ORDER BY updated_at DESC, title')
   const findOne = db.prepare('SELECT * FROM companion_novel_shelf WHERE identity = ? AND book_id = ?')
   const findCurrent = db.prepare(
-    "SELECT * FROM companion_novel_shelf WHERE identity = ? AND status = 'reading' ORDER BY updated_at DESC LIMIT 1",
+    "SELECT * FROM companion_novel_shelf WHERE identity = ? AND status = 'reading' ORDER BY updated_at DESC, title",
   )
-  const findByPath = db.prepare('SELECT 1 FROM companion_novel_shelf WHERE identity = ? AND local_path = ? LIMIT 1')
+  const findByPath = db.prepare('SELECT * FROM companion_novel_shelf WHERE identity = ? AND local_path = ? LIMIT 1')
+  const findByContent = db.prepare('SELECT 1 FROM companion_novel_shelf WHERE identity = ? AND content_hash = ? LIMIT 1')
   const updateProgress = db.prepare(
-    'UPDATE companion_novel_shelf SET total_chapters = ?, next_chapter = ?, status = ?, updated_at = ? '
+    'UPDATE companion_novel_shelf SET total_chapters = ?, next_chapter = ?, status = ?, updated_at = ?, '
+      + 'file_bytes = ?, content_hash = COALESCE(?, content_hash) '
       + 'WHERE identity = ? AND book_id = ?',
   )
   const findRun = db.prepare('SELECT * FROM companion_novel_runs WHERE identity = ? AND day = ? AND block_id = ?')
   const insertRun = db.prepare(
     `INSERT INTO companion_novel_runs
        (identity, day, block_id, at_iso, book_id, book_title, from_chapter, to_chapter,
-        chapters_read, chapter_titles, excerpt_notes, source_label, source_url)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        chapters_read, chapter_titles, excerpt_notes, source_label, source_url, chars_read, summary)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(identity, day, block_id) DO NOTHING`,
   )
   const listRuns = db.prepare(
@@ -539,8 +640,12 @@ export function createNovelReader(deps: NovelReaderDeps) {
   }
 
   function currentReading(identity: string): NovelShelfEntry | undefined {
-    const row = findCurrent.get(identity)
-    return row === undefined ? undefined : shelfFromRow(row)
+    for (const row of findCurrent.iterate(identity)) {
+      if (typeof row.local_path !== 'string') continue
+      const size = fileSize(row.local_path)
+      if (size !== undefined && size >= MIN_NOVEL_BYTES && size <= MAX_NOVEL_BYTES) return shelfFromRow(row)
+    }
+    return undefined
   }
 
   function listShelf(identity: string): readonly NovelShelfEntry[] {
@@ -571,28 +676,25 @@ export function createNovelReader(deps: NovelReaderDeps) {
     }
   }
 
-  function addLocalBook(identity: string, fullPath: string, relativePath: string): void {
+  function addLocalBook(identity: string, fullPath: string, relativePath: string, bytes: number): void {
     const normalized = process.platform === 'win32' ? canonical(fullPath).toLowerCase() : canonical(fullPath)
-    if (findByPath.get(identity, fullPath) !== undefined) return
-    const existingBook = bookIdFor('local', normalized)
-    if (findOne.get(identity, existingBook) !== undefined) {
-      // 已入架：只刷新元数据，绝不把 next_chapter 推回 0。
-      const existing = findOne.get(identity, existingBook)
-      if (existing !== undefined && typeof existing.local_path === 'string' && existing.local_path !== fullPath) {
-        insertShelf.run(identity, existingBook, String(existing.title), null, fullPath, null,
-          asNumber(existing.total_chapters), asNumber(existing.next_chapter), String(existing.status), new Date(now()).toISOString())
-      }
-      return
-    }
+    const localId = bookIdFor('local', normalized)
+    const existing = findByPath.get(identity, fullPath) ?? findOne.get(identity, localId)
+    if (existing?.file_bytes === bytes && existing.local_path === fullPath) return
     const read = readAllowedFile(fullPath)
     if (read === undefined) return
     const decoded = decodeNovelBuffer(read.bytes)
     if (decoded.text.trim() === '') return
     const chapters = splitNovelChapters(decoded.text)
     if (chapters.length === 0) return
-    const updatedAt = new Date(now()).toISOString()
-    const title = titleFromPath(relativePath)
-    insertShelf.run(identity, existingBook, title, null, fullPath, null, chapters.length, 0, 'reading', updatedAt)
+    const hash = contentHash(chapters)
+    if (!existing && findByContent.get(identity, hash)) return
+    if (existing) {
+      const previous = asNumber(existing.total_chapters)
+      if (chapters.length < previous || (existing.content_hash && contentHash(chapters, previous) !== existing.content_hash)) return
+    }
+    insertShelf.run(identity, existing?.book_id ?? localId, titleFromPath(relativePath), null, fullPath,
+      chapters.length, new Date(now()).toISOString(), hash, read.bytes.byteLength)
   }
 
   function scanGuardRoot(identity: string, root: WorkspaceRootKind, prefix: string, depth: number): void {
@@ -609,7 +711,7 @@ export function createNovelReader(deps: NovelReaderDeps) {
       if (!isTxtPath(entry.relativePath) || entry.bytes < MIN_NOVEL_BYTES || entry.bytes > MAX_NOVEL_BYTES) continue
       const resolved = guard.resolveSafePath(root, entry.relativePath)
       if (!resolved.ok) continue
-      addLocalBook(identity, resolved.fullPath, entry.relativePath)
+      addLocalBook(identity, resolved.fullPath, entry.relativePath, entry.bytes)
     }
   }
 
@@ -642,7 +744,7 @@ export function createNovelReader(deps: NovelReaderDeps) {
         if (!entry.isFile() || !isTxtPath(entry.name)) continue
         const size = fileSize(full)
         if (size === undefined || size < MIN_NOVEL_BYTES || size > MAX_NOVEL_BYTES) continue
-        addLocalBook(identity, full, entry.name)
+        addLocalBook(identity, full, entry.name, size)
       }
     }
   }
@@ -662,29 +764,46 @@ export function createNovelReader(deps: NovelReaderDeps) {
     titleHint: string,
     callerSignal: AbortSignal,
   ): Promise<NovelShelfEntry | undefined> {
-    if (guard === undefined) return undefined
+    if (guard === undefined || disposed || callerSignal.aborted || NOT_A_BOOK.test(titleHint)) return undefined
     const url = publicNovelUrl(candidateUrl)
     if (url === undefined) return undefined
     const signal = AbortSignal.any([closing.signal, callerSignal, AbortSignal.timeout(20_000)])
     const fetched = await (deps.fetchText ?? defaultFetchText)(url, signal).catch(() => undefined)
-    if (fetched === undefined || fetched.bytes.byteLength === 0 || fetched.bytes.byteLength > MAX_DOWNLOAD_BYTES) return undefined
-    const decoded = decodeNovelBuffer(fetched.bytes)
-    let text = decoded.text.trim()
-    const isHtml = /^(?:<!doctype\s+html|<html\b)/iu.test(text)
-    if (isHtml) {
-      // 支持从公开免费小说阅读页/开源书页清洗提取正文（要求至少 1800 字有效中文内容）
-      const extracted = extractProseFromHtml(text)
-      if (extracted.length < 1800) return undefined
-      text = extracted
-    } else if (text.length < MIN_ONLINE_CHARS) {
-      return undefined
-    }
+    if (signal.aborted || !fetched || !fetched.bytes.byteLength || fetched.bytes.byteLength > MAX_DOWNLOAD_BYTES) return undefined
+    const finalUrl = publicNovelUrl(fetched.url)
+    if (!finalUrl || (url.startsWith('https:') && !finalUrl.startsWith('https:'))) return undefined
+    const raw = decodeNovelBuffer(fetched.bytes).text.trim()
+    if (/[\u0000\uFFFD]/u.test(raw.slice(0, 4096))) return undefined
+    const isHtml = /html/iu.test(fetched.contentType ?? '') ||
+      /<(?:!doctype\s+html|html|body|head|article|main|h[1-6]|div|p|script|br)\b/iu.test(raw.slice(0, 4096))
+    const page = isHtml ? extractProseFromHtml(raw) : undefined
+    const text = page?.text ?? raw
+    const title = cleanTitle(page?.title || titleHint) || titleFromPath(new URL(finalUrl).pathname)
+    if (!isNovelProse(text, title + ' ' + titleHint, !page || page.novelMarkup)) return undefined
     const chapters = splitNovelChapters(text)
     if (chapters.length === 0) return undefined
-    const finalUrl = publicNovelUrl(fetched.url) ?? url
-    const title = cleanTitle(titleHint, 120) || titleFromPath(new URL(finalUrl).pathname)
-    const relativePath = 'novels/' + slugFor(title, finalUrl) + '.txt'
+    const hash = contentHash(chapters)
+    if (findByContent.get(identity, hash)) return undefined
+    const key = urlKey(finalUrl)
+    const books = listShelf(identity)
+    const existing = books.find(book => book.sourceUrl && urlKey(book.sourceUrl) === key)
+    const namedWork = /《([^》]+)》/u.exec(title)?.[1]
+    if (!existing && namedWork && books.some(book => book.status === 'finished' &&
+      (book.title === namedWork || book.title.includes('《' + namedWork + '》')))) return undefined
+    // 同一来源只接受保留全部旧章的增量，不能让广告、修订或另一本书覆盖已读内容。
+    if (existing) {
+      if (!existing.localPath || chapters.length <= existing.totalChapters) return undefined
+      const prior = readAllowedFile(existing.localPath)
+      if (!prior) return undefined
+      const old = splitNovelChapters(decodeNovelBuffer(prior.bytes).text)
+      if (old.length !== existing.totalChapters || contentHash(old) !== contentHash(chapters, old.length)) return undefined
+    }
+    const bookId = existing?.bookId ?? bookIdFor('web', key)
+    const relativePath = 'novels/' + slugFor(existing?.title ?? title, existing?.sourceUrl ?? finalUrl) + '.txt'
+    const target = guard.resolveSafePath('work', relativePath)
+    if (!target.ok || (existing ? existing.localPath !== target.fullPath : existsSync(target.fullPath))) return undefined
     const payloadBytes = isHtml ? new TextEncoder().encode(text) : fetched.bytes
+    if (payloadBytes.byteLength > MAX_DOWNLOAD_BYTES || signal.aborted) return undefined
     const written = guard.writeFile({
       root: 'work',
       relativePath,
@@ -694,9 +813,8 @@ export function createNovelReader(deps: NovelReaderDeps) {
       note: isHtml ? '自主寻书网页正文提取 TXT' : '上网看小说 TXT',
     })
     if (!written.ok) return undefined
-    const bookId = bookIdFor('web', finalUrl)
     const updatedAt = new Date(now()).toISOString()
-    insertShelf.run(identity, bookId, title, finalUrl, written.fullPath, null, chapters.length, 0, 'reading', updatedAt)
+    insertShelf.run(identity, bookId, title, finalUrl, written.fullPath, chapters.length, updatedAt, hash, payloadBytes.byteLength)
     return shelf(identity, bookId)
   }
 
@@ -717,21 +835,21 @@ export function createNovelReader(deps: NovelReaderDeps) {
     const queries: string[] = []
     const query = input.query?.trim()
     if (query !== undefined && query !== '') {
-      queries.push(query.slice(0, 80) + ' 小说 txt', query.slice(0, 80) + ' 小说 全文阅读')
+      queries.push(query.slice(0, 80) + ' 小说 正版免费阅读 正文', query.slice(0, 80) + ' 小说 公开 TXT')
     }
     const effectiveTopics = (input.topics ?? []).map((entry) => entry.trim()).filter(Boolean)
     const chosenTopics = effectiveTopics.length > 0
       ? effectiveTopics.slice(0, 2)
       : [DEFAULT_DISCOVERY_TOPICS[Math.abs(Math.floor(now() / 86_400_000)) % DEFAULT_DISCOVERY_TOPICS.length]!]
     for (const topic of chosenTopics) {
-      queries.push(topic.slice(0, 60) + ' 小说 txt', topic.slice(0, 60) + ' 免费小说 全文')
+      queries.push(topic.slice(0, 60) + ' 小说 正版免费阅读 正文', topic.slice(0, 60) + ' 小说 公开 TXT')
     }
     const uniqueQueries = [...new Set(queries)].slice(0, 4)
     if (uniqueQueries.length === 0) return undefined
 
     const txtCandidates: { readonly url: string; readonly title: string }[] = []
     const webCandidates: { readonly url: string; readonly title: string }[] = []
-    const seen = new Set<string>()
+    const seen = new Set(listShelf(input.identity).flatMap(book => book.sourceUrl ? [urlKey(book.sourceUrl)] : []))
     for (const searchQuery of uniqueQueries) {
       if (closing.signal.aborted || signal.aborted) return undefined
       const searchSignal = AbortSignal.any([closing.signal, signal, AbortSignal.timeout(15_000)])
@@ -739,8 +857,9 @@ export function createNovelReader(deps: NovelReaderDeps) {
       for (const hit of hits.slice(0, 12)) {
         if (txtCandidates.length + webCandidates.length >= 14) break
         const url = publicNovelUrl(hit.url)
-        if (url === undefined || seen.has(url)) continue
-        seen.add(url)
+        if (url === undefined || seen.has(urlKey(url)) || NOT_A_BOOK.test(hit.title + ' ' + hit.snippet) ||
+          /(?:^|\.)(?:jd\.com|dangdang\.com|taobao\.com|tmall\.com|kongfz\.com)$/iu.test(new URL(url).hostname)) continue
+        seen.add(urlKey(url))
         const item = { url, title: typeof hit.title === 'string' ? hit.title : '' }
         try {
           const parsed = new URL(url)
@@ -765,10 +884,22 @@ export function createNovelReader(deps: NovelReaderDeps) {
     return undefined
   }
 
-  async function readNextEpisodes(input: {
+  // 同一时段的重复 tick 在寻书完成前也只发起一次搜索。
+  const pending = new Map<string, Promise<NovelReadingRun | undefined>>()
+  function readNextEpisodes(input: Parameters<typeof readBatch>[0]) {
+    const key = JSON.stringify([input.identity, input.day, input.blockId])
+    const running = pending.get(key)
+    if (running) return running
+    const task = readBatch(input).finally(() => pending.delete(key))
+    pending.set(key, task)
+    return task
+  }
+
+  async function readBatch(input: {
     readonly identity: string
     readonly bookId?: string
     readonly chaptersPerSession?: number
+    readonly sessionsPerWeek?: number
     readonly day: string
     readonly blockId: string
     readonly nowMs?: number
@@ -776,17 +907,22 @@ export function createNovelReader(deps: NovelReaderDeps) {
     readonly allowOnlineSearch?: boolean
     readonly signal?: AbortSignal
   }): Promise<NovelReadingRun | undefined> {
-    if (disposed) return undefined
+    if (disposed || input.signal?.aborted) return undefined
     const prior = findRun.get(input.identity, input.day, input.blockId)
     if (prior !== undefined) return runFromRow(prior)
 
     const notify = deps.onReading?.()
     const signal = input.signal ?? new AbortController().signal
     let book = input.bookId === undefined ? currentReading(input.identity) : shelf(input.identity, input.bookId)
-    if (book === undefined && input.bookId === undefined) {
-      scanLocalNovels(input.identity)
-      book = currentReading(input.identity)
-      if (book === undefined && input.allowOnlineSearch !== false) {
+    if (book?.status !== 'reading') {
+      const books = scanLocalNovels(input.identity)
+      book = input.bookId === undefined ? currentReading(input.identity) : shelf(input.identity, input.bookId)
+      if (input.allowOnlineSearch !== false && book?.status !== 'reading') {
+        const waiting = books.filter(b => b.status === 'waiting' && b.sourceUrl && (!input.bookId || input.bookId === b.bookId))
+        const check = waiting.length ? waiting[Math.floor(now() / 86_400_000) % waiting.length] : undefined
+        if (check?.sourceUrl) book = await downloadCandidate(input.identity, check.sourceUrl, check.title, signal)
+      }
+      if (book === undefined && input.bookId === undefined && input.allowOnlineSearch !== false) {
         const added = await findAndAddOnlineNovel({
           identity: input.identity,
           ...(input.topics === undefined ? {} : { topics: input.topics }),
@@ -795,19 +931,25 @@ export function createNovelReader(deps: NovelReaderDeps) {
         if (added !== undefined) book = added
       }
     }
-    if (book === undefined || book.localPath === undefined) return undefined
-    if (book.status === 'finished') return undefined
+    if (disposed || signal.aborted || book?.status !== 'reading' || !book.localPath) return undefined
 
     const read = readAllowedFile(book.localPath)
     if (read === undefined) return undefined
     const decoded = decodeNovelBuffer(read.bytes)
     const chapters = splitNovelChapters(decoded.text)
     if (chapters.length === 0) return undefined
-    const wanted = computeChaptersPerSession(chapters.length, input.chaptersPerSession)
-    const start = Math.max(0, Math.min(Math.trunc(book.nextChapter), chapters.length))
+    // 连载在阅读过程中也可能追加，校验原有正文后再连同书签刷新指纹。
+    const stored = findOne.get(input.identity, book.bookId)
+    const changed = stored?.file_bytes !== read.bytes.byteLength || chapters.length !== book.totalChapters
+    if (chapters.length < book.totalChapters || (changed && stored?.content_hash &&
+      contentHash(chapters, book.totalChapters) !== stored.content_hash)) return undefined
+    const hash = changed ? contentHash(chapters) : null
+    const wanted = computeChaptersPerSession(chapters.length, input.chaptersPerSession, input.sessionsPerWeek)
+    const start = Math.max(0, Math.min(book.nextChapter - 1, chapters.length))
     if (start >= chapters.length) {
       const at = new Date(input.nowMs ?? now()).toISOString()
-      updateProgress.run(chapters.length, chapters.length, 'finished', at, input.identity, book.bookId)
+      updateProgress.run(chapters.length, chapters.length, endStatus(book.title, decoded.text), at,
+        read.bytes.byteLength, hash, input.identity, book.bookId)
       return undefined
     }
     const selected = chapters.slice(start, start + wanted)
@@ -819,7 +961,7 @@ export function createNovelReader(deps: NovelReaderDeps) {
     const atIso = new Date(input.nowMs ?? now()).toISOString()
     const nextChapter = start + selected.length
     const finished = nextChapter >= chapters.length
-    const sampled = sampleRepresentativeChapters(selected, 6)
+    const notes = readingNotes(selected)
     const run: NovelReadingRun = {
       identity: input.identity,
       day: input.day,
@@ -830,8 +972,7 @@ export function createNovelReader(deps: NovelReaderDeps) {
       fromChapter: first.index,
       toChapter: last.index,
       chaptersRead: selected.length,
-      chapterTitles: sampled.map((chapter) => chapter.title),
-      excerptNotes: sampled.map((chapter) => summarizeChapterExcerpt(chapter)),
+      ...notes,
       sourceLabel: book.sourceUrl === undefined ? '本地 TXT' : '自主寻书 · 网络',
       ...(book.sourceUrl === undefined ? {} : { sourceUrl: book.sourceUrl }),
     }
@@ -848,8 +989,10 @@ export function createNovelReader(deps: NovelReaderDeps) {
       updateProgress.run(
         chapters.length,
         nextChapter,
-        finished ? 'finished' : 'reading',
+        finished ? endStatus(book.title, last.content) : 'reading',
         atIso,
+        read.bytes.byteLength,
+        hash,
         input.identity,
         book.bookId,
       )
@@ -867,6 +1010,8 @@ export function createNovelReader(deps: NovelReaderDeps) {
         JSON.stringify(run.excerptNotes),
         run.sourceLabel,
         book.sourceUrl ?? null,
+        notes.charsRead,
+        notes.summary,
       )
       db.exec('RELEASE ' + savepoint)
     } catch {
@@ -881,6 +1026,7 @@ export function createNovelReader(deps: NovelReaderDeps) {
   }
 
   return {
+    sessionPace: novelSessionPace,
     scanLocalNovels,
     findAndAddOnlineNovel,
     readNextEpisodes,

@@ -42,7 +42,7 @@ const PROMPTS: Readonly<Record<CreativeArtifactKind, string>> = {
   fiction: '只写本轮原创小说正文，接着已有角色、世界和情节，挑一件眼前的冲突往深里写。让人物靠干的事和说的话露馅，别由旁白替他们解释心情；对话像活人说话，别互相念台词或讲大道理。严禁「不是……而是……」「嘴角勾起一抹弧度」「眼底闪过一丝」「空气仿佛凝固」「某种难以言喻的」这类套话，别凑三段排比，章末停在事还没完的地方，别硬拔高收尾。不复述提纲，不照搬现有作品。',
   essay: '写角色自己的原创随笔、札记或观察记录。盯住一个具体切口往里聊——一件东西、一个场面或一件让人琢磨的小反差，带着她自己的脾气和偏见，别写成四平八稳的公文。推测和记实分开说。别用「不是……而是……」「说白了」「归根结底」这类辩证套话，别排比，结尾自然停住，别灌鸡汤。',
   cultivation: '写原创虚构功法设定，用古雅但好懂的笔法交代来历、境界、练法、代价与隐患，把行气路线、器物、招式和反噬写实，别堆空话。名称与术语须原创，忌现代爽文套词和空洞排比，不摘抄现实典籍或现有仙侠作品。保持虚构属性，不写现实可实践的危险指引。',
-  script: '输出一份自包含的 JavaScript .mjs 源码，使用内存中的示例数据、纯计算和 console 输出。不得导入模块、访问文件、启动进程、访问网络或动态执行代码。',
+  script: '输出一份自包含的 JavaScript .mjs 源码，使用内存中的示例数据、纯计算和 console 输出。不得导入模块、访问文件、启动进程、访问网络或动态执行代码。小程序在独立 Worker 内运行，不能使用 window 或 document。可导出函数，请在顶层调用示例并用 console.log 展示结果。',
   game: '输出完整的单文件 HTML 小游戏，写明操作可在页面中直接游玩。把样式和 JavaScript 都内联，只使用普通 HTML、CSS、画布与事件监听。不得使用联网、跳转、外部资源、动态加载或动态插入 HTML。',
 }
 
@@ -63,6 +63,7 @@ const JS_RESTRICTED = new Set([
   'getownpropertydescriptor', 'getownpropertydescriptors', 'getownpropertynames', 'getownpropertysymbols',
   'defineproperty', 'defineproperties', '__definegetter__', '__definesetter__', '__lookupgetter__', '__lookupsetter__',
   'fetch', 'xmlhttprequest', 'websocket', 'eventsource', 'worker', 'sharedworker', 'serviceworker', 'navigator',
+  'importscripts', 'broadcastchannel', 'websocketstream',
   'postmessage', 'caches', 'indexeddb', 'localstorage', 'sessionstorage', 'cookie',
   'opendatabase', 'webtransport', 'rtcpeerconnection', 'sendbeacon', 'filereader', 'deno', 'bun', 'webassembly',
   'defaultview', 'contentwindow', 'contentdocument', 'ownerdocument', 'createelementns',
@@ -317,35 +318,101 @@ function diagnoseJavaScript(code: string, allowExports = false): string | undefi
       }
     }
   }
-  if (!tokens.some((token) => token === '=' || token === '(' || token === '=>')) return 'javascript-content: 未找到可保存的 JavaScript 代码'
-  try {
-    // Remove supported declaration export prefixes for the classic-script parser.
-    // The saved module retains its exports.
-    const declarationExports = new Set(['const', 'let', 'var', 'function', 'class'])
-    let source = ''
-    let start = 0
-    let depth = 0
-    for (const [index, token] of tokens.entries()) {
-      if (['{', '[', '(', '${'].includes(token)) depth++
-      if (['}', ']', ')'].includes(token)) depth--
-      if (token !== 'export') continue
-      const next = tokens[index + 1] ?? ''
-      const position = positions[index]!
-      const previous = tokens[index - 1]
-      if (!allowExports || depth !== 0 ||
-        previous !== undefined && previous !== ';' && previous !== '}' &&
-          !/[\n\u2028\u2029]/u.test(code.slice(positions[index - 1]! + previous.length, position)) ||
-        !declarationExports.has(next) && !(next === 'async' && tokens[index + 2] === 'function')) {
-        return 'javascript-export: 仅支持脚本顶层的独立声明导出'
+  if (allowExports && (tokens.includes('window') || tokens.includes('document'))) {
+    return 'restricted-api: 小程序在独立 Worker 内运行，不能使用 window 或 document'
+  }
+  if (!tokens.some((token) => token === '=' || token === '(' || token === '=>' || token === 'export')) {
+    return 'javascript-content: 未找到可保存的 JavaScript 代码'
+  }
+  return diagnoseSyntax(code, tokens, positions, allowExports)
+}
+
+// vm.Script parses without running model output. It has no module grammar, so
+// check local exports separately and adapt only the throwaway parser input.
+function diagnoseSyntax(code: string, tokens: string[], positions: number[], module: boolean): string | undefined {
+  const badExport = 'javascript-export: 仅支持顶层声明、默认导出及本地具名导出，禁止重复导出和从其他模块转出'
+  const syntaxError = 'javascript-syntax: JavaScript 语法错误'
+  const variables = new Set(['const', 'let', 'var'])
+  const declarations = new Set([...variables, 'function', 'class'])
+  const bindings = new Set<string>()
+  const exports = new Set<string>()
+  const references = new Set<string>()
+  const newlineBefore = (index: number) => /[\n\u2028\u2029]/u.test(
+    code.slice(positions[index - 1]! + tokens[index - 1]!.length, positions[index]))
+  let source = ''
+  let start = 0
+  let depth = 0
+  let variableList: 'local' | 'exported' | undefined
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!
+    if (['{', '[', '(', '${'].includes(token)) depth++
+    if (['}', ']', ')'].includes(token)) depth--
+    const next = tokens[index + 1] ?? ''
+    const previous = tokens[index - 1]
+    if (module && depth === 0) {
+      if (token === 'return' && !isDot(previous)) return syntaxError
+      if (token === ';' || token === 'export') variableList = undefined
+      if (variables.has(token)) variableList = previous === 'export' ? 'exported' : 'local'
+      if (declarations.has(token) || token === ',' && variableList) {
+        const name = token === 'function' && next === '*' ? tokens[index + 2] ?? '' : next
+        if (IDENTIFIER.test(name)) {
+          bindings.add(name)
+          if (token === ',' && variableList === 'exported') {
+            if (exports.has(name)) return badExport
+            exports.add(name)
+          }
+        }
       }
-      source += code.slice(start, position)
-      start = position + token.length
     }
-    source += code.slice(start)
+    if (token !== 'export') continue
+    if (!module || depth !== 0 || index > 0 && previous !== ';' && previous !== '}' && !newlineBefore(index)) {
+      return badExport
+    }
+    source += code.slice(start, positions[index])
+    start = positions[index]! + token.length
+    if (next === '{') {
+      let cursor = index + 2
+      if (tokens[cursor] === '}') return badExport
+      while (tokens[cursor] !== '}') {
+        const local = tokens[cursor++] ?? ''
+        if (!IDENTIFIER.test(local)) return badExport
+        references.add(local)
+        const alias = tokens[cursor] === 'as'
+        if (alias) cursor++
+        const name = alias ? tokens[cursor++] ?? '' : local
+        if (!IDENTIFIER.test(name) || exports.has(name)) return badExport
+        exports.add(name)
+        if (tokens[cursor] === ',') cursor++
+        else if (tokens[cursor] !== '}') return badExport
+      }
+      const after = tokens[cursor + 1]
+      if (after === 'from' || after !== undefined && after !== ';' && !newlineBefore(cursor + 1)) return badExport
+      source += ';'
+      start = positions[cursor]! + 1
+      index = cursor
+    } else if (next === 'default') {
+      if (exports.has('default')) return badExport
+      exports.add('default')
+      start = positions[index + 1]! + next.length
+      const at = index + (tokens[index + 2] === 'async' ? 3 : 2)
+      const named = (tokens[at] === 'function' || tokens[at] === 'class') && IDENTIFIER.test(tokens[at + 1] ?? '')
+      if (!named) source += 'const {} = '
+    } else {
+      const asyncFn = next === 'async' && tokens[index + 2] === 'function' && !newlineBefore(index + 2)
+      if (!declarations.has(next) && !asyncFn) return badExport
+      const name = tokens[index + (asyncFn ? 3 : 2)] ?? ''
+      if (exports.has(name)) return badExport
+      if (IDENTIFIER.test(name)) exports.add(name)
+    }
+  }
+  for (const name of references) if (!bindings.has(name)) return badExport
+  source += code.slice(start)
+  try {
+    if (module && tokens.includes('await')) source = '(async () => {\n' + source + '\n})'
     new Script('"use strict";\n' + source)
     return undefined
   } catch {
-    return 'javascript-syntax: JavaScript 语法错误'
+    return syntaxError
   }
 }
 

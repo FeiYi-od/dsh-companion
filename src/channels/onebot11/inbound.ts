@@ -197,7 +197,7 @@ export function directOneBotActionText(event: { raw_message?: unknown; message?:
  * 于是群里 @ 她时，模型收到的用户消息长这样：
  *
  * ```text
- * [CQ:at,qq=1000000001] 同伴今天干嘛了
+ * [CQ:at,qq=123456] 同伴今天干嘛了
  * ```
  *
  * 两个后果：
@@ -502,7 +502,7 @@ export function createInboundSource(options: InboundSourceOptions): InboundSourc
      *
      * ```json
      * { "post_type": "notice", "notice_type": "notify", "sub_type": "poke",
-     *   "user_id": 1000000002, "target_id": 1000000001, "group_id": 1000000003 }
+     *   "user_id": 123456, "target_id": 123456, "group_id": 123456 }
      * ```
      *
      * ## 只接戳向自己的
@@ -636,7 +636,7 @@ export function createInboundSource(options: InboundSourceOptions): InboundSourc
      *
      * 不清的话模型收到的是
      * ```
-     * [CQ:at,qq=1000000001] 同伴今天干嘛了
+     * [CQ:at,qq=123456] 同伴今天干嘛了
      * ```
      * —— 一串内部 id 直接怼进它读的那句话里。详见 `cleanInboundText` 的注释。
      */

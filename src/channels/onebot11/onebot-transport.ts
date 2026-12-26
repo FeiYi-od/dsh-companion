@@ -16,7 +16,7 @@
  * 1. **发送走 `HTTP-API`**（`createHttpActionClient`）：HTTP 是"一问一答"，没有共享连接状态，
  *    在 NAS 同机部署下最稳；WS 留给后续的事件流（收消息）与"在线"判定。
  * 2. **`conversationId` 决定 action**：本项目的会话键形如 `ep-xxx:group:10000101` /
- *    `ep-xxx:private:10020002`（`event-parser.ts` 生成）。解析不出就**明确失败**，
+ *    `ep-xxx:private:123456`（`event-parser.ts` 生成）。解析不出就**明确失败**，
  *    不去猜"大概是发给谁"。
  * 3. **不在这里做重试**：结果四分类（ok / ok-but-empty / failed / uncertain）原样交给 outbox，
  *    由它按 §04.8 决定"能重发"还是"未决等核对"。

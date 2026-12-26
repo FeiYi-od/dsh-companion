@@ -7,7 +7,7 @@ import type {ReplyDraft} from '../../src/host/dsh/reply-reading.ts'
 
 test('只从完整点歌请求取出一个歌名，保留书名号内的空格和标点',()=>{
   for(const [text,title] of [
-    ['给我唱一首《雨爱》','雨爱'],['唱首雨爱','雨爱'],['唱一首《雨爱》给我听','雨爱'],
+    ['给我唱一首《雨爱》','雨爱'],['唱首雨爱','雨爱'],['给我唱小星星','小星星'],['唱一首《雨爱》给我听','雨爱'],
     ['  请给我唱首 雨爱 吧！ ','雨爱'],['能不能给我唱一首《Love Story》？','Love Story'],
     ['唱《再见》给我听听好吗？','再见'],['唱首《我和我的祖国》','我和我的祖国'],
     ['唱首《好久不见 (Live)》','好久不见 (Live)'],['唱首Love Story','Love Story'],
@@ -50,7 +50,7 @@ function setup(){
     if(title==='禁用')return
     if(title!=='雨爱')return 'missing'
     return {scope:'world',id:'song-id',epoch:epoch.signal,current:()=>state.current,
-      load:()=>{state.loads++;return state.load()}}
+      render:async()=>{state.loads++;return state.load()}}
   }})
   const input={...qq,accountId:'bot',event:'event',title:'雨爱',valid:()=>state.valid,
     trace:(detail:string)=>state.traces.push(detail)}

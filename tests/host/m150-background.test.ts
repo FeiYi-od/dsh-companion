@@ -59,9 +59,9 @@ test('视频服务临时错误仅原段重试一次，拒绝授权或限流都�
   assert.equal(await run(),'人物从左走到右边，然后坐下。')
   assert.equal(bodies.length,2)
   assert.equal(bodies[0],bodies[1])
-  for(status of [401,429])assert.equal(await run(),undefined)
-  assert.equal(bodies.length,4)
-  assert.deepEqual(calls,['视频模型服务拒绝请求','视频模型服务拒绝请求'])
+  for(status of [401,403,429])assert.equal(await run(),undefined)
+  assert.equal(bodies.length,5)
+  assert.deepEqual(calls,['视频模型要求登录或授权（HTTP 401）','视频模型拒绝访问（HTTP 403）','视频模型限流（HTTP 429）'])
 })
 test('B 站播放器只接受权限正确、账号匹配的本地登录，退出后失效',{skip:process.platform!=='linux'||!process.getuid?.()},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'test-player-'))

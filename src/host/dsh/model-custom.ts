@@ -28,6 +28,7 @@
  */
 
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import { videoModelOutcome } from './video-failure.ts'
 
 export type CustomUsageObserver = (model: string, usage?: TokenUsage) => void
 
@@ -44,6 +45,8 @@ export interface CustomEndpointConfig {
   /** 单次输出 Token 上限。0 = 不传。 */
   readonly maxTokens?: number
   readonly requireComplete?: boolean
+  /** Also validate video frames and caption summaries as complete video responses. */
+  readonly videoTask?: boolean
   readonly onUsage?: CustomUsageObserver
 }
 
@@ -89,7 +92,7 @@ export function looksLocal(raw: string): boolean {
  */
 export async function callCustomEndpoint(
   config: CustomEndpointConfig,
-  input: { readonly system?: string; readonly user: string; readonly imageDataUrl?: string; readonly videoDataUrl?: string },
+  input: { readonly system?: string; readonly user: string; readonly imageDataUrl?: string; readonly referenceImages?: readonly string[]; readonly videoDataUrl?: string },
   signal?: AbortSignal,
 ): Promise<CustomOutcome> {
   const baseUrl = normalizeCustomBaseUrl(config.baseUrl)
@@ -146,6 +149,7 @@ export async function callCustomEndpoint(
         ] : input.imageDataUrl === undefined ? input.user : [
           { type: 'text', text: input.user },
           { type: 'image_url', image_url: { url: input.imageDataUrl } },
+          ...(input.referenceImages ?? []).map(url=>({type:'image_url',image_url:{url}})),
         ] },
       ],
     }
@@ -173,8 +177,15 @@ export async function callCustomEndpoint(
       }
     }
 
-    const payload = (await response.json()) as unknown
+    const videoTask=!!input.videoDataUrl || config.videoTask
+    let payload:unknown
+    try{payload=await response.json()}catch(error){
+      if(videoTask && !controller.signal.aborted && error instanceof SyntaxError)
+        return {ok:false,reason:'视频模型响应不是有效 JSON',retryable:true}
+      throw error
+    }
     usage = parseCustomUsage(payload)
+    if(videoTask)return videoModelOutcome(payload)
     const text = extractContent(payload, config.requireComplete === true)
     if (text === undefined) {
       return { ok: false, reason: '响应里没有 content 字段', retryable: true }

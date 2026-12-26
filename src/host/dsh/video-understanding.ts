@@ -3,11 +3,12 @@ import { get, type RequestOptions } from 'node:https'
 import { isIP, type TcpNetConnectOpts } from 'node:net'
 import { Readable } from 'node:stream'
 
-import { fetchVideoBrief } from '../../core/media/bilibili-video.ts'
+import { bilibiliPage, fetchSharedBilibiliVideos, fetchVideoBrief } from '../../core/media/bilibili-video.ts'
 import { hostname, publicAddress, targetUrl } from './public-web.ts'
 import { douyinVideoTarget, type DouyinFrames } from './douyin-video.ts'
 
 import type { Timeline } from './continuous-video.ts'
+import { terminalVideoFailure, videoAccessFailure, videoExceptionDenial } from './video-failure.ts'
 export type VideoUnderstandingMode = 'video-timeline' | 'subtitle-llm' | 'subtitle-extract' | 'vision-storyboard' | 'vision-cover' | 'metadata-llm' | 'metadata-fallback'
 
 /**
@@ -53,8 +54,8 @@ export interface VideoUnderstandingDeps {
   readonly play?: (url:string,signal:AbortSignal,onIncomplete?:(reason:string)=>void)=>Promise<Timeline|undefined>
   readonly onWatching?: () => (item: UnderstoodVideo, page: number, total: number) => void
   readonly bilibiliEndpoint?: () => { readonly port: number; readonly token?: string }
-  readonly summarizeText?: (input: { readonly system: string; readonly prompt: string; readonly signal?: AbortSignal }) => Promise<string | undefined>
-  readonly describeImage?: (input: { readonly bytes: Uint8Array; readonly prompt: string; readonly signal?: AbortSignal }) => Promise<string | undefined>
+  readonly summarizeText?: (input: { readonly system: string; readonly prompt: string; readonly signal?: AbortSignal; readonly onIncomplete?:(reason:string)=>void }) => Promise<string | undefined>
+  readonly describeImage?: (input: { readonly bytes: Uint8Array; readonly prompt: string; readonly signal?: AbortSignal; readonly onIncomplete?:(reason:string)=>void }) => Promise<string | undefined>
   readonly fetch?: typeof fetch
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', message: string) => void
@@ -294,8 +295,24 @@ async function readBytes(response: Response, limit: number): Promise<Buffer> {
   }
 }
 
-async function readJson(response: Response): Promise<Record<string, unknown>> {
-  return record(JSON.parse((await readBytes(response, maxJsonBytes)).toString('utf8')))
+async function readJson(response: Response, denied:(reason:string)=>void): Promise<Record<string, unknown>> {
+  const reason=videoAccessFailure(response.status,'视频接口')
+  if(reason){
+    void response.body?.cancel().catch(()=>{})
+    denied(reason)
+    return {}
+  }
+  const body=record(JSON.parse((await readBytes(response, maxJsonBytes)).toString('utf8')))
+  const error=record(body['error'])
+  const failure=videoAccessFailure(body['code'],'视频接口') ?? videoAccessFailure(error['code'],'视频接口')
+  if(failure)denied(failure)
+  else if(body['ok']===false || body['error'] || (body['code']!==undefined && body['code']!==0)){
+    const text=[body['message'],body['error'],error['message']].map(rawText).join(' ')
+    if(/\b403\b|forbidden/iu.test(text))denied('视频接口拒绝访问（403）')
+    else if(/登录|未授权|login required/iu.test(text))denied('视频接口要求登录或授权')
+    else if(/验证|风控|captcha/iu.test(text))denied('视频接口要求安全验证')
+  }
+  return body
 }
 
 /** Resolve and validate in the socket lookup so the checked address is the one used for TLS. */
@@ -443,6 +460,24 @@ function result(mode: VideoUnderstandingMode, summary: string) {
   }
 }
 
+/** The core resolver validates the redirect host and BV. Preserve that redirect's selected P. */
+export async function resolveWatchShare(value:string,signal?:AbortSignal,onIncomplete?:(reason:string)=>void){
+  let page=1
+  let blocked=false
+  const denied=(reason:string)=>{blocked=true;onIncomplete?.(reason)}
+  const [brief]=await fetchSharedBilibiliVideos(value,{signal,fetchImpl:async(url,init)=>{
+    const response=await fetch(url,init)
+    const reason=videoAccessFailure(response.status,'B 站分享链接')
+    if(reason)denied(reason)
+    if(init?.redirect==='manual'){
+      const location=response.headers.get('location')
+      if(location)page=bilibiliPage(location)
+    }else if(response.ok)return Response.json(await readJson(response,denied))
+    return response
+  }})
+  if(brief && !blocked && !signal?.aborted)return {brief,page}
+}
+
 export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
   const request = deps.fetch ?? fetch
   const now = deps.now ?? Date.now
@@ -457,56 +492,57 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
     })
   }
 
-  async function inspectPublic(bvid: string, page: number | undefined, signal?: AbortSignal) {
+  async function inspectPublic(bvid: string, page: number | undefined, denied:(reason:string)=>void, signal?: AbortSignal) {
     let raw: unknown
-    const view = fetchVideoBrief(bvid, { signal, fetchImpl: async (url, init) => {
+    const brief = await fetchVideoBrief(bvid, { signal, fetchImpl: async (url, init) => {
       const response = await request(url, { ...init, credentials: 'omit' })
-      const body = await readJson(response)
-      if (body['code'] === 0) raw = body['data']
+      const body = await readJson(response,denied)
+      if (body['code'] === 0 && (!record(body['data'])['bvid'] || record(body['data'])['bvid']===bvid)) raw = body['data']
       return Response.json(body)
     } })
     /*
      * 分镜要按**选中的那一 P** 取：videoshot 的 index 就是分P 序号。
      * 公开稿件里没有 pages / cid 时无法确认 P2+，此时不猜，按 P1 取。
      */
-    const shots = (async () => {
+    const video = parseVideo(raw, page)
+    const storyboards = await (async () => {
+      if(!brief || signal?.aborted || (page && page!==video.page) || !video.pageConfirmed)return []
       try {
-        const short = parseVideo(raw, page)
-        const index = page !== undefined && page > 1 ? short.page : 1
+        const index = video.page
         const response = await request(`https://api.bilibili.com/x/player/videoshot?bvid=${bvid}&index=${index}`, {
           credentials: 'omit', redirect: 'error', signal: deadline(8_000, signal),
           headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://www.bilibili.com/' },
         })
-        const body = await readJson(response)
+        const body = await readJson(response,denied)
         const images = record(body['data'])['image']
         return body['code'] === 0 && Array.isArray(images)
           ? images.slice(0, 2).map((image) => rawText(image).trim()).filter(Boolean) : []
       } catch { return [] }
     })()
-    const [brief, storyboards] = await Promise.all([view, shots])
     // page / cid / durationSec 全部来自同一 P：有 pages.json 时逐条核对。
-    const video = parseVideo(raw, page)
     return { ...video, title: video.title || videoTitle(brief?.title), author: video.author || line(brief?.owner),
       description: video.description || clean(brief?.summary), pages: video.pages.length ? video.pages : [...(brief?.parts ?? [])],
       storyboards: video.storyboards.length ? video.storyboards : storyboards }
   }
 
-  async function summarize(prompt: string, title: string, signal?: AbortSignal) {
+  async function summarize(prompt: string, title: string, signal?: AbortSignal, onIncomplete?:(reason:string)=>void) {
     if (!deps.summarizeText || signal?.aborted) return undefined
-    try { return substantive(await deps.summarizeText({ system, prompt, signal }), title) }
+    try { return substantive(await deps.summarizeText({ system, prompt, signal, onIncomplete }), title) }
     catch { return undefined }
   }
 
-  async function describe(value: string, prompt: string, title: string, signal?: AbortSignal) {
+  async function describe(value: string, prompt: string, title: string, signal?: AbortSignal, denied?:(reason:string)=>void) {
     const url = imageUrl(value)
     if (!url || !deps.describeImage || signal?.aborted) return undefined
     try {
       const downloadSignal = deadline(8_000, signal)
       const response = deps.fetch ? await request(url.href, { credentials: 'omit', redirect: 'error', signal: downloadSignal })
         : await fetchPublicImage(url, downloadSignal)
+      const reason=videoAccessFailure(response.status,'视频图片')
+      if(reason)denied?.(reason)
       const bytes = await readBytes(response, maxImageBytes)
       if (imageDimensions(bytes) === undefined || signal?.aborted) return undefined
-      return substantive(await deps.describeImage({ bytes, prompt: `${system}\n${prompt}`, signal }), title)
+      return substantive(await deps.describeImage({ bytes, prompt: `${system}\n${prompt}`, signal, onIncomplete:denied }), title)
     } catch { return undefined }
   }
 
@@ -517,20 +553,38 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
     return summary ? result('metadata-llm', summary) : result('metadata-fallback', fallback)
   }
 
-  async function timeline(url:string,signal:AbortSignal,onIncomplete?: (reason:string)=>void,expected?:number) {
-    const movie=await deps.play?.(url,signal,onIncomplete).catch(()=>undefined)
-    if(!movie || !movie.notes.length || signal.aborted)return
-    if(expected && Math.abs(expected-movie.duration)>Math.max(2,expected*0.01)){
+  async function timeline(url:string,signal:AbortSignal,onIncomplete?: (reason:string)=>void,expected?:number,
+    captions?:{subtitle:string;truncated:boolean}) {
+    let stopped=false
+    const report=(reason:string)=>{
+      if(terminalVideoFailure(reason))stopped=true
+      onIncomplete?.(reason)
+    }
+    const movie=await deps.play?.(url,signal,report).catch(error=>{
+      report(videoExceptionDenial(error,'播放器')??'播放器读取异常')
+      return undefined
+    })
+    if(stopped || !movie || !movie.notes.length || movie.notes.some(n=>!n.trim()) || signal.aborted)return
+    if(!Number.isFinite(movie.duration) || movie.duration<1 || movie.duration>7200 ||
+      (expected && Math.abs(expected-movie.duration)>2)){
       onIncomplete?.('播放器时长与视频信息不符')
+      movie.clearCheckpoint?.()
       return
     }
     const title=videoTitle(movie.title)
     if(!title)return
     const notes=movie.notes.join('\n')
-    const summary=movie.notes.length>1 ? await summarize('以下是按时间排列的连续视频片段笔记，相邻片段略有重叠。保留人物、起因、变化和结局，合并重复处。'+summaryFormat+'\n'+notes,title,signal) : movie.notes[0]
-    if(signal.aborted)return
-    return {...result('video-timeline',summary || evidenceExcerpt('逐段笔记',notes)),
-      modeLabel:'全程分段分析 · '+movie.notes.length+' 段 · '+Math.round(movie.duration)+' 秒'+(movie.audio?' · 含音轨':' · 音轨不完整'),
+    const subtitle=captions?.subtitle.trim()??''
+    const captionLabel=captions?.truncated || subtitle.length>6000?'部分字幕':'字幕'
+    const supplement=subtitle?'\n['+captionLabel+'，仅辅助核对对白，不能据此推断缺失画面或声音]\n'+sample(subtitle,6000):''
+    const summary=movie.notes.length>1 || subtitle ? await summarize('以下是按时间排列的连续视频片段笔记，相邻片段略有重叠。保留人物、起因、变化和结局，合并重复处。'+
+      (movie.audio?'':'音轨不完整，区分可听对白和可见文字。')+summaryFormat+'\n'+notes+supplement,title,signal,report) : movie.notes[0]
+    if(stopped || signal.aborted)return
+    const subtitleUsed=!!subtitle && !!summary
+    movie.clearCheckpoint?.()
+    return {...result('video-timeline',summary || evidenceExcerpt('逐段笔记',notes)),subtitleUsed,
+      modeLabel:'全程分段分析 · '+movie.notes.length+' 段 · '+Math.round(movie.duration)+' 秒'+(movie.audio?' · 含音轨':' · 音轨不完整')+
+        (subtitleUsed?' · '+captionLabel+'辅助':''),
       archiveEvidence:'[连续视频笔记]\n'+notes,title,durationSec:Math.round(movie.duration)}
   }
 
@@ -561,11 +615,16 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
         ? options.page : undefined
       let endpoint: ReturnType<NonNullable<VideoUnderstandingDeps['bilibiliEndpoint']>> | undefined
       let inspected: ReturnType<typeof parseVideo> | undefined
+      let stopped=false
+      const incomplete=(reason:string)=>{
+        if(terminalVideoFailure(reason))stopped=true
+        options?.onIncomplete?.(reason)
+      }
       try {
         endpoint = deps.bilibiliEndpoint?.()
         if (endpoint && Number.isInteger(endpoint.port) && endpoint.port > 0 && endpoint.port <= 65535) {
           const inspectPath = `/video/inspect?bvid=${bvid}${page !== undefined && page > 1 ? `&page=${page}` : ''}`
-          const body = await readJson(await local(endpoint, inspectPath, deadline(12_000, signal)))
+          const body = await readJson(await local(endpoint, inspectPath, deadline(12_000, signal)),incomplete)
           if (body['ok'] !== false && (body['code'] === undefined || body['code'] === 0)) {
             const video = parseVideo(body['data'] ?? body['video'] ?? body, page, true)
             if (video.title || (videoTitle(options?.fallbackTitle) &&
@@ -573,8 +632,13 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
           }
         } else endpoint = undefined
       } catch { if (!signal?.aborted) deps.log?.('warn', '[video] B 站频道检查失败') }
-      if (signal?.aborted) return undefined
-      const video = inspected ?? await inspectPublic(bvid, page, signal)
+      if (stopped || signal?.aborted) return undefined
+      const video = inspected ?? await inspectPublic(bvid, page, incomplete, signal)
+      if(stopped)return
+      if(options?.continuous && (!video.pageConfirmed || video.page!==(page??1))){
+        incomplete('无法确认所请求的分 P')
+        return
+      }
       const title = video.title || videoTitle(options?.fallbackTitle)
       if (!title || signal?.aborted) return undefined
       const author = video.author || line(options?.fallbackAuthor, 100)
@@ -582,21 +646,23 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
         video.danmaku.length && `弹幕：${video.danmaku.join('；')}`, video.comments.length && `评论：${video.comments.join('；')}`].filter(Boolean).join('\n')
       const url='https://www.bilibili.com/video/'+bvid+'/'+(video.page>1?'?p='+video.page:'')
       const played=options?.continuous && video.pageConfirmed && (!page || page===video.page)
-        ? await timeline(url,signal??AbortSignal.timeout(3*60*60_000),options.onIncomplete,video.durationSec) : undefined
-      if(signal?.aborted)return
+        ? await timeline(url,signal??AbortSignal.timeout(3*60*60_000),incomplete,video.durationSec,video) : undefined
+      if(stopped || signal?.aborted)return
       let understanding: ReturnType<typeof result> | undefined = played && {
-        ...result('video-timeline',played.summary), modeLabel:played.modeLabel,
+        ...result('video-timeline',played.summary), modeLabel:played.modeLabel,subtitleUsed:played.subtitleUsed,
       }
       if (!understanding && video.subtitle.trim().length >= 80) {
         const parts=video.subtitle.match(/[\s\S]{1,16000}/gu)??[]
         const notes:string[]=[]
         for(const part of parts.slice(0,32)){
-          const note=await summarize('请根据字幕总结《'+title+'》。'+summaryFormat+'\n\n[字幕]\n'+part+'\n\n[补充资料]\n'+evidence,title,signal)
+          const note=await summarize('请根据字幕总结《'+title+'》。'+summaryFormat+'\n\n[字幕]\n'+part+'\n\n[补充资料]\n'+evidence,title,signal,incomplete)
+          if(stopped)return
           if(!note)break
           notes.push(note)
         }
         const summary=notes.length!==parts.length?undefined:notes.length===1?notes[0]:
-          await summarize('请按次序合并所有分段字幕笔记，保留结局。'+summaryFormat+'\n'+notes.join('\n'),title,signal)
+          await summarize('请按次序合并所有分段字幕笔记，保留结局。'+summaryFormat+'\n'+notes.join('\n'),title,signal,incomplete)
+        if(stopped)return
         understanding = summary ? result('subtitle-llm', summary) : result('subtitle-extract', evidenceExcerpt('字幕摘录', video.subtitle))
         if(video.truncated && summary)understanding.modeLabel='部分字幕总结'
       } else if (!understanding) {
@@ -609,7 +675,8 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
         for (const [mode, image, scope] of images) {
           if (image === '' || seen.has(image)) continue
           seen.add(image)
-          const summary = await describe(image, `视频《${title}》（UP 主：${author || '未知'}）。${scope}用中文写 1 句概述及 3–5 条以「- 」开头的具体要点。\n\n[补充资料]\n${evidence}`, title, signal)
+          const summary = await describe(image, `视频《${title}》（UP 主：${author || '未知'}）。${scope}用中文写 1 句概述及 3–5 条以「- 」开头的具体要点。\n\n[补充资料]\n${evidence}`, title, signal,incomplete)
+          if(stopped)return
           if (summary) { understanding = result(mode, summary); break }
         }
       }
@@ -710,7 +777,7 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
       }
     },
 
-    async understandDouyinFrames(frames: DouyinFrames, signal: AbortSignal): Promise<UnderstoodVideo | undefined> {
+    async understandDouyinFrames(frames: DouyinFrames, signal: AbortSignal, onIncomplete?:(reason:string)=>void): Promise<UnderstoodVideo | undefined> {
       const url = douyinVideoTarget(frames.url)
       const title = videoTitle(frames.title)
       const bytes = Buffer.from(frames.bytes)
@@ -723,7 +790,7 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
         '拼图从左至右、从上至下按秒标注。仅根据可见关键帧解释画面变化和清晰可读的文字。',
         '没有音频或完整字幕。不要推断未出现的剧情、对白、作者意图或同系列其他集。' + summaryFormat,
       ].join('\n')
-      const text = await deps.describeImage({ bytes, prompt, signal }).catch(() => undefined)
+      const text = await deps.describeImage({ bytes, prompt, signal, onIncomplete }).catch(() => undefined)
       const summary = substantive(text, title)
       if (signal.aborted || !summary) return undefined
       return { platform: 'douyin', title, author: '', url, durationSec,

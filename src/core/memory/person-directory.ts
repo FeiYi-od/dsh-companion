@@ -28,7 +28,7 @@
  * ## 不做的事
  *
  * · 不猜谁是同一个人。合并只发生在配置明确写了的地方
- *   （`DSH_COMPANION_OWNER_LINKS="qq:100000001,bilibili:100000002"`）。
+ *   （`DSH_COMPANION_OWNER_LINKS="qq:123456,bilibili:123456"`）。
  * · 不做人脸/昵称相似度匹配 —— 那会在"两个都叫小明"的时候把人合错，
  *   而记忆合错比记忆分开更糟（她会把 A 的私事说给 B 听）。
  */
@@ -71,11 +71,11 @@ export interface PersonDirectory {
  *
  * QQ 有多个接入实现，`inferPlatform` 会给出不同的平台字符串：
  * ```text
- * snowluma:private:100000001  → 'qq-snowluma'
- * napcat:private:100000001    → 'qq-napcat'
- * qq:private:100000001        → 'qq'（历史会话键）
+ * snowluma:private:123456  → 'qq-snowluma'
+ * napcat:private:123456    → 'qq-napcat'
+ * qq:private:123456        → 'qq'（历史会话键）
  * ```
- * 但配置里写的是 `DSH_COMPANION_OWNER_LINKS="qq:100000001,…"`。
+ * 但配置里写的是 `DSH_COMPANION_OWNER_LINKS="qq:123456,…"`。
  *
  * 于是写入路径 `ensurePerson('qq-snowluma', '100000001')` 查的是
  * `('qq-snowluma','100000001')`，而 link 表里登记的是 `('qq','100000001')`
@@ -115,7 +115,7 @@ export function personIdFor(platform: string, platformUid: string): string {
 /**
  * 解析 `DSH_COMPANION_OWNER_LINKS`。
  *
- * 格式：`qq:100000001,bilibili:100000002`（逗号或分号分隔，允许空格）。
+ * 格式：`qq:123456,bilibili:123456`（逗号或分号分隔，允许空格）。
  * 空值/格式错的条目直接跳过 —— 配置写错不该让插件起不来。
  */
 export function parseOwnerLinks(raw: string | undefined): readonly PersonAccount[] {
@@ -221,7 +221,7 @@ export function createPersonDirectory(db: DatabaseSync): PersonDirectory {
            * 迁移 006 建库时**还不知道平台**（那时只有 `memory.scope_owner_id`
            * 里的一串数字），所以它写的是 `('unknown', uid, 'p-uid')`。
            *
-           * 而配置写的是 `qq:100000001` → 查 `('qq','100000001')` 查不到
+           * 而配置写的是 `qq:123456` → 查 `('qq','123456')` 查不到
            * → 认为"这个人以前不存在" → **老记忆一条都没并过来**。
            *
            * NAS 实测就是这么卡住的：

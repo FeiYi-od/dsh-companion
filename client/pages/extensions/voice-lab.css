@@ -42,3 +42,59 @@
 .dshc-root .dshc-voice-guide dl {margin: 0}
 .dshc-root .dshc-voice-guide a {color: var(--dshc-fg-link);text-decoration:underline}
 .dshc-root .dshc-lab :is(.dshc-voice-bar,.dshc-voice-row) > * {min-width: 0;max-width: 100%}
+.dshc-root .dshc-live {
+  background: linear-gradient(115deg,var(--dshc-st-info-bg),transparent 76%);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-r-md);
+  padding: clamp(12px,2cqi,20px);
+}
+.dshc-root .dshc-score-picker select {flex:1 1 16rem; text-overflow:ellipsis}
+.dshc-root .dshc-live-chat {
+  padding-block: 12px;
+  border-block: 1px solid var(--lg-border);
+  gap: 8px 16px;
+}
+.dshc-root .dshc-live-chat small {display:block; margin-top:4px}
+.dshc-root .dshc-live-chat label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  cursor: pointer;
+  font-size: .91rem;
+}
+.dshc-root .dshc-live-chat input[role=switch] {box-sizing:border-box}
+.dshc-root .dshc-live input[type="checkbox"] {margin:0}
+.dshc-root .dshc-lab :is(.dshc-lab-tools,.dshc-score-editor) > summary {
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1.65;
+}
+.dshc-root .dshc-lab-tools > summary {
+  padding: 14px clamp(14px,2.2cqi,24px);
+  border: 1px solid var(--lg-border);
+  border-radius: var(--dshc-r-md);
+  background: var(--lg-surface-2);
+}
+.dshc-root .dshc-lab :is(.dshc-lab-tools,.dshc-score-editor) > summary + div {margin-block-start:14px}
+.dshc-root .dshc-score-meta {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 8rem 12rem;
+  gap:14px;
+}
+.dshc-root .dshc-score-editor :is(.dshc-score-meta,.dshc-voice-columns) > label {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:7px;
+  min-width:0;
+}
+.dshc-root .dshc-score-editor textarea.dshc-input {min-block-size:5.5em; resize:vertical}
+@container (max-width: 640px) {
+  .dshc-root .dshc-score-meta {grid-template-columns:minmax(0,1fr) minmax(0,1.5fr)}
+  .dshc-root .dshc-score-meta label:first-child {grid-column:1/-1}
+  .dshc-root .dshc-score-picker select {flex-basis:100%}
+  .dshc-root .dshc-score-picker .dshc-btn--primary {flex-grow:1}
+}
+@container (max-width: 385px) {
+  .dshc-root .dshc-score-meta {grid-template-columns:minmax(0,1fr)}
+}

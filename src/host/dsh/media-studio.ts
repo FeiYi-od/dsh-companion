@@ -1,3 +1,4 @@
+import {arrangeTitle,performScore,type Arrange} from './live-singing.ts'
 import {randomUUID,createHash} from 'node:crypto'
 import {join} from 'node:path'
 import {readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs'
@@ -70,8 +71,9 @@ function chatOptions(id:StudioId,raw:unknown,local:Target){
   const parseMode=(key:keyof ChatVoiceSettings):ChatVoiceMode=>{
     const mode=(raw as Record<string,unknown>|undefined)?.[key]
     if(mode===undefined||mode==='off')return 'off'
-    if(!local.enabled||!local.asr)return invalid()
-    if(mode==='listen'||(mode==='reply'&&local.model&&local.voice))return mode
+    if(!local.enabled)return invalid()
+    if(mode==='listen'&&local.asr)return mode
+    if(local.model&&local.voice&&(mode==='speak'||(mode==='reply'&&local.asr)))return mode
     return invalid()
   }
   return {chat:{qq:parseMode('qq'),wechat:parseMode('wechat')}}
@@ -108,7 +110,7 @@ function parse(id:StudioId,q:Record<string,unknown>):StudioJob{
 }
 
 /** 任务由主人显式触发。每个模块只有一个执行槽，结果仅在内存保留一分钟。 */
-export function createMediaStudio(directory:string,identity:()=>string,request:typeof requestMedia=requestMedia){
+export function createMediaStudio(directory:string,identity:()=>string,request:typeof requestMedia=requestMedia,arranger?:()=>Arrange|undefined){
   const jobs=new Map<StudioId,Task>(),seen=new Map<string,number>()
   const library=createVoiceLibrary(directory,identity)
   let voiceEpoch=new AbortController()
@@ -237,8 +239,13 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
         const next={version:randomUUID(),local,api:normalize(q.api,id,'api',p.api),...chatOptions(id,q.chat===undefined?p.chat:q.chat,local),
           ...presets(id,q.voices===undefined?p.voices:q.voices)}
         save(path(id),next)
-        if(id==='voice')resetVoice()
-        else resetPhoto()
+        if(id==='voice'){
+          resetVoice()
+          // A changed service/key or a different voice must require fresh consent.
+          if(p.local.key===next.local.key){
+            try{library.keepSample(p,next)}catch{/* fail closed: the old consent stays bound to the old version */}
+          }
+        }else resetPhoto()
         return {status:'profile',profile:visible(next)}
       }catch{return {reason:'保存失败。请检查地址、模型名和音色。更改地址时请重填或清除原密钥。'}}
     }
@@ -285,8 +292,8 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
         invoke:(job:MediaJob,cancel:AbortSignal)=>{
           if(!current()||cancel.aborted)return
           const stop=AbortSignal.any([signal,cancel])
-          if(job.kind==='transcribe')return request(p.local,job,stop)
-          if(job.kind==='speak'&&mode==='reply'){
+          if(job.kind==='transcribe'&&mode!=='speak')return request(p.local,job,stop)
+          if(job.kind==='speak'&&(mode==='reply'||mode==='speak')){
             const reference=library.reference(p)
             return request(p.local,reference?{...job,reference}:{kind:'speak',text:job.text},stop)
           }
@@ -314,8 +321,42 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
         '未能确认下载操作，请检查助手密钥并刷新状态，不要重复提交。'}
     }
   }
-  function song(channel:'qq'|'wechat',title:string){
+  function archive(channel:'qq'|'wechat',title:string){
     try{return library.lookup(channel,title,read('voice'),voiceEpoch.signal)}catch{return}
+  }
+  let singing=false
+  function song(channel:'qq'|'wechat'|undefined,title:string){
+    try{
+      const p=read('voice')
+      const match=library.score(channel,title,p,voiceEpoch.signal)
+      if(!match)return
+      const compose=match==='missing'?arranger?.():undefined
+      if(match==='missing'&&!compose)return 'missing' as const
+      const scope=identity(),epoch=voiceEpoch.signal
+      const revision=match==='missing'?library.view(p).version:''
+      const source=match==='missing'?{
+        id:revision,scope,epoch,score:undefined,
+        current:()=>scope===identity()&&library.view(p).version===revision&&library.score(channel,title,p,epoch)==='missing',
+      }:match
+      const current=()=>!source.epoch.aborted&&source.current()&&read('voice').version===p.version
+      return {...source,current,async render(signal:AbortSignal){
+        if(singing||signal.aborted||!current())return
+        singing=true
+        try{
+          const reference=library.reference(p)
+          const stop=AbortSignal.any([source.epoch,signal,AbortSignal.timeout(150000)])
+          const score=source.score??(compose&&await arrangeTitle(title,compose))
+          if(!score||stop.aborted||!current())return
+          const output=await performScore(score,async text=>{
+            if(stop.aborted||!current())return
+            const r=await request(p.local,{kind:'speak',text,...(reference?{reference}:{})},stop)
+            if(!r.ok||!/^data:audio\/(?:wav|mpeg);base64,/u.test(r.value))return
+            return Buffer.from(r.value.slice(r.value.indexOf(',')+1),'base64')
+          },stop)
+          if(!stop.aborted&&current()&&output)return output
+        }finally{singing=false}
+      }}
+    }catch{return}
   }
   async function lab(q:Record<string,unknown>):Promise<Reply>{
     try{
@@ -327,6 +368,17 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
       if(q.version!==p.version)return {reason:'请先刷新语音模型设置。'}
       if(q.op==='view'||q.op==='play-song')return library.manage(q,p)
       if(testing||jobs.get('voice')&&!jobs.get('voice')?.result)return {reason:'语音服务忙，请稍后再试。'}
+      if(q.op==='sing-preview'){
+        const libraryView=library.manage({op:'view'},p)
+        if(!('status' in libraryView)||libraryView.status!=='library'||libraryView.version!==q.library)
+          return {reason:'乐谱已更新，请刷新后重试。'}
+        const piece=typeof q.title==='string'&&song(undefined,q.title)
+        if(!piece||piece==='missing')return {reason:'请检查本地合成声线和乐谱。'}
+        if(singing)return {reason:'正在演唱另一首歌，请稍后再试。'}
+        const audio=await piece.render(piece.epoch)
+        if(!audio)return {reason:piece.score?'现场演唱未完成，请检查声线、歌词与语音服务。':'未能完成试唱。可检查语音服务或提供更准确的简谱。'}
+        return {status:'clip',audio:audio.toString('base64')}
+      }
       if(q.op==='device'||q.op==='install'||q.op==='cancel'){
         if(!p.local.enabled||!p.local.key)return {reason:'请先保存本地声线工坊地址和密钥。'}
         const epoch=voiceEpoch.signal,scope=identity()
@@ -355,5 +407,5 @@ export function createMediaStudio(directory:string,identity:()=>string,request:t
       return result
     }catch{return {reason:'操作未完成，请核对歌曲名、音频时长、音量和存储状态。'}}
   }
-  return {handle,stop,chat,photo,gpu,song,lab}
+  return {handle,stop,chat,photo,gpu,archive,song,lab}
 }

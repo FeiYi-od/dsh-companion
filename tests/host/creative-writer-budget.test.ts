@@ -244,6 +244,43 @@ test('接续的回报超出剩余预算或本次输出上限时，中止并禁�
   }
 })
 
+test('首轮会用尽预算时，脚本和游戏为一次重写留出额度，修复稿再次校验且不回传坏稿', async () => {
+  const game = '<!doctype html><html><head></head><body><button id="score">0</button><script>' +
+    'const b = document.getElementById("score"); b.addEventListener("click", () => { b.textContent = "1" })' +
+    '</script></body></html>'
+  for (const artifactKind of ['script', 'game'] as const) {
+    for (const fix of [true, false]) {
+      const calls: ReturnType<typeof requestDetails>[] = []
+      const steps: string[] = []
+      const attemptTokenBudget = 24_000
+      const stream: DiaryStream = async function* (options) {
+        calls.push(requestDetails(options))
+        assert.deepEqual(options.tools, [])
+        const valid = artifactKind === 'game' ? game : 'export default 5; console.log(5)'
+        const bad = artifactKind === 'game' ? game.replace('const b', 'fetch("bad-marker"); const b')
+          : 'document.getElementById("bad-marker");'
+        yield { type: 'text-delta', index: 0, text: calls.length === 2 && fix ? valid : bad }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
+      const result = await writeCreativeDraft(stream, singleRoute, {
+        ...prompt, artifactKind, maxTokens: attemptTokenBudget, attemptTokenBudget,
+        onProgress: ({ stage }) => { steps.push(stage) },
+      })
+      assert.deepEqual(steps, ['calling-model', 'validating', 'calling-model', 'validating'])
+      const [first, retry] = calls
+      assert.ok(first && retry)
+      assert.ok(first.limit > retry.limit && retry.limit >= 1024)
+      assert.ok(first.reserved + retry.reserved <= attemptTokenBudget)
+      assert.equal(retry.user, prompt.user)
+      assert.doesNotMatch(retry.system, /bad-marker/u)
+      assert.match(retry.system, artifactKind === 'game' ? /addEventListener/u : /Worker/u)
+      assert.equal(result.ok, fix)
+      if (result.ok) assert.match(result.body, artifactKind === 'game' ? /connect-src 'none'/u : /export default 5/u)
+      else assert.match(result.reason, /精简重写后仍未通过校验.*restricted-api/u)
+    }
+  }
+})
+
 test('自定义端点返回 length 时即便正文可通过校验也拒收', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({
     choices: [{ finish_reason: 'length', message: { content: draft } }],

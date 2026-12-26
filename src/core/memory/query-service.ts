@@ -334,7 +334,7 @@ function buildFilter(
    *
    * 原来只在调用方显式传了 `personaId` 时才过滤 —— 而面板的 `memory/list`
    * **没有传**，于是换了人设之后，新角色会"继承"上一个角色的记忆：
-   * 江迟的「在修复室加到八点」会出现在新角色的记忆列表里。
+   * 示例角色的「在修复室加到八点」会出现在新角色的记忆列表里。
    *
    * 那不是"数据没隔离"，那是**换角色之后她记得别人的事** —— 最伤沉浸感的一种 bug。
    *
@@ -812,7 +812,7 @@ export function createMemoryQueryService(options: MemoryQueryServiceOptions): Me
     const panelAudience: AudienceContext = {
       sessionId: 'panel',
       // 角色/世界 id 由装配侧注入（`character.json` 的真实值），不再写死 `default`——
-      // 写死会出现"写入用 jiang-chi、读取用 default"这类不一致（2026-11-06 核对项）。
+      // 写死会出现"写入用 sample-char、读取用 default"这类不一致（2026-11-06 核对项）。
       personaId: ids.personaId,
       worldId: ids.worldId,
       platform: 'panel',
