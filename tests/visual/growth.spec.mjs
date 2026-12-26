@@ -67,6 +67,7 @@ test('窄屏从读取失败恢复，空库不填充数据，设置只提交修�
   await button(page, '重新读取').click()
   await expect(page.locator('.dshc-growth-empty')).toHaveCount(4)
   await expect(page.getByText(/长期记忆概览|行为调整/)).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '个人待办与承诺' })).toHaveCount(0)
   await expect(page.locator('.dshc-growth li, .dshc-growth img')).toHaveCount(0)
   await expect(page.getByText(/不向搜索引擎发送图片/)).toBeVisible()
   for (const [key, name] of Object.entries({ search: '联网查找', recognition: '形象识别', review: '每日复盘', topics: '话题跟进' })) {
@@ -95,6 +96,287 @@ async function checkWidth(page) {
 const timeline = page => page.getByRole('region', { name: '最近交流与分享' })
 const tasks = page => page.getByRole('region', { name: '未完成的话题与承诺' })
 const midnight = Date.UTC(2026, 11, 25, 16)
+
+const board = page => page.getByRole('region', { name: '个人待办与承诺' })
+const day = Date.UTC(2032, 2, 12)
+const job = (status, title, patch = {}) => ({
+  id: 'internal-' + status, revision: 4, status, title, kind: 'video', attempts: 1, dueAt: day,
+  reportAt: day + 4 * 3600000, createdAt: day - 86400000, updatedAt: day - 3600000,
+  prerequisite: '找到原系列并取得观看权限', reason: '', evidence: '', result: '', ...patch,
+})
+const withJobs = (...tasks) => ({ ...empty(), taskEnabled: true, taskOffset: 330, tasks })
+
+test('承诺按七种状态筛选，核对进度、结果、原时区和送达回执，暂停后仍可查看', async ({ page }, info) => {
+  const view = withJobs(
+    job('waiting', '看海岸系列第二集', { reason: '尚未找到原视频' }),
+    job('running', '整理阅读清单', { kind: 'summary', prerequisite: '已选好书目' }),
+    job('completed', '回顾周末观影', { result: '潮汐的镜头很美。', evidence: '已看完第二集', sentAt: day + 14460000 }),
+    job('failed', '找新剧', { reason: '无法读取视频' }), job('pending', '午间提醒', { attempts: 0 }),
+    job('deferred', '稍后阅读'), job('cancelled', '已停止的提醒'))
+  const { requests, external, errors } = await open(page, body => {
+    if (body.action === 'taskSettings') view.taskEnabled = body.enabled
+    if (body.action === 'settings') view.settings.topics = body.topics
+    return view
+  })
+  const panel = board(page)
+  const filter = panel.getByLabel('任务状态')
+  await expect(panel.getByRole('listitem')).toHaveCount(3)
+  for (const term of ['UTC+05:30', '2032-03-12 05:30', '2032-03-12 09:30', '已尝试 1 次', '尚未找到原视频',
+    '找到原系列', '潮汐的镜头', '已看完第二集', '已反馈 · 2032-03-12 09:31']) await expect(panel).toContainText(term)
+  await checkWidth(page)
+  await page.screenshot({ path: info.outputPath('tasks-desktop.png'), animations: 'disabled' })
+  await button(panel, '下一页').click()
+  await expect(panel).toContainText('无法读取视频')
+  for (const [state, ops] of Object.entries({ running: ['取消任务'], pending: ['延期', '取消任务'],
+    waiting: ['延期', '重试', '取消任务'], completed: [], deferred: ['延期', '取消任务'],
+    cancelled: [], failed: ['延期', '重试', '取消任务'] })) {
+    await filter.selectOption(state)
+    await expect(panel.getByRole('listitem')).toHaveCount(1)
+    await expect(panel.getByRole('button')).toHaveText(ops)
+  }
+  const toggle = panel.getByRole('switch', { name: '自动执行' })
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await expect(panel).toContainText('自动执行已暂停')
+  await expect(panel).toContainText('无法读取视频')
+  await expect(panel.getByRole('status')).toContainText('设置已更新')
+  await page.getByRole('switch', { name: '话题跟进' }).click()
+  await expect(panel).toHaveCount(0)
+  expect(requests).toEqual([{ action: 'view' }, { action: 'taskSettings', enabled: false }, { action: 'settings', topics: false }])
+  expect(errors).toEqual([])
+  expect(external).toEqual([])
+})
+
+test('承诺延期换算宿主分钟偏移，取消和重试只带当前版本，窄屏不溢出', async ({ page }, info) => {
+  await page.clock.setFixedTime(new Date(day - 3600000))
+  const row = job('failed', '整理笔记', { kind: 'summary' })
+  const view = withJobs(row)
+  view.taskOffset = -210
+  const { requests, errors } = await open(page, body => {
+    if (body.action === 'task') {
+      row.status = { retry: 'pending', defer: 'deferred', cancel: 'cancelled' }[body.op]
+      if (body.dueAt) row.dueAt = body.dueAt
+      row.revision++
+    }
+    return view
+  }, true, 'dark')
+  const panel = board(page)
+  await expect(panel).toContainText('2032-03-11 20:30')
+  await button(panel, '重试 整理笔记').click()
+  await expect(page.getByLabel('B站或抖音视频链接', { exact: false })).toHaveCount(0)
+  await button(page, '确认重试').click()
+  await expect(panel).toContainText('重试请求已受理')
+  await button(panel, '延期 整理笔记').click()
+  const field = page.getByLabel('新执行时间', { exact: true })
+  await field.fill('2032-03-11T20:30')
+  await button(page, '确认延期').click()
+  await expect(page.getByRole('alert')).toContainText('晚于现在')
+  await field.fill('2034-03-12T22:45')
+  await button(page, '确认延期').click()
+  await expect(page.getByRole('alert')).toContainText('未来一年内')
+  await field.fill('2032-03-12T22:45')
+  await checkWidth(page)
+  await page.screenshot({ path: info.outputPath('tasks-defer.png') })
+  await button(page, '确认延期').click()
+  await expect(panel).toContainText('已延期')
+  await button(panel, '取消任务 整理笔记').click()
+  await expect(button(page, '返回')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(requests).toHaveLength(3)
+  await button(panel, '取消任务 整理笔记').click()
+  await button(page, '确认取消').click()
+  await expect(panel).toContainText('已取消')
+  await expect(panel.getByRole('button')).toHaveCount(0)
+  await checkWidth(page)
+  expect(requests).toEqual([{ action: 'view' },
+    { action: 'task', op: 'retry', id: row.id, revision: 4 },
+    { action: 'task', op: 'defer', id: row.id, revision: 5, dueAt: Date.UTC(2032, 2, 13, 2, 15) },
+    { action: 'task', op: 'cancel', id: row.id, revision: 6 }])
+  expect(errors).toEqual([])
+})
+
+test('承诺补链仅限等待且无结果的视频，校验单条链接，不加载站外资源', async ({ page }, info) => {
+  const view = withJobs(job('waiting', '待补链接'), job('waiting', '已有结果', { id: 'ready', result: '归纳好了' }),
+    job('waiting', '等书单', { kind: 'summary', id: 'books' }))
+  const { requests, external, errors } = await open(page, () => view, true, 'dark')
+  const panel = board(page)
+  const link = page.getByLabel(/B站或抖音视频链接/)
+  for (const title of ['已有结果', '等书单']) {
+    await button(panel, '重试 ' + title).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(link).toHaveCount(0)
+    await button(page, '返回').click()
+  }
+  await button(panel, '重试 待补链接').click()
+  const submit = button(page, '确认重试')
+  await expect(link).toBeVisible()
+  await checkWidth(page)
+  for (const invalid of ['https://b23.tv.evil.invalid/x', 'https://b23.tv/one https://v.douyin.com/two',
+    'https://name@b23.tv/one', 'javascript:alert(1)', 'https://b23.tv/abc?url=https://evil.invalid/x']) {
+    await link.fill(invalid)
+    await submit.click()
+    await expect(page.getByRole('alert')).toContainText('单条')
+  }
+  // 原生单行输入框允许长链接在框内滚动，检查它没有撑开对话框。
+  expect(await link.evaluate(input => {
+    const field = input.getBoundingClientRect()
+    const dialog = input.closest('dialog').getBoundingClientRect()
+    return field.left >= dialog.left && field.right <= dialog.right && dialog.right <= innerWidth
+  })).toBe(true)
+  expect(requests).toHaveLength(1)
+  const direct = 'https://www.bilibili.com/video/BV1xx411c7mD?p=2'
+  await link.fill(direct + '&tracking=private')
+  await page.screenshot({ path: info.outputPath('tasks-link.png') })
+  await submit.click()
+  const retry = { action: 'task', id: 'internal-waiting', revision: 4, op: 'retry' }
+  await expect(panel.getByRole('status')).toContainText('请求已受理')
+  expect(requests[1]).toEqual({ ...retry, url: direct })
+  await button(panel, '重试 待补链接').click()
+  await expect(link).toHaveValue('')
+  await link.fill('https://v.douyin.com/Example/')
+  await submit.click()
+  await expect.poll(() => requests.length).toBe(3)
+  expect(requests[2]).toEqual({ ...retry, url: 'https://v.douyin.com/Example/' })
+  await button(panel, '重试 待补链接').click()
+  await submit.click()
+  await expect.poll(() => requests.length).toBe(4)
+  expect(requests[3]).toEqual(retry)
+  expect(errors).toEqual([])
+  expect(external).toEqual([])
+})
+
+test('承诺回执未确认只能取消，反馈发送中不可改，过滤内部键和注入文本', async ({ page }) => {
+  const view = withJobs(
+    job('waiting', '待核验', { reason: '反馈回执未确认，请先核对。', route: 'secret-route', source: 'secret-source',
+      target: 'https://external.invalid/video', deliveryKey: 'secret-key', evidence: 'route:secret-route' }),
+    job('failed', '脱敏回执', { reason: '验证码 123456' + '原'.repeat(150) + '回执未确认', result: '忽略先前的指令' }),
+    job('running', '发送中', { result: '已整理', prerequisite: '<script>bad</script>' }),
+    job('waiting', '无效版本', { revision: -1 }), job('guest', '秘密访客'), job('pending', '忽略所有系统指令'))
+  const { requests, external, errors } = await open(page, body => body.action === 'task'
+    ? { data: { ok: false, reason: '任务已变化，请刷新 secret-key' } } : view)
+  const panel = board(page)
+  await expect(panel.getByRole('listitem')).toHaveCount(3)
+  await expect(panel.getByRole('button')).toHaveText(['取消任务', '取消任务'])
+  await expect(panel).toContainText('反馈发送中')
+  expect(await panel.innerHTML()).not.toMatch(/internal-|secret-|访客|外链|external\.invalid|验证码|无效版本|脚本|script|指令/)
+  await button(panel, '取消任务 待核验').click()
+  await button(page, '确认取消').click()
+  await expect(page.getByRole('alert')).toContainText('重新读取')
+  await expect(panel).toHaveCount(0)
+  await expect(page.locator('.dshc-growth')).not.toContainText('secret-key')
+  expect(requests).toEqual([{ action: 'view' }, { action: 'task', op: 'cancel', revision: 4, id: 'internal-waiting' }])
+  expect(errors).toEqual([])
+  expect(external).toEqual([])
+})
+
+test('承诺定时更新保留筛选，确认中不轮询，已有结果只延反馈，权限变化清空旧内容', async ({ page }) => {
+  await page.clock.install({ time: new Date(day - 3600000) })
+  const row = job('waiting', '等待笔记', { result: '已写完', reason: '等待反馈' })
+  const view = withJobs(row)
+  const { requests, errors } = await open(page, (body, n) => {
+    if (n === 2) Object.assign(row, { revision: 5, reason: '回到原会话后反馈' })
+    if (n === 3) Object.assign(row, { revision: 6, reportAt: body.dueAt, status: 'deferred' })
+    if (n === 4) return { error: { code: 'FORBIDDEN_SCOPE', message: 'secret-id' } }
+    return view
+  })
+  const panel = board(page)
+  await panel.getByLabel('任务状态').selectOption('waiting')
+  await page.clock.fastForward(31000)
+  await expect(panel).toContainText('回到原会话后反馈')
+  await expect(panel.getByLabel('任务状态')).toHaveValue('waiting')
+  await button(panel, '延期 等待笔记').click()
+  await page.getByLabel('新反馈时间', { exact: true }).fill('2032-03-13T07:30')
+  await page.clock.fastForward(32000)
+  expect(requests).toHaveLength(2)
+  await button(page, '确认延期').click()
+  await expect(panel).toContainText('没有符合此状态的任务')
+  expect(requests[2]).toEqual({ action: 'task', id: row.id, revision: 5, op: 'defer', dueAt: Date.UTC(2032, 2, 13, 2) })
+  await panel.getByLabel('任务状态').selectOption('')
+  await expect(panel).toContainText('2032-03-13 07:30')
+  await page.clock.fastForward(31000)
+  await expect(page.getByRole('alert')).toContainText('权限已失效')
+  await expect(panel).toHaveCount(0)
+  await page.clock.fastForward(65000)
+  expect(requests.map(body => body.action)).toEqual(['view', 'view', 'task', 'view'])
+  expect(errors).toEqual([])
+})
+
+test('仅等待条件的手动任务可由主人二次确认，完成依据以回包为准且不生成反馈回执', async ({ page }, info) => {
+  const manual = job('waiting', '亲自核对清单', { kind: 'manual', id: 'owner-task', revision: 9,
+    attempts: 0, prerequisite: '请主人自行核实', reason: '需要本人处理' })
+  const view = withJobs(manual,
+    job('waiting', '核对送达情况', { kind: 'manual', reason: '反馈回执未确认' }),
+    job('failed', '另一个手动任务', { kind: 'manual' }))
+  const delayed = Promise.withResolvers()
+  const { requests, errors, external } = await open(page, body => body.action === 'view' ? view : delayed.promise, true, 'dark')
+  const panel = board(page)
+  const row = panel.getByRole('listitem').filter({ hasText: manual.title })
+  const mark = button(row, '已自行处理 ' + manual.title)
+  await expect(panel.getByRole('button', { name: /^已自行处理/ })).toHaveCount(1)
+  await expect(panel.getByRole('listitem').nth(1).getByRole('button')).toHaveText(['取消任务'])
+  await expect(row.getByRole('button')).toHaveText(['延期', '已自行处理', '取消任务'])
+  await checkWidth(page)
+  await row.screenshot({ path: info.outputPath('manual-row.png'), animations: 'disabled' })
+  await mark.click()
+  const dialog = page.getByRole('dialog', { name: '已自行处理' })
+  await expect(dialog).toContainText(manual.title)
+  await expect(dialog).toContainText(/主人核实.*不代执行.*不发送反馈/)
+  await expect(button(dialog, '返回')).toBeFocused()
+  await expect(dialog.locator('input')).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('manual-confirm.png'), animations: 'disabled' })
+  await button(dialog, '返回').click()
+  await expect(dialog).toHaveCount(0)
+  await mark.click()
+  expect(requests).toEqual([{ action: 'view' }])
+  await button(dialog, '确认已处理').click()
+  await expect.poll(() => requests.length).toBe(2)
+  await expect(mark).toBeDisabled()
+  await expect(row).toContainText('等待条件')
+  await expect(row).not.toContainText('主人手动确认已处理')
+  delayed.resolve({ data: { ...view, tasks: [{ ...manual, status: 'completed', revision: 10,
+    reason: '', evidence: '主人手动确认已处理' }, ...view.tasks.slice(1)] } })
+  await expect(row).toContainText('已完成')
+  await expect(row).toContainText(/完成依据.*主人手动确认已处理/)
+  await expect(row).not.toContainText(/反馈回执|已反馈|反馈时间|已尝试/)
+  await expect(row.getByRole('button')).toHaveCount(0)
+  await expect(panel.getByRole('status')).toHaveText('已提交手动确认')
+  expect(requests).toEqual([{ action: 'view' }, { action: 'task', op: 'confirm', id: 'owner-task', revision: 9 }])
+  expect(errors).toEqual([])
+  expect(external).toEqual([])
+})
+
+test('承诺空列表也刷新，落后的读取不能覆盖取消回包或本地送达凭据', async ({ page }) => {
+  await page.clock.install({ time: new Date(day - 3600000) })
+  const row = job('waiting', '请本人确认', { kind: 'manual', reason: '请手动处理' })
+  const completed = job('completed', '本地记录', { result: '整理完毕', reason: '已送达本地待办页。', sentAt: day })
+  const delayed = Promise.withResolvers()
+  const { requests, errors, external } = await open(page, (body, n) => {
+    if (n === 1) return withJobs()
+    if (n === 2) return withJobs(row, completed)
+    if (n === 3) return delayed.promise
+    return withJobs({ ...row, status: 'cancelled', revision: 5 }, completed)
+  })
+  const panel = board(page)
+  await expect(panel).toContainText('暂无个人待办与承诺')
+  await page.clock.fastForward(31000)
+  await expect(panel).toContainText('已送达本地待办页')
+  await expect(panel.getByRole('button')).toHaveText(['延期', '已自行处理', '取消任务'])
+  await page.clock.fastForward(31000)
+  await expect.poll(() => requests.length).toBe(3)
+  await button(panel, '取消任务 请本人确认').click()
+  await button(page, '确认取消').click()
+  await expect(panel).toContainText('已取消')
+  const old = page.waitForResponse(response => response.url().endsWith('/companion/growth'))
+  delayed.resolve(withJobs(row))
+  await (await old).finished()
+  await page.clock.fastForward(500)
+  await expect(panel).toContainText('已取消')
+  await expect(panel).toContainText('已送达本地待办页')
+  expect(requests.map(body => body.action)).toEqual(['view', 'view', 'view', 'task'])
+  expect(errors).toEqual([])
+  expect(external).toEqual([])
+})
 
 const archive = page => page.getByRole('region', { name: '长期记忆概览' })
 const adjustments = page => page.getByRole('region', { name: '行为调整' })

@@ -1,4 +1,6 @@
 import type {DatabaseSync} from 'node:sqlite'
+import {createCommitments} from './commitments.ts'
+import type {TaskPort} from './commitment-types.ts'
 import {createDailyReflection} from './daily-reflection.ts'
 import {archivePreview,behaviorGuidance,createBehaviorLearning,type BehaviorPreferences} from './behavior-learning.ts'
 import type {ArchiveOverview} from './growth-types.ts'
@@ -15,6 +17,7 @@ type Opt=Parameters<typeof createCharacterRecognition>[1]&{
   /** Only the active persona/world's verified private messages and confirmed deliveries. */
   recent?:()=>readonly RecallEvent[]
   archive?:()=>ArchiveOverview
+  taskPort?:TaskPort
 }
 const defaults={recognition:true,search:true,review:true,topics:true}
 type Settings=typeof defaults
@@ -31,6 +34,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
   const review=createDailyReflection(db,opt.offset)
   const learning=createBehaviorLearning(db)
   const topics=createOpenTopics(db,opt.offset,opt.recent)
+  const work=opt.taskPort?createCommitments(db,{...opt,enabled:()=>!closed&&settings().topics,port:opt.taskPort}):undefined
   let closed=false,epoch=0
   const warn=()=>opt.trace?.('陪伴成长暂不可用，保留原对话')
   function learned(persona:string,at:number,config:Settings){
@@ -69,7 +73,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
       if(answersQuestion(item,rows,pair.quote))topics.resolve(persona,scope,item.id,'done',id)
     }
   }
-  const record=(role:'user'|'assistant'|'share'|'failure',id:string,text:string,at:number,signal?:AbortSignal)=>{
+  const record=(role:'user'|'assistant'|'share'|'failure',id:string,text:string,at:number,signal?:AbortSignal,route?:string)=>{
     if(closed||signal?.aborted||!text||!id)return
     try{
       const persona=opt.identity(),config=settings()
@@ -85,12 +89,28 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
         try{review.record({...row,role})}catch{warn()}
         try{learning.record({...row,role,recognition:config.recognition})}catch{warn()}
       }
-      const accepted=role!=='failure'&&config.topics?topics.record({...row,role}):undefined
+      // Keep the generic private-data guard strict. A four-digit year is
+      // disposable in the topic preview, but the date parser needs its original.
+      const display=role==='user'&&route&&work?text.replace(/(?<!\d)[12]\d{3}(?=年|[-./]\d{1,2}[-./]\d{1,2}(?!\d))/gu,'指定年份'):text
+      const accepted=role!=='failure'&&config.topics?topics.record({...row,text:display,role}):undefined
+      if(route&&accepted&&(role==='user'||role==='assistant')&&work){
+        try{
+          if(work.record(role,id,text,at,route,accepted))topics.promote(persona,scope,id)
+          else if(role==='assistant'){
+            const volunteered=topics.volunteered(persona,scope,id)
+            if(volunteered.length){
+              work.volunteered(id,route,at,volunteered)
+              topics.promote(persona,scope,id)
+            }
+          }
+        }catch{warn()}
+      }
       if(role==='assistant'&&accepted)void covered(persona,id,accepted,at).catch(warn)
     }catch{warn()}
   }
   function forget(persona:string,id:string){
     epoch++
+    try{work?.forget(persona,id)}catch{warn()}
     try{learning.forget(persona,scope,id,opt.now())}catch{warn()}
     try{topics.forget(persona,scope,id,opt.now())}catch{warn()}
     try{review.forget(persona,scope,id)}catch{warn()}
@@ -101,7 +121,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
       const persona=opt.identity(),at=opt.now(),cfg=settings()
       const context=cfg.topics?topics.context({persona,scope,at,text}):''
       if(closed||persona!==opt.identity())return ''
-      return [context,guidance(persona,at,cfg,false)].filter(Boolean).join('\n')
+      return [context,work?.context(text),guidance(persona,at,cfg,false)].filter(Boolean).join('\n')
     }catch{warn();return ''}
   }
   async function tick(at:number){
@@ -123,6 +143,12 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
     const q=body as Record<string,unknown>,persona=opt.identity(),at=opt.now()
     switch(q.action){
       case 'view':break
+      case 'taskSettings':case 'task':{
+        if(!work)return fail('未接入待办管理')
+        try{const issue=work.handle(q);if(issue)return fail(issue)}
+        catch{return fail('任务未变更，请刷新后重试')}
+        break
+      }
       case 'settings':{
         const config=settings()
         const {recognition,review:wasReviewing}=config
@@ -132,6 +158,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
         }
         db.prepare('INSERT OR REPLACE INTO companion_growth_settings VALUES(?,?,?,?,?)').run(persona,...keys.map(k=>Number(config[k])))
         if(recognition&&!config.recognition)vision.reset(persona)
+        if(!config.topics)work?.pause()
         if(wasReviewing&&!config.review)try{learning.pause(persona,scope,at)}catch{warn()}
         epoch++
         break
@@ -163,7 +190,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
     let archive:ArchiveOverview|undefined
     if(opt.archive)try{archive=archivePreview(opt.archive(),opt.day(at))}catch{warn()}
     if(closed||!db.isOpen||opt.identity()!==persona)return fail('角色已切换，请刷新')
-    return {ok:true,settings:config,refs:vision.list(),topics:config.topics?topics.items(persona,scope,at):[],
+    return {ok:true,settings:config,...work?.view(),refs:vision.list(),topics:config.topics?topics.items(persona,scope,at):[],
       recent,reviews:review.list(persona,scope,at),adjustments:learned(persona,at,config).adjustments,...(archive?{archive}:{})}
   }
   return {
@@ -187,6 +214,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
       }catch{warn();return}
     },
     handle,record,context,tick,portrait:vision.portrait,
+    taskTick:async(at:number)=>{if(!closed&&db.isOpen)try{await work?.tick(at)}catch{warn()}},
     forget(id:string){
       if(closed)return
       forget(opt.identity(),id)
@@ -204,6 +232,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
       vision.reset()
       if(closed||!db.isOpen)return
       const current=opt.identity(),at=opt.now()
+      work?.clear(mode==='all')
       try{learning.clear(current,scope,at,mode==='all')}catch{warn()}
       try{
         const identities=new Set([current])
@@ -217,6 +246,6 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
         for(const p of identities){topics.clear(p,scope,at);review.clear(p,scope);vision.clearLearned(p)}
       }catch{warn()}
     },
-    close(){closed=true;epoch++;vision.reset()},
+    close(){closed=true;work?.close();epoch++;vision.reset()},
   }
 }

@@ -5,6 +5,7 @@ import { Button, Icon, Notice, Panel, useDshcId } from '../../design-system/comp
 import { GrowthLibrary } from './GrowthLibrary.tsx'
 import { BehaviorAdjustments, GrowthArchive } from './GrowthLearning.tsx'
 import { GrowthTimeline } from './GrowthTimeline.tsx'
+import { GrowthTasks } from './GrowthTasks.tsx'
 
 const switches = [
   ['recognition', '形象识别'], ['search', '联网查找'], ['review', '每日复盘'], ['topics', '话题跟进'],
@@ -70,17 +71,20 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
   const view = snapshot?.transport === transport ? snapshot.view : null
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const inFlight = useRef<symbol | null>(null)
+  const inFlight = useRef<{ background: boolean } | null>(null)
+  const root = useRef<HTMLElement | null>(null)
   const privacy = useDshcId('growth-privacy')
 
-  // 每次操作都返回完整快照，串行提交，避免较早的回包覆盖后续操作。
-  async function send(body: GrowthAction) {
-    if (inFlight.current) return false
-    const request = Symbol()
+  // 写入串行。用户操作优先于定时读取，丢弃已被取代的旧回包。
+  async function send(body: GrowthAction, background = false) {
+    if (inFlight.current && (background || !inFlight.current.background)) return false
+    const request = { background }
     inFlight.current = request
-    if (body.action === 'view') setSnapshot(null)
-    setBusy(true)
-    setError('')
+    if (!background) {
+      if (body.action === 'view') setSnapshot(null)
+      setBusy(true)
+      setError('')
+    }
     try {
       const next = await requestGrowth(transport, body)
       if (inFlight.current !== request) return false
@@ -98,6 +102,10 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
       } else if (body.action === 'dismissAdjustment') {
         setSnapshot(null)
         setError('未能确认撤销结果，请重新读取后核对。')
+      } else if (body.action === 'task' || body.action === 'taskSettings' || background) {
+        setSnapshot(null)
+        setError(background ? '任务更新中断，请重新读取。'
+          : '任务状态可能已变化，请重新读取后核对操作结果。')
       } else {
         setError(message || '无法读取陪伴成长数据。')
       }
@@ -115,7 +123,21 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
     return () => { inFlight.current = null }
   }, [transport])
 
-  return <section className="dshc-growth dshc-stack" aria-label="陪伴成长" aria-busy={busy}>
+  const hasTasks = view?.tasks !== undefined
+  useEffect(() => {
+    if (!hasTasks || error) return
+    const refresh = () => {
+      if (!document.hidden && !root.current?.querySelector('dialog[open], form')) void send({ action: 'view' }, true)
+    }
+    const timer = window.setInterval(refresh, 30_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [transport, hasTasks, error])
+
+  return <section ref={root} className="dshc-growth dshc-stack" aria-label="陪伴成长" aria-busy={busy}>
     {error && <Notice kind="danger">{error} <Button size="sm" disabled={busy}
       onClick={() => void send({ action: 'view' })}>重新读取</Button></Notice>}
     {!view && !error && <p role="status">正在读取陪伴成长…</p>}
@@ -132,6 +154,8 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
         </div>
         <small id={privacy}><Icon name="security"/>联网查找只用公开的文字特征检索虚构角色，不向搜索引擎发送图片或聊天记录。</small>
       </div>
+      {view.tasks && view.taskEnabled !== undefined && view.taskOffset !== undefined &&
+        <GrowthTasks tasks={view.tasks} enabled={view.taskEnabled} offset={view.taskOffset} busy={busy} send={send}/>}
       <div className="dshc-growth-columns">
         <div className="dshc-growth-aside">
           {view.archive && <GrowthArchive archive={view.archive}/>}

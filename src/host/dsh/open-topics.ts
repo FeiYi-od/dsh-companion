@@ -532,7 +532,17 @@ export function createOpenTopics(db: DatabaseSync, offsetMinutes = 480, readRece
       revoke.run(persona, scope, '', at)
     })
   }
+  // A tracked task owns its own evidence and completion state. Do not leave
+  // a second checkbox that could contradict its result. Keep unrelated questions.
+  const promoted=db.prepare(`DELETE FROM companion_open_topic WHERE persona=? AND scope=? AND origin=? AND
+    (kind IN ('promise','followup') OR (kind='question' AND
+      (text LIKE '%告诉我%' OR text LIKE '%反馈%' OR text LIKE '%跟我说%')))`)
   return { record, context, list, items, resolve, forget, clear,
+    volunteered(persona:string,scope:string,id:string){
+      return db.prepare("SELECT * FROM companion_open_topic WHERE persona=? AND scope=? AND origin=? AND kind='promise' AND status='open' LIMIT 8")
+        .all(persona,scope,fingerprint(persona,scope,id)).flatMap(topic)
+    },
+    promote(persona:string,scope:string,id:string){promoted.run(persona,scope,fingerprint(persona,scope,id))},
     recent: (persona:string, scope:string, at:number) => exchanges(persona, scope, at).slice(0, RECENT_LIMIT),
   }
 }

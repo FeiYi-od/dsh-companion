@@ -60,6 +60,32 @@ export const GROWTH_CHANNELS: Readonly<Record<string, string>> = {
   dsh: 'DSH', zhihu: '知乎', tieba: '贴吧', xiaoheihe: '小黑盒',
 }
 
+// 与 commitment-types.ts 的浏览器摘要同构，不接收投递路径、目标或事件键。
+export const TASK_STATES = {
+  pending: '待执行', running: '进行中', waiting: '等待条件', completed: '已完成',
+  deferred: '已延期', cancelled: '已取消', failed: '失败',
+} as const
+export type TaskState = keyof typeof TASK_STATES
+export type TaskAction = 'cancel' | 'retry' | 'defer' | 'confirm'
+export interface TaskView {
+  id: string
+  revision: number
+  title: string
+  kind: 'reminder' | 'video' | 'summary' | 'manual'
+  episode?: number
+  status: TaskState
+  dueAt: number
+  reportAt: number
+  createdAt: number
+  updatedAt: number
+  sentAt?: number
+  attempts: number
+  prerequisite: string
+  reason: string
+  evidence: string
+  result: string
+}
+
 export interface GrowthView {
   ok: true
   settings: GrowthSettings
@@ -69,6 +95,9 @@ export interface GrowthView {
   recent?: GrowthRecent[]
   archive?: ArchiveOverview
   adjustments?: Adjustment[]
+  tasks?: TaskView[]
+  taskEnabled?: boolean
+  taskOffset?: number
 }
 
 export type GrowthAction =
@@ -78,6 +107,9 @@ export type GrowthAction =
   | { action: 'removeRef' | 'done' | 'dismiss'; id: string }
   | { action: 'dismissReview'; day: string }
   | { action: 'dismissAdjustment'; id: string }
+  | { action: 'taskSettings'; enabled: boolean }
+  | ({ action: 'task'; id: string; revision: number } &
+      ({ op: 'cancel' | 'confirm' } | { op: 'retry'; url?: string } | { op: 'defer'; dueAt: number }))
   | ({ action: 'settings' } & Partial<GrowthSettings>)
 
 // 权限与撤回由宿主核验。旧版分享和新版片段共用展示边界，搜索也只匹配可见文字。
@@ -104,6 +136,37 @@ function summaryText(value: string, limit: number, id?: string) {
 }
 
 const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+const taskTime = (n: number) => count(n) && n < Date.UTC(9999, 11, 31)
+
+function readTasks(rows: TaskView[]): TaskView[] {
+  const tasks: TaskView[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    if (!row || typeof row.id !== 'string' || !row.id.trim() || seen.has(row.id)
+      || !count(row.revision) || !count(row.attempts) || typeof row.status !== 'string'
+      || typeof row.reason !== 'string' || typeof row.result !== 'string'
+      || !Object.hasOwn(TASK_STATES, row.status) || !['reminder', 'video', 'summary', 'manual'].includes(row.kind)
+      || ![row.dueAt, row.reportAt, row.createdAt, row.updatedAt].every(taskTime)) continue
+    const { id, revision, status, kind, attempts, dueAt, reportAt, createdAt, updatedAt, sentAt, episode } = row
+    const safe = (text: string, length = 140) => typeof text === 'string'
+      && !/(?:route|delivery[_-]?key|source|target|event[_-]?key)\s*[:=]/iu.test(text.normalize('NFKC'))
+      ? summaryText(text, length, id) : ''
+    const title = safe(row.title, 72)
+    if (!title) continue
+    seen.add(id)
+    // 先识别投递风险，再脱敏、截短。不可因隐藏原因或结果而重新开放重试或补链。
+    const reason = safe(row.reason)
+    const uncertain = row.reason.includes('回执未确认')
+    tasks.push({ id, revision, status, kind, attempts, dueAt, reportAt, createdAt, updatedAt, title,
+      prerequisite: safe(row.prerequisite), evidence: safe(row.evidence),
+      reason: uncertain && !reason.includes('回执未确认') ? '反馈回执未确认，请先核对。' : reason,
+      result: row.result ? safe(row.result, 200) || '结果已隐藏' : '',
+      ...(sentAt !== undefined && taskTime(sentAt) ? { sentAt } : {}),
+      ...(episode !== undefined && count(episode) ? { episode } : {}) })
+  }
+  return tasks
+}
+
 function validDay(day: unknown): day is string {
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/u.test(day)) return false
   const date = new Date(day)
@@ -177,6 +240,13 @@ export async function requestGrowth(transport: AnyTransport, body: GrowthAction)
   if (settings.topics === true) {
     view.recent = readRecent(result)
     view.topics = result.topics.filter(t => t.kind !== 'share')
+    const { tasks, taskEnabled, taskOffset } = result
+    if (Array.isArray(tasks) && typeof taskEnabled === 'boolean' && typeof taskOffset === 'number'
+      && Number.isInteger(taskOffset) && Math.abs(taskOffset) <= 14 * 60) {
+      view.tasks = readTasks(tasks)
+      view.taskEnabled = taskEnabled
+      view.taskOffset = taskOffset
+    }
   }
   const archive = readArchive(result.archive)
   if (archive) view.archive = archive
