@@ -9,8 +9,9 @@ const generic = new Set(('今天 昨天 明天 最近 之前 刚刚 刚才 现�
   '知乎 抖音 贴吧 小黑盒 哔哩 站上 网站 时候 事情 一个 一些 一下 还有 有没有 需要 问题 感觉 特别 非常 其实 如果 ' +
   '然后 因为 所以 但是 可能 这么 那么 不是 就是 还是 应该 进行 开始 已经 确实 终于 朋友 老师 主人 晚上 早上 ' +
   'the and with this that about how why what for you your new from like love have really more').split(' '))
-const negative = /不(?:再|太|是很|怎么|大|那么)?(?:喜欢|爱看|想看|想听|想聊|感兴趣|关注)|没(?:有)?兴趣|无感|讨厌|反感|屏蔽|别(?:再)?(?:给我)?(?:发|聊|推|看)|不要(?:再)?(?:给我)?(?:发|聊|推|看)|不感冒|看腻|烦死|dislike|hate|not interested/iu
-const preference = /喜欢|爱好|爱看|感兴趣|想(?:看|了解|学|聊|听)|在追|沉迷|热衷|关注|研究了|favorite|interested in|\b(?:love|like)\b/iu
+const negative = /不(?:再|太|是很|怎么|大|那么)?(?:喜欢|爱看|想(?:再)?(?:看|听|聊)|感兴趣|关注)|没(?:有)?兴趣|无感|讨厌|反感|屏蔽|(?:别|不要|不用|不必)(?:再|继续|给我|跟我|向我|总|老)*(?:发|聊|推|看|分享|提|讲|说)|不感冒|看腻|烦死|dislike|hate|not interested/iu
+export const declinesShare = (text: string) => negative.test(text)
+const preference = /喜欢|爱好|爱看|感兴趣|想(?:再|继续)?(?:看|了解|学|聊|听)|在追|沉迷|热衷|关注|研究了|favorite|interested in|\b(?:love|like)\b/iu
 const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/https?:\/\/\S+|\[CQ:[^\]]*\]/giu, ' ')
 const compact = (s: string) => normalize(s).replace(/[^\p{L}\p{N}]/gu, '')
 function words(text: string) {
@@ -36,14 +37,20 @@ export function groundedShare(body: string, material: string) {
 /** Only the title/material can match. Notes, knowledge snippets, channel and the bot's interests are not evidence. */
 export function ownerTopics(evidence: readonly OwnerEvidence[]) {
   const positive = new Map<string, { weight: number; count: number }>()
-  const rejected = new Set<string>()
+  const rejected = new Map<string, number>()
+  const reopened = new Map<string, number>()
   for (const row of evidence) {
-    for (const part of row.text.slice(0, 320).split(/[。；！？!?\n]|但是|不过|反而/u)) {
+    for (const part of row.text.slice(0, 320).split(/[。；！？!?\n]|但是|不过|反而|[，,]\s*(?=(?:我|但|也|更)*(?:别|不|喜欢|想|讨厌))/u)) {
       if (/(?:你|他|她|朋友|同事|别人|家人)(?:们|也|很|最近)*(?:喜欢|想看|在追|爱看|感兴趣)/u.test(part)) continue
-      const deny = negative.test(part)
+      const deny = declinesShare(part)
       const strong = row.kind === 'interest' || preference.test(part)
       for (const word of words(part)) {
-        if (deny) { rejected.add(word); continue }
+        if (deny) {
+          rejected.set(word, Math.max(rejected.get(word) ?? -Infinity, row.at))
+          continue
+        }
+        // A later explicit owner request may reopen a topic. Likes and passive mentions cannot.
+        if (row.kind === 'chat' && strong) reopened.set(word, Math.max(reopened.get(word) ?? -Infinity, row.at))
         const prev = positive.get(word)
         positive.set(word, { weight: Math.max(strong ? 3 : 1, prev?.weight ?? 0), count: (prev?.count ?? 0) + 1 })
       }
@@ -55,7 +62,9 @@ export function ownerTopics(evidence: readonly OwnerEvidence[]) {
     const hits: string[] = []
     let weight = 0
     for (const word of terms) {
-      if (rejected.has(word)) return { reason: '主人表示过不感兴趣', rank: 0, hits: [], veto: true }
+      const rejectedAt = rejected.get(word)
+      if (rejectedAt !== undefined && rejectedAt >= (reopened.get(word) ?? -Infinity))
+        return { reason: '主人表示过不感兴趣', rank: 0, hits: [], veto: true }
       const found = positive.get(word)
       if (!found) continue
       hits.push(word)
@@ -72,12 +81,18 @@ export const shareTitle = (entry: Pick<ProactiveCandidate, 'materialText' | 'dis
 export const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 
 /** Stored fingerprints contain neither raw chat nor the matched preference. */
-export function sharePrint(key: string, title: string, hits: readonly string[], body = '') {
+export function sharePrint(key: string, title: string, hits: readonly string[], body = '', publicLink?: string) {
   const grams = (value: string) => {
     const s = compact(value).slice(0, 150)
+    if (s.length === 1) return [digest(s).slice(0, 12)]
     return [...new Set(Array.from({ length: s.length - 1 }, (_, i) => digest(s.slice(i, i + 2)).slice(0, 12)))]
   }
+  // Numbered episodes often share almost the entire title. The number only disambiguates
+  // similar titles; neither a new episode nor a follow-up may repeat a link or a message.
+  const episode = compact(title).match(/第([零〇一二三四五六七八九十百千两\d]+)(?:集|话|期|章|回|部|季|篇|段)|(?:episode|ep|part|s\d+e)(\d+)/u)
   return {
+    ...(episode ? { episode: digest(episode[1] ?? episode[2]!) } : {}),
+    ...(publicLink ? { link: digest(publicLink) } : {}),
     key: digest(key.replace(/discovery:\d{4}-\d\d-\d\d:/u, 'discovery:')),
     topics: hits.map(digest), title: grams(title), body: grams(body),
   }
@@ -89,7 +104,8 @@ function similar(a: string[], b: string[]) {
   const count = a.filter(x => right.has(x)).length
   return count * 2 >= (a.length + b.length) * 0.62 || (count >= 5 && count >= Math.min(a.length, b.length) * 0.83)
 }
-export function duplicateShare(a: SharePrint, b: SharePrint, sameTopicWindow: boolean) {
-  return a.key === b.key || similar(a.title, b.title) || similar(a.body, b.body) ||
-    (sameTopicWindow && a.topics.some(x => b.topics.includes(x)))
+export function duplicateShare(a: SharePrint, b: SharePrint) {
+  const distinctEpisodes = a.episode && b.episode && a.episode !== b.episode
+  return a.key === b.key || (a.link !== undefined && a.link === b.link) ||
+    similar(a.body, b.body) || (!distinctEpisodes && similar(a.title, b.title))
 }

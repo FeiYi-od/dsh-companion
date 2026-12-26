@@ -14,6 +14,7 @@ import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { composeCompanion, type CompanionInit } from '../../src/index.ts'
 import { createPlatformSessionMap } from '../../src/core/turn/platform-session-map.ts'
 import { createModelRouteStore, CUSTOM_PROVIDER } from '../../src/host/dsh/model-routing.ts'
+import { createOwnerSharing } from '../../src/host/dsh/owner-sharing.ts'
 import { createDailyReflection } from '../../src/host/dsh/daily-reflection.ts'
 import { createSharedLinkInbox } from '../../src/host/dsh/shared-link-inbox.ts'
 import { discoveryShareCandidate } from '../../src/host/dsh/discovery-share.ts'
@@ -56,8 +57,9 @@ function fixture(t: TestContext) {
     if (!String(url).startsWith('http://127.0.0.1:18080/')) throw Error('isolated test')
     const input = String(init?.body)
     prompts.push(input)
-    const content = input.includes(first) ? '我总觉得流星的轨迹像是夜空里的一笔签名。'
+    const text = input.includes(first) ? '我总觉得流星的轨迹像是夜空里的一笔签名。'
       : input.includes(second) ? '原来修复旧书的时候，纸张也得先慢慢放松呀。' : '深海里没阳光也能长出这样的小花园，真奇妙。'
+    const content = JSON.stringify({ action: 'send', text })
     return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] })
   })
   async function open(options: CompanionInit = {}) {
@@ -102,7 +104,15 @@ function fixture(t: TestContext) {
       } finally { detach() }
     }
     const tick = (rows: ProactiveCandidate[], dryRun = true) => runtime.proactiveTick({ candidates: rows, dryRun })
-    return { runtime, db, id, signal, close, inbound, tick }
+    function policy(options: Pick<Parameters<typeof createOwnerSharing>[1], 'match' | 'feedback' | 'persona'> = {}) {
+      return createOwnerSharing(db, {
+        now: () => clock, day: at => new Date(at + 8 * HOUR).toISOString().slice(0, 10),
+        ids: () => runtime.identityIds(),
+        verified: target => [qq, wechat].some(x => x.platform === target.platform && x.conversationId === target.conversationId),
+        ...options,
+      })
+    }
+    return { runtime, db, id, signal, close, inbound, tick, policy }
   }
   return { open, dataDir, sent, prompts, now: () => clock, advance: (hours: number) => { clock += hours * HOUR } }
 }
@@ -165,7 +175,9 @@ test('longer-term preferences require original evidence and an active verified o
   assert.equal(read(first), 0)
 })
 
-test('QQ and WeChat share one quota across restarts, owner replies lift backoff but cannot shorten the four-hour gap', async t => {
+const neutral = { warmth: 0.5, silent: 0, moodDelta: 0, busy: false, interests: [], state: '', reason: '', prompt: '', pending: 0 }
+
+test('QQ and WeChat share dedupe across restarts, including an in-chat mention', async t => {
   const f = fixture(t)
   const a = await f.open()
   a.signal()
@@ -173,25 +185,147 @@ test('QQ and WeChat share one quota across restarts, owner replies lift backoff 
   assert.equal(a.tick([firstRow], false).deliveries.length, 1)
   assert.equal(a.tick([firstRow], false).deliveries.length, 0)
   await until(() => a.runtime.outboxEntries()[0]?.state === 'acked')
+  a.policy().mentioned('share:two', second, f.now())
   a.close()
   const b = await f.open()
-  const next = () => candidate('two', second, f.now(), wechat)
-  f.advance(5)
-  assert.match(b.tick([next()]).skippedReason ?? '', /24 小时/u)
-  await b.inbound('wxid_fixture', '纸张那件事好有意思')
-  f.advance(0.5)
-  assert.match(b.tick([candidate('same', '天文摄影里的北极星定位方法', f.now(), wechat)]).skippedReason ?? '', /相似/u)
-  assert.equal(b.tick([next()], false).deliveries.length, 1)
-  await until(() => b.runtime.outboxEntries().some(x => x.intentKey === next().intentKey && x.state === 'acked'))
-  b.close()
-  f.advance(5)
-  const c = await f.open()
-  c.signal('好的呀')
-  assert.match(c.tick([candidate('three', third, f.now())], false).skippedReason ?? '', /额度已用完/u)
-  assert.equal(c.db.prepare("SELECT count(*) n FROM companion_share_ledger WHERE kind='send'").get()?.n, 2)
-  assert.deepEqual(f.sent, [qq.conversationId, wechat.conversationId])
-  assert.equal(f.prompts.length, 2)
-  assert.ok(f.prompts.every(text => !text.includes(interests)))
+  assert.match(b.tick([candidate('repeat', first, f.now(), wechat)]).skippedReason ?? '', /相同|相似/u)
+  assert.match(b.tick([candidate('mentioned', second, f.now(), wechat)]).skippedReason ?? '', /相同|相似/u)
+  assert.equal(b.policy().inspect(f.now()).used, 1)
+  assert.deepEqual(f.sent, [qq.conversationId])
+  assert.equal(f.prompts.length, 1)
+  assert.ok(!f.prompts[0]?.includes(interests))
+})
+
+test('verified follow-ups can continue the same series without counting, even with a pending round', async t => {
+  const f = fixture(t)
+  const h = await f.open()
+  h.signal()
+  const policy = h.policy({
+    feedback: () => ({ ...neutral, warmth: 0.95, pending: 1 }),
+    match: title => title.includes('天文摄影') ? { kind: 'continue', key: 'stars' } : { kind: 'new' },
+    persona: () => ({ mood: 1, energy: 85, extraversion: 0.9, openness: 0.7 }),
+  })
+  policy.save(true, { dailyLimit: 1, intervalHours: 24 })
+  const bodies = ['流星的轨迹像签名。', '北极星能帮忙找方向呀。', '我还想看看镜头结露的处理方法。', '原来曝光时间也这么重要。']
+  for (const [i, detail] of ['流星轨迹', '北极星定位', '镜头结露', '曝光时间'].entries()) {
+    const title = '天文摄影入门系列教程第' + (i + 1) + '集：' + detail
+    const row = candidate('ep' + i, title, f.now(), i % 2 ? wechat : qq)
+    const view = policy.inspect(f.now())
+    assert.equal(view.day, '2026-12-25')
+    assert.equal(view.used, i)
+    assert.equal(view.reason, '')
+    assert.ok(view.desire > 58 && view.desire <= 100)
+    assert.equal('dailyLimit' in view || 'intervalHours' in view, false)
+    const decision = view.check(row)
+    assert.equal(decision.match?.kind, 'continue', decision.reason)
+    assert.equal(decision.match?.key, 'stars')
+    assert.equal(policy.reserve(row, bodies[i]!, h.id), true, title)
+    assert.equal(policy.reserve(row, bodies[i]!, h.id), false)
+    f.advance(1 / 60)
+  }
+  const view = policy.inspect(f.now())
+  assert.equal(view.used, 4)
+  assert.equal(view.check(candidate('other', second, f.now())).match, undefined)
+  assert.equal(view.check(candidate('discussion', second, f.now()), '', true).match?.kind, 'new')
+  assert.equal(view.check(candidate('copy', first, f.now()), bodies[0]).match, undefined)
+  assert.deepEqual(f.sent, [])
+})
+
+test('one follow-up cannot fuel an endless burst, and a new owner turn immediately reopens the discussion', async t => {
+  const f = fixture(t)
+  const h = await f.open()
+  const policy = h.policy({ match: () => ({ kind: 'continue', key: 'sky' }), feedback: () => ({ ...neutral, pending: 1 }) })
+  let sent = 0
+  for (const detail of ['流星轨迹', '北极星定位', '镜头结露', '曝光时间', '星云调色', '三脚架防抖', '滤镜对比', '月球环形山']) {
+    const row = candidate(detail, '天文摄影：' + detail, f.now())
+    if (!policy.inspect(f.now()).check(row).match) break
+    assert.ok(policy.reserve(row, detail, h.id))
+    sent++
+    f.advance(1 / 60)
+  }
+  assert.ok(sent >= 3 && sent < 8)
+  const next = candidate('sky', '天文摄影里的光污染', f.now())
+  assert.equal(policy.inspect(f.now()).check(next).match, undefined)
+  h.signal('天文摄影遇到光污染怎么办？', '主人', h.id, f.now())
+  assert.equal(policy.inspect(f.now()).check(next).match?.kind, 'continue')
+  assert.deepEqual(f.sent, [])
+})
+
+test('feedback changes willingness across midnight without crediting unrelated chat or legacy rows', async t => {
+  const f = fixture(t)
+  const h = await f.open()
+  f.advance(14.99)
+  h.signal()
+  let feedback = { ...neutral }
+  const policy = h.policy({ feedback: () => feedback })
+  const before = policy.inspect(f.now())
+  const row = candidate('interest', first, f.now())
+  assert.ok(before.check(row).match)
+  feedback = { ...neutral, warmth: 0.2, silent: 3, moodDelta: -0.5 }
+  const low = policy.inspect(f.now())
+  assert.ok(low.desire < before.desire)
+  assert.equal(low.check(row).match, undefined)
+  h.signal('明天天气怎么样？', '主人', h.id, f.now())
+  f.advance(0.02)
+  const after = h.policy({ feedback: () => feedback }).inspect(f.now())
+  assert.notEqual(after.day, low.day)
+  assert.equal(after.desire, low.desire)
+  assert.equal(after.check(row).match, undefined)
+  feedback = { ...neutral, warmth: 0.9 }
+  assert.ok(policy.inspect(f.now()).check(row).match)
+  assert.deepEqual(f.sent, [])
+})
+
+test('busy, blocked, explicit rejection, missing evidence and unverified targets cannot be bypassed by enthusiasm', async t => {
+  const f = fixture(t)
+  const h = await f.open()
+  const row = candidate('unknown', first, start)
+  let busy = true
+  let kind: 'continue' | 'revisit' | 'blocked' | 'new' = 'new'
+  const policy = h.policy({ feedback: () => ({ ...neutral, warmth: 1, busy }), match: () => ({ kind }) })
+  assert.match(policy.inspect(start).reason, /忙/)
+  const resting = h.policy({ feedback: () => ({ ...neutral, state: '暂不打扰' }), match: () => ({ kind: 'continue' }) })
+  assert.equal(resting.inspect(start).check(row).match, undefined)
+  busy = false
+  assert.equal(policy.inspect(start).check(row).match, undefined)
+  kind = 'continue'
+  assert.ok(policy.inspect(start).check(row).match)
+  assert.equal(policy.inspect(start).check({ ...row, conversationId: 'guest' }).match, undefined)
+  assert.equal(policy.inspect(start).check({ ...row, expiresAtMs: start }).match, undefined)
+  assert.equal(policy.inspect(start).check({ ...row, shareValue: 0.1 }).match, undefined)
+  kind = 'blocked'
+  assert.equal(policy.inspect(start).check(row, '', true).match, undefined)
+  kind = 'revisit'
+  assert.equal(policy.inspect(start).check(row).match?.kind, 'revisit')
+  h.signal('不要再给我发天文摄影')
+  kind = 'continue'
+  assert.match(policy.inspect(start).check(row).reason, /不感兴趣/u)
+  h.signal('我又想看天文摄影了', '主人', h.id, start)
+  assert.ok(policy.inspect(start).check(row).match)
+  policy.unlink()
+  assert.equal(policy.inspect(start).check(row).match, undefined)
+})
+
+test('incoming messages, changed topic and competing reservations invalidate drafts across SQLite handles', async t => {
+  const f = fixture(t)
+  const a = await f.open(), b = await f.open()
+  const row = candidate('one', first, start)
+  const other = candidate('two', second, start, wechat)
+  let key = 'stars'
+  const left = a.policy({ match: () => ({ kind: 'continue', key }) })
+  const right = b.policy({ match: () => ({ kind: 'continue', key: 'books' }) })
+  assert.ok(left.inspect(start).check(row).match)
+  b.signal('明天天气怎么样？', '主人', b.id, start)
+  assert.equal(left.reserve(row, '流星真漂亮', a.id), false)
+  assert.ok(left.inspect(start).check(row).match)
+  key = 'changed'
+  assert.equal(left.reserve(row, '流星真漂亮', a.id), false)
+  assert.ok(left.inspect(start).check(row).match)
+  assert.ok(right.inspect(start).check(other).match)
+  assert.equal(left.reserve(row, '流星真漂亮', a.id), true)
+  assert.equal(right.reserve(other, '修复书页很不容易', b.id), false)
+  assert.equal(right.inspect(start).used, 1)
+  assert.deepEqual(f.sent, [])
 })
 
 test('independent runtimes compete before transport and a restart cannot erase an uncertain reservation', async t => {
@@ -212,18 +346,18 @@ test('independent runtimes compete before transport and a restart cannot erase a
   const c = await f.open()
   f.advance(1)
   c.signal('收到了', '主人', c.id, f.now())
-  f.advance(2)
-  assert.match(c.tick([candidate('three', third, f.now())]).skippedReason ?? '', /不足 4 小时/u)
-  f.advance(1)
+  const previous = f.sent[0] === qq.conversationId ? first : second
+  assert.match(c.tick([candidate('copy', previous, f.now())]).skippedReason ?? '', /相同|相似/u)
   assert.equal(c.tick([candidate('four', third, f.now())]).deliveries.length, 1)
   assert.equal(f.sent.length, 1)
 })
 
-test('custom limits are applied across sessions, and simultaneous settings changes are checked before transport', async t => {
+test('old settings are ignored while disabling during generation still prevents transport', async t => {
   const f = fixture(t)
   const h = await f.open()
   h.signal()
-  h.db.exec('INSERT INTO companion_share_frequency VALUES (1,1,8)')
+  h.db.exec('CREATE TABLE IF NOT EXISTS companion_share_frequency(id INTEGER PRIMARY KEY,daily INTEGER,hours INTEGER);' +
+    'INSERT OR REPLACE INTO companion_share_frequency VALUES (1,1,8)')
   const row = candidate('pause', first, f.now())
   assert.equal(h.tick([row], false).deliveries.length, 1)
   h.db.exec('INSERT OR REPLACE INTO companion_proactive_share_setting VALUES (1,0)')
@@ -233,18 +367,16 @@ test('custom limits are applied across sessions, and simultaneous settings chang
   assert.equal(h.tick([candidate('approved', first, f.now())], false).deliveries.length, 1)
   await until(() => h.runtime.outboxEntries().some(row => row.state === 'acked'))
   h.close()
-  f.advance(5)
+  f.advance(1)
   const b = await f.open()
-  b.signal('收到')
-  const next = [candidate('next', second, f.now(), wechat)]
-  assert.match(b.tick(next).skippedReason ?? '', /额度已用完/u)
-  b.db.exec('UPDATE companion_share_frequency SET daily=2')
-  assert.match(b.tick(next).skippedReason ?? '', /不足 8 小时/u)
-  f.advance(3)
-  assert.equal(b.tick(next).deliveries.length, 1)
+  const view = b.policy().inspect(f.now())
+  assert.equal(view.used, 1)
+  assert.ok(view.check(candidate('next', second, f.now(), wechat)).match)
+  b.db.exec('UPDATE companion_share_frequency SET daily=2,hours=24')
+  assert.ok(b.policy().inspect(f.now()).check(candidate('next', second, f.now(), wechat)).match)
 })
 
-test('upgrade merges seven reflected shares, receipts and v1 totals once, quarantines stale work and carries backoff across local midnight', async t => {
+test('migration counts unique historical events once, ignores snapshot totals and quarantines stale work', async t => {
   const f = fixture(t)
   const before = await f.open({ enableProactive: false })
   const reflection = createDailyReflection(before.db, 480)
@@ -266,18 +398,22 @@ test('upgrade merges seven reflected shares, receipts and v1 totals once, quaran
   before.close()
   writeFileSync(join(f.dataDir, 'outbox.jsonl'), records.map(r => JSON.stringify(r)).join('\n'))
   writeFileSync(join(f.dataDir, 'proactive-queue.json'), JSON.stringify({ version: 1, pending: [candidate('stale',first,start)],
-    dayKey: '2026-12-25', globalCount: 7, perContactCount: [['p-owner',7]], deliveredIntentKeys: [], deliveredDedupeKeys: [],
+    dayKey: '2026-12-25', globalCount: 57, perContactCount: [['p-owner',57]], deliveredIntentKeys: [], deliveredDedupeKeys: [],
     muted: false, lastShareAtMs: start - HOUR }))
   for (let i = 0; i < 2; i++) {
     const h = await f.open()
-    assert.match(h.tick([candidate('fresh', first, f.now())], false).skippedReason ?? '', /额度已用完/u)
+    h.signal()
+    assert.equal(h.tick([candidate('fresh', first, f.now())]).deliveries.length, 1)
+    assert.equal(h.policy().inspect(f.now()).used, 7)
+    assert.equal(h.policy().inspect(f.now()).desire, 58)
     assert.equal(h.db.prepare("SELECT count(*) n FROM companion_share_ledger WHERE kind='legacy'").get()?.n, 7)
     assert.deepEqual(await h.runtime.dispatchQueued(), [])
     h.close()
   }
   f.advance(24)
   const next = await f.open()
-  assert.match(next.tick([candidate('other', second, f.now())]).skippedReason ?? '', /48 小时/u)
+  assert.equal(next.policy().inspect(f.now()).used, 0)
+  assert.equal(next.policy().inspect(f.now()).desire, 58)
   next.signal()
   assert.equal(next.tick([candidate('other', second, f.now())]).deliveries.length, 1)
   assert.deepEqual(f.sent, [])
@@ -300,6 +436,8 @@ test('a verified owner link survives restart, while a recommendation queued by t
   a.close()
   f.advance(1)
   const b = await f.open()
+  assert.ok(b.policy().suppliedLinks(f.now())(url,actual.queueId))
+  assert.equal(b.policy().suppliedLinks(f.now())(recommended.url,recommended.queueId),false)
   const row = (text: string, url: string) => discoveryShareCandidate({
     url, title: text, dateKey: '2026-12-25', atIso: new Date(start).toISOString(), source: '网页', fromOwnerLink: true,
   }, { ...qq, contactId:'p-owner' }, f.now())!
@@ -333,8 +471,20 @@ test('frequency input, fuzzy dedupe and negative evidence fail closed', () => {
     assert.equal(readCapabilityToggle({ ...toggle, frequency: { dailyLimit, intervalHours } }), undefined)
   }
   assert.equal(readCapabilityToggle({ ...toggle, key: 'qqTyping', frequency: { dailyLimit: 1, intervalHours: 4 } }), undefined)
-  assert.equal(duplicateShare(sharePrint('a', first, []), sharePrint('b', '天文摄影如何拍出更清晰的流星轨迹？', []), false), true)
+  assert.equal(duplicateShare(sharePrint('a', first, []), sharePrint('b', '天文摄影如何拍出更清晰的流星轨迹？', [])), true)
   assert.equal(duplicateShare(sharePrint('share:discovery:2026-12-24:same', first, []),
-    sharePrint('share:discovery:2026-12-25:same', second, []), false), true)
-  assert.equal(ownerTopics([{ kind:'chat', text:'不喜欢天文摄影', at:start }])(candidate('x',first,start)).rank,0)
+    sharePrint('share:discovery:2026-12-25:same', second, [])), true)
+  assert.equal(duplicateShare(sharePrint('a', first, ['天文摄影']), sharePrint('b', '天文摄影里的北极星定位方法', ['天文摄影'])), false)
+  assert.equal(duplicateShare(sharePrint('a', '天文摄影基础教程第1集', []), sharePrint('b', '天文摄影基础教程第2集', [])), false)
+  const link = 'https://example.org/watch/1'
+  const linked = sharePrint('a', first, [], '', link)
+  assert.equal(duplicateShare(linked, sharePrint('b', second, [], '', link)), true)
+  assert.ok(!JSON.stringify(linked).includes(link))
+  const split = ownerTopics([{ kind: 'chat', text: '不想再看天文摄影，我想再看古籍修复', at: start }])
+  assert.ok(split(candidate('x', second, start)).rank > 0)
+  assert.ok(split(candidate('y', first, start)).veto)
+  for (const text of ['不喜欢天文摄影', '不想再看天文摄影', '别再分享天文摄影']) {
+    const topic = ownerTopics([{ kind: 'chat', text, at: start }, { kind: 'interest', text: first, at: start + HOUR }])
+    assert.equal(topic(candidate('x', first, start)).veto, true)
+  }
 })

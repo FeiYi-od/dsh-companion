@@ -25,9 +25,9 @@ const news = { url: 'https://www.chinanews.com.cn/gn/2026/12-06/1.shtml', title:
   summary: '微生物利用硫化物提供能量，研究员记录了连续数月的地形与温度变化。', source: '中国新闻网' }
 
 test('discovery candidates carry real source material and deduplicate across tracking links and restarts', () => {
-  assert.equal(DEFAULT_POLICY.perContactDailyBudget, 2)
-  assert.equal(DEFAULT_POLICY.globalDailyBudget, 2)
-  assert.equal(DEFAULT_POLICY.cooldownMinutes, 240)
+  assert.equal('perContactDailyBudget' in DEFAULT_POLICY, false)
+  assert.equal('globalDailyBudget' in DEFAULT_POLICY, false)
+  assert.equal('cooldownMinutes' in DEFAULT_POLICY, false)
   const atIso = new Date(nowMs - 60_000).toISOString()
   const record = { ...news, dateKey, atIso }
   const candidate = discoveryShareCandidate(record, target, nowMs)
@@ -73,7 +73,8 @@ test('proactive tick requires owner evidence before delivering a same-day news d
   createModelRouteStore(dataDir).write({ proactive: { provider: CUSTOM_PROVIDER, model: 'fixture', baseUrl: 'http://127.0.0.1:18080' } })
   t.mock.method(globalThis, 'fetch', async (url: unknown, q?: RequestInit) => {
     if (!String(url).startsWith('http://127.0.0.1:18080/') || !String(q?.body).includes(news.title)) throw Error('isolated test')
-    return Response.json({ choices: [{ message: { content: '深海里的微生物连硫化物都能当饭吃，真有点神奇。' }, finish_reason: 'stop' }] })
+    const content = JSON.stringify({ action: 'send', text: '深海里的微生物连硫化物都能当饭吃，真有点神奇。' })
+    return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] })
   })
   const runtime = await composeCompanion(ctx, {
     dataDir, now: () => clock, nowIso: new Date(clock).toISOString(), utcOffsetMinutes: 480,
@@ -207,7 +208,9 @@ test('discoveryShareCandidate supports fromOwnerLink, ownerNote, keyPoints, and 
 
   assert.ok(candidate)
   assert.ok(candidate.shareValue !== undefined && candidate.shareValue > 0.5)
-  assert.match(candidate.discoveryText ?? '', /你之前发我的/u)
+  assert.match(candidate.discoveryText ?? '', /你之前发来的/u)
+  assert.doesNotMatch(candidate.discoveryText ?? '', /刚看完/u)
+  assert.equal(candidate.shareMeta?.publicLink, undefined)
   assert.match(candidate.discoveryText ?? '', /麦淀粉浆糊/u)
   assert.doesNotMatch(candidate.discoveryText ?? '', /^刚从/u)
   assert.equal(candidate.shareMeta?.fromOwnerLink, true)

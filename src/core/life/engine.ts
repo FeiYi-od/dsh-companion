@@ -500,7 +500,14 @@ export class LifeEngine {
   }
 
   /** 给 Prompt 装配用的状态视图。 */
-  stateView(): LifeStateView {
+  private socialMood?: () => number
+
+  /** A transient social effect is recomputed on read. Never compound it into a saved body snapshot. */
+  setSocialMood(read: () => number): void { this.socialMood = read }
+
+  stateView(includeSocialMood = true): LifeStateView {
+    const delta = includeSocialMood ? this.socialMood?.() ?? 0 : 0
+    const mood = Math.max(-2, Math.min(2, this.bodyState.mood + (Number.isFinite(delta) ? delta : 0)))
     // m153：优先「未过期的、最新开始的」进行中活动；只剩过期僵尸时不返回它。
     const running = this.runningActivity()
     const nextBlock = this.weekSchedule ? nextBlockAfter(this.weekSchedule, this.nowMs) : undefined
@@ -522,8 +529,8 @@ export class LifeEngine {
       energy: Math.round(this.bodyState.energy),
       sleepDebtMin: Math.round(this.bodyState.sleepDebtMin),
       stress: Math.round(this.bodyState.stress),
-      mood: moodLabel(this.bodyState.mood),
-    moodValue: Math.round(this.bodyState.mood * 100) / 100,
+      mood: moodLabel(mood),
+      moodValue: Math.round(mood * 100) / 100,
       runningLow: isRunningLow(this.bodyState),
       ...(nextBlock ? { nextBlockTitle: nextBlock.expectedOutput, nextBlockAtIso: nextBlock.startIso } : {}),
       unfinishedLoops: this.projectList.filter((p) => p.blockers.length > 0).map((p) => p.projectId),

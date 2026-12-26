@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire, registerHooks } from 'node:module'
+import { test } from 'node:test'
+import { transformSync } from 'esbuild'
+import { CHUNK_CHARS, MAX_CHUNKS, OVERLAP_CHARS, estimateWork } from '../src/core/persona/novel-chunk.ts'
+
+// 只转换教程组件，不启动面板或加载用户数据。
+const require = createRequire(import.meta.url)
+const { createElement } = require('react')
+const { renderToStaticMarkup } = require('react-dom/server')
+const source = new URL('../client/components/PageGuideContent.tsx', import.meta.url)
+const hooks = registerHooks({
+  load(url, context, next) {
+    if (url !== source.href) return next(url, context)
+    const { code } = transformSync(readFileSync(source, 'utf8'), { loader: 'tsx', jsx: 'automatic', format: 'esm' })
+    return { format: 'module', shortCircuit: true, source: code }
+  },
+})
+const { PageGuideContent } = await import(source.href).finally(() => hooks.deregister())
+const render = (page: string): string => renderToStaticMarkup(createElement(PageGuideContent, { page }))
+const panel = readFileSync(new URL('../client/panel.tsx', import.meta.url), 'utf8')
+const pages = [...panel.matchAll(/\bpages\s*:\s*\[([^\]]*)\]/g)]
+  .flatMap(group => [...group[1]!.matchAll(/\bkey\s*:\s*['"]([^'"]+)['"]/g)].map(match => match[1]!))
+
+test('每个导航页都有独立的教学图和操作步骤，内文不重复对话框控件', () => {
+  assert.ok(pages.length >= 31)
+  const drawings = new Set<string>()
+  for (const page of pages) {
+    const html = render(page)
+    const svg = html.match(/<svg\b[^>]*>([\s\S]*?)<\/svg>/g)
+    assert.equal(svg?.length, 1, page)
+    assert.match(svg![0]!, /role="img"[^>]*aria-label="[^"]+"/, page)
+    // 去掉替代文本和图中文字后，仍应有不同的图形。
+    const shapes = svg![0]!.replace(/<svg[^>]*>|<text\b[^>]*>.*?<\/text>/g, '')
+    assert.ok(!drawings.has(shapes), page)
+    drawings.add(shapes)
+    assert.ok((html.match(/<li\b/g) ?? []).length >= 2, page)
+    assert.equal((html.match(/<button\b/g) ?? []).length, 1, page)
+    assert.match(html, /<button type="button" class="dshc-guide-ai-box__btn">复制 AI 一键指令<\/button>/, page)
+    assert.doesNotMatch(html, /<(?:dialog|h[1-6]|input|image|a)\b|(?:href|src)=/, page)
+    assert.doesNotMatch(html.replace(/<[^>]+>/g, ''), /[：；:;]/, page)
+  }
+  assert.equal(render('unknown'), '')
+  assert.equal(render('__proto__'), '')
+})
+
+test('教程样式仅作用于面板内，所用设计变量均已定义', () => {
+  const css = readFileSync(new URL('../client/components/page-guide-content.css', import.meta.url), 'utf8')
+  const tokens = readFileSync(new URL('../client/design-system/tokens/tokens.css', import.meta.url), 'utf8')
+  for (const rule of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)) {
+    const selector = rule[1]!.trim()
+    if (selector.startsWith('@media')) continue
+    for (const part of selector.split(',')) assert.match(part.trim(), /^\.dshc-root \.dshc-guide-content(?:__|\s|$)/)
+  }
+  for (const [, name] of (css + readFileSync(source, 'utf8')).matchAll(/var\((--dshc-[\w-]+)/g)) {
+    assert.ok(tokens.includes(name + ':'), name)
+  }
+})
+
+test('自适应分享和视觉档案的说明与操作、反馈证据和图片边界一致', () => {
+  const text = (page: string) => render(page).replace(/<[^>]+>/g, '')
+  const settings = text('capabilities')
+  const history = text('sharing-history')
+  for (const term of ['主动消息', '自适应分享', '分享意愿', '变化原因', '近期常聊', '试算，不发送', '次数仅供观察']) {
+    assert.ok(settings.includes(term), term)
+  }
+  for (const term of ['已送达', '已接话', '已搁置', '未记录反馈']) assert.ok(history.includes(term), term)
+  assert.doesNotMatch(settings + history, /每日额度|每日上限|最多两条|间隔|主动分享频次|24 小时|48 小时/)
+  const growth = text('growth')
+  for (const term of ['视觉档案', '添加版本', '作者', '画风', '较可能', '待确认', '确认或纠错', '确认归属',
+    '确认移除', '内置形象仅供查看', '不向搜索引擎发送图片或聊天记录']) assert.ok(growth.includes(term), term)
+})
+
+test('小说说明对应本地分片与当前预览控件', () => {
+  const html = render('novel')
+  const text = html.replace(/<[^>]+>/g, '')
+  for (const term of ['小说正文', '上传文件', '提炼目标', '提炼预览', '检查分片', '含角色名', '未见角色名', '尚未接入提炼模型',
+    CHUNK_CHARS / 10000 + ' 万字符', OVERLAP_CHARS + ' 字符', MAX_CHUNKS + ' 片',
+    estimateWork('正文').estimateMs / 1000 + ' 秒', '跳过']) {
+    assert.ok(text.includes(term), term)
+  }
+  assert.doesNotMatch(text, /开始提炼|一键写入/)
+})
+
+test('地图区分自动匹配、住宅互动和放大视图，翻页与星图键位各自独立', () => {
+  const map = render('life-map')
+  assert.match(map, /自动匹配，不能手动选图/)
+  assert.doesNotMatch(map, /生成布局|选择底图|切换底图/)
+  for (const key of ['Enter', 'H', 'K', 'F', '+', '−', 'Home', '0', 'Esc']) {
+    assert.ok(map.includes('<kbd>' + key + '</kbd>'), key)
+  }
+  assert.match(map, /回放足迹/)
+  assert.match(map, /带她走走/)
+  assert.match(render('diary'), /↑.*→.*较新.*↓.*←.*较早/)
+  assert.match(render('memory-graph'), /Home.*回正.*Esc.*取消选中/)
+})

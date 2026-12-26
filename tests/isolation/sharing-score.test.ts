@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { ProactiveGate } from '../../src/contracts/life-events.ts'
 import { DEFAULT_POLICY, ProactiveQueue, decideDelivery, type ProactiveCandidate } from '../../src/core/proactive/index.ts'
-import { contentShareValue, personaSharingDesire, shouldSendSituationalGreeting, weightedShareScore } from '../../src/core/proactive/sharing-score.ts'
+import { adaptiveSharingDesire, scoreProactiveCandidate } from '../../src/core/proactive/policy.ts'
+import { contentShareValue, personaSharingDesire, shouldSendSituationalGreeting } from '../../src/core/proactive/sharing-score.ts'
 
 const atMs = Date.parse('2026-12-07T20:00:00+08:00')
 const dayKey = '2026-12-07'
@@ -46,31 +47,38 @@ test('evaluating content rewards specific facts, multiple details and novelty', 
     contentShareValue({ ...discovery, summary: '', novelty: 0.1 }))
 })
 
-test('soft fatigue tapers ordinary shares while a fascinating discovery still clears the threshold after six', () => {
-  const score = (value: number, count: number) => weightedShareScore({
-    sharingDesire: 0.58, shareValue: value, relevance: 0.70, sharedTodayCount: count,
-  })
-  assert.equal(score(0.52, 0).shouldShare, true)
-  assert.equal(score(0.52, 3).shouldShare, false)
-  assert.equal(score(0.98, 6).shouldShare, true)
-  assert.equal(score(0.98, 50).shouldShare, true)
-  assert.equal(score(0.98, 50).fatigue, 0.28)
-  assert.ok(score(0.98, 6).score < score(0.98, 5).score)
-  assert.ok(weightedShareScore({ sharingDesire: 0.8, shareValue: 0.45, relevance: 0.5,
-    sharedTodayCount: 0, desireWeight: 1, valueWeight: 0 }).score > 0.7)
+test('willingness is bounded and depends on confirmed feedback, traits, energy and mood', () => {
+  const feedback = { warmth: 0.5, silent: 0, moodDelta: 0, busy: false, interests: [], state: '', reason: '', prompt: '', pending: 0 }
+  const persona = { mood: 0, energy: 50, extraversion: 0.5, openness: 0.5 }
+  const neutral = adaptiveSharingDesire(feedback, persona)
+  assert.equal(adaptiveSharingDesire(), neutral)
+  for (const change of [{ warmth: 0.2 }, { silent: 2 }, { moodDelta: -1 }, { pending: 1 }]) {
+    assert.ok(adaptiveSharingDesire({ ...feedback, ...change }, persona) < neutral)
+  }
+  for (const change of [{ mood: 1 }, { energy: 80 }, { extraversion: 1 }, { openness: 1 }]) {
+    assert.ok(adaptiveSharingDesire(feedback, { ...persona, ...change }) > neutral)
+  }
+  assert.equal(adaptiveSharingDesire({ ...feedback, warmth: 1 },
+    { mood: 2, energy: 100, extraversion: 1, openness: 1 }), 100)
+  assert.equal(adaptiveSharingDesire({ ...feedback, warmth: 0, silent: 9 },
+    { mood: -2, energy: 0, extraversion: 0, openness: 0 }), 0)
+  assert.equal(adaptiveSharingDesire({ ...feedback, warmth: NaN }, { ...persona, energy: NaN }), neutral)
 })
 
-test('organic queue holds at the default cap and honors a custom policy', () => {
+test('today’s count and time since last delivery have no effect even for borderline material', () => {
   const tick = { nowMs: atMs, dayKey, localMinuteOfDay: 1200, quietHours: false }
-  for (const configured of [false, true]) {
-    const queue = new ProactiveQueue({ ...DEFAULT_POLICY, ...(configured ? { perContactDailyBudget: 3, globalDailyBudget: 3 } : {}) })
-    for (let i = 0; i < 2; i++) queue.markDelivered('share:owner:old' + i, 'old' + i, atMs - 240 * 60_000, 'acked', dayKey)
-    queue.enqueue(base, atMs)
-    const result = queue.tick(tick)
-    assert.ok(result.ok)
-    assert.equal(result.value.deliveries.length, configured ? 1 : 0)
-    if (!configured) assert.match(result.value.held[0]?.reason ?? '', /预算/u)
-  }
+  const ordinary = { ...base, shareValue: 0.52 }
+  const { score, threshold } = scoreProactiveCandidate(ordinary, DEFAULT_POLICY.minScore)
+  assert.ok(score >= threshold)
+  assert.deepEqual(scoreProactiveCandidate(ordinary, 50, DEFAULT_POLICY.minScore), { score, threshold })
+  const queue = new ProactiveQueue(DEFAULT_POLICY)
+  for (let i = 0; i < 50; i++) queue.markDelivered('share:owner:old' + i, 'old' + i, atMs, 'acked', dayKey)
+  assert.equal(queue.sharedToday('owner', dayKey), 50)
+  queue.enqueue(ordinary, atMs)
+  const result = queue.tick(tick)
+  assert.ok(result.ok)
+  assert.equal(result.value.deliveries.length, 1)
+  assert.equal(queue.sharedToday('owner', dayKey), 50)
 })
 
 test('active turns and the 20-minute chat window hold standalone pushes at the per-contact gate', () => {

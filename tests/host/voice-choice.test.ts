@@ -64,7 +64,8 @@ test('主人主动问候经队列由模型选语音，落盘只留正常文本�
     }
     if(!String(url).startsWith('http://127.0.0.1:18080/'))throw Error('禁止外部请求')
     calls.push(body.includes('[[voice]]')?'choose':'no-choice')
-    return Response.json({choices:[{message:{content:'[[voice]]窗边落了一只小鸟呀'},finish_reason:'stop'}]})
+    const content='[[voice]]'+JSON.stringify({action:'send',text:'窗边落了一只小鸟呀'})
+    return Response.json({choices:[{message:{content},finish_reason:'stop'}]})
   })
   const run=await composeCompanion(ctx,{
     dataDir,ownerUin:'111222',now:()=>now,nowIso:new Date(now).toISOString(),utcOffsetMinutes:480,

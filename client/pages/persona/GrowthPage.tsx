@@ -102,7 +102,7 @@ export function GrowthPage({ transport }: { transport: AnyTransport }) {
           </label>)}
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void send({ action: 'view' })}>刷新</Button>
         </div>
-        <small id={privacy}><Icon name="security"/>遇到未知角色时，联网查找只用文字搜索公开角色的特征，不向搜索引擎发送图片。</small>
+        <small id={privacy}><Icon name="security"/>联网查找只用公开的文字特征检索虚构角色，不向搜索引擎发送图片或聊天记录。</small>
       </div>
       <GrowthLibrary refs={view.refs} send={send} busy={busy}/>
       <div className="dshc-growth-columns">

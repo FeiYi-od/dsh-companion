@@ -1,7 +1,7 @@
 import type {DatabaseSync} from 'node:sqlite'
 import {createDailyReflection} from './daily-reflection.ts'
 import {createOpenTopics} from './open-topics.ts'
-import {createCharacterRecognition} from './character-recognition.ts'
+import {createCharacterRecognition,type ImageContext,type ImageCorrection} from './character-recognition.ts'
 import {safeForPrivateContext} from '../../core/memory/pipeline.ts'
 
 type Opt=Parameters<typeof createCharacterRecognition>[1]&{
@@ -96,21 +96,23 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
       case 'view':break
       case 'settings':{
         const config=settings()
+        const recognition=config.recognition
         for(const k of keys)if(Object.hasOwn(q,k)){
           if(typeof q[k]!=='boolean')return fail('请检查开关设置')
           config[k]=q[k]
         }
         db.prepare('INSERT OR REPLACE INTO companion_growth_settings VALUES(?,?,?,?,?)').run(persona,...keys.map(k=>Number(config[k])))
+        if(recognition&&!config.recognition)vision.reset(persona)
         epoch++
         break
       }
-      case 'addRef':{
-        const reason=vision.add(q)
+      case 'addRef':case 'confirmRef':{
+        const reason=q.action==='addRef'?vision.add(q):vision.confirm(q)
         if(reason)return fail(reason)
         break
       }
       case 'removeRef':
-        if(typeof q.id!=='string'||!vision.remove(q.id))return fail('仅可删除当前角色自定义的图片')
+        if(typeof q.id!=='string'||!vision.remove(q.id))return fail('仅可撤销当前角色的自定义图片或候选')
         break
       case 'dismissReview':
         if(typeof q.day!=='string'||!review.dismiss(persona,scope,q.day))return fail('纠正建议已失效')
@@ -123,7 +125,12 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
     return {ok:true,settings:settings(),refs:vision.list(),topics:topics.list(persona,scope,at),reviews:review.list(persona,scope,at)}
   }
   return {
-    identify:(image:Uint8Array,owner:boolean)=>vision.prepare(image,owner,settings),
+    identify:(image:Uint8Array,owner:boolean,context?:ImageContext)=>closed?undefined:vision.prepare(image,owner===true,settings,context),
+    // The caller must verify the owner and pass only the original private message.
+    correctImage(input:ImageCorrection):string|undefined{
+      if(closed||!db.isOpen)return
+      try{return settings().recognition?vision.correct(input):undefined}catch{warn();return}
+    },
     handle,record,context,tick,portrait:vision.portrait,
     forget(id:string){
       if(closed)return
@@ -132,8 +139,9 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
     guidance:()=>settings().review?review.context(opt.identity(),scope,opt.now()):'',
     clear(){
       epoch++
-      try{const p=opt.identity();topics.clear(p,scope);review.clear(p,scope)}catch{warn()}
+      vision.reset()
+      try{const p=opt.identity();topics.clear(p,scope);review.clear(p,scope);vision.clearLearned(p)}catch{warn()}
     },
-    close(){closed=true;epoch++},
+    close(){closed=true;epoch++;vision.reset()},
   }
 }

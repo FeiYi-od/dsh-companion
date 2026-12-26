@@ -59,6 +59,12 @@ function matchesState(item: SharingItemModel, filter: StateFilter): boolean {
   return item.deliveredState !== 'acked'
 }
 
+// 旧版 replyAt 只说明后续有过对话，不能推断该话题得到回应。
+function topicFeedback(item: SharingItemModel) {
+  if (item.deliveredState !== 'acked') return undefined
+  return item.feedback?.trim() || '未记录反馈'
+}
+
 const WATCH_PLATFORM_LABELS: Readonly<Record<string, string>> = {
   bilibili: 'B站',
   douyin: '抖音',
@@ -96,8 +102,14 @@ function extractDroppedLink(dataTransfer: DataTransfer): string {
   return dataTransfer.getData('text/plain').trim()
 }
 
-function isSafeHttpUrl(raw: string): boolean {
-  return /^https?:\/\//i.test(raw)
+function isWatchLink(raw: string): boolean {
+  try {
+    const url = new URL(raw)
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+      /(^|\.)(bilibili\.com|b23\.tv|douyin\.com|zhihu\.com)$/i.test(url.hostname)
+  } catch {
+    return false
+  }
 }
 
 function formatError(error: unknown, fallback: string): string {
@@ -331,9 +343,9 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
           <ul className="dshc-watch-list">
             {items.map((item) => {
               const badge = watchStatusBadge(item)
-              const displayTitle = item.resolvedTitle ?? item.titleHint ?? item.url
-              const showSeparateUrl = displayTitle !== item.url
-              const safeUrl = isSafeHttpUrl(item.url)
+              const title = item.resolvedTitle ?? item.titleHint
+              const safeUrl = isWatchLink(item.url)
+              const displayTitle = title && title !== item.url ? title : safeUrl ? item.url : '待看内容'
               return (
                 <li key={item.queueId} className="dshc-watch-item">
                   <div className="dshc-watch-item__main">
@@ -341,14 +353,10 @@ function WatchQueueSection({ api, refreshToken }: WatchQueueSectionProps) {
                       <span className="dshc-watch-item__platform">{watchPlatformName(item.platform)}</span>
                       <span className="dshc-watch-item__title">{displayTitle}</span>
                     </div>
-                    {showSeparateUrl ? (
-                      safeUrl ? (
-                        <a className="dshc-watch-item__link" href={item.url} target="_blank" rel="noopener noreferrer">
-                          {item.url}
-                        </a>
-                      ) : (
-                        <span className="dshc-watch-item__note">{item.url}</span>
-                      )
+                    {safeUrl && displayTitle !== item.url ? (
+                      <a className="dshc-watch-item__link" href={item.url} target="_blank" rel="noopener noreferrer">
+                        {item.url}
+                      </a>
                     ) : null}
                     {item.senderNote ? <p className="dshc-watch-item__note">附言：{item.senderNote}</p> : null}
                     {item.summary ? <p className="dshc-watch-item__summary">{item.summary}</p> : null}
@@ -393,6 +401,7 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
   const [revision, setRevision] = useState(0)
   const [stateFilter, setStateFilter] = useState<StateFilter>('all')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
+  const [feedbackFilter, setFeedbackFilter] = useState('')
 
   const state = useResource<SharingHistoryModel>(
     api ? () => api.sharingHistory(60) : undefined,
@@ -402,8 +411,11 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
 
   const data = state.kind === 'ready' ? state.data : undefined
   const items = data?.items ?? []
+  const feedbackOptions = [...new Set(items.map(topicFeedback).filter((v): v is string => !!v))]
+  const selectedFeedback = feedbackOptions.includes(feedbackFilter) ? feedbackFilter : ''
   const filtered = items.filter(
-    (item) => matchesState(item, stateFilter) && (kindFilter === 'all' || item.shareKind === kindFilter),
+    (item) => matchesState(item, stateFilter) && (kindFilter === 'all' || item.shareKind === kindFilter)
+      && (!selectedFeedback || topicFeedback(item) === selectedFeedback),
   )
 
   const totalCount = data?.summary?.total ?? items.length
@@ -455,14 +467,14 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
               </div>
               <div className="dshc-hub-kpi">
                 <span className="dshc-hub-kpi__label">今日收到回应</span>
-                <strong className="dshc-hub-kpi__value">{data.today?.replied ?? 0} 次</strong>
-                <span className="dshc-hub-kpi__sub">24 小时内产生后续对话记为已回应</span>
+                <strong className="dshc-hub-kpi__value">{data.today?.replied === undefined ? '—' : data.today.replied + ' 次'}</strong>
+                <span className="dshc-hub-kpi__sub">按话题记录反馈，未回应不代表不喜欢</span>
               </div>
               <div className="dshc-hub-kpi">
                 <span className="dshc-hub-kpi__label">累计已送达</span>
                 <strong className="dshc-hub-kpi__value">{ackedCount} / {totalCount}</strong>
                 <span className="dshc-hub-kpi__sub">
-                  {failedCount > 0 ? `待核对或失败 ${failedCount} 条` : '历史投递全部正常确认'}
+                  {failedCount > 0 ? `待核对或失败 ${failedCount} 条` : ackedCount === totalCount ? '全部确认送达' : '仍有消息待送达'}
                 </span>
               </div>
               <div className="dshc-hub-kpi">
@@ -490,12 +502,21 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
                     type="button"
                     className="dshc-hub-pill"
                     aria-pressed={stateFilter === key}
-                    onClick={() => setStateFilter(key)}
+                    onClick={() => { setStateFilter(key); if (key === 'other') setFeedbackFilter('') }}
                   >
                     {label}
                   </button>
                 ))}
               </div>
+
+              {feedbackOptions.length > 0 && <select className="dshc-input dshc-share-feedback-filter" aria-label="按话题反馈筛选"
+                value={selectedFeedback} onChange={event => {
+                  setFeedbackFilter(event.currentTarget.value)
+                  if (stateFilter === 'other') setStateFilter('all')
+                }}>
+                <option value="">全部反馈</option>
+                {feedbackOptions.map(label => <option key={label} value={label}>{label}</option>)}
+              </select>}
 
               <div className="dshc-hub-pills" role="group" aria-label="按分享类型筛选">
                 {(['all', 'discovery', 'life', 'loop', 'novel'] as const).map((key) => {
@@ -528,6 +549,7 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
                   {filtered.map((item) => {
                     const { day, time } = fmtParts(item.sentAt)
                     const delivery = DELIVERY_LABELS[item.deliveredState ?? ''] ?? { label: item.deliveredState ?? '未确认', tone: 'empty' as const }
+                    const feedback = topicFeedback(item)
                     const reply = fmtParts(item.replyAt)
                     return (
                       <li key={`${item.eventId}-${item.sentAt ?? ''}`} className="dshc-share-item">
@@ -552,9 +574,12 @@ export function SharingHistoryPage({ api }: SharingHistoryPageProps) {
 
                         <div className="dshc-share-item__status">
                           <span className={`dshc-badge dshc-badge--${delivery.tone}`}>{delivery.label}</span>
-                          <span className="dshc-read__meta">
-                            {item.replyAt ? `已回应 · ${reply.day} ${reply.time}` : '等待回响'}
-                          </span>
+                          {feedback && feedback !== delivery.label && <span className="dshc-share-feedback" data-known={!!item.feedback?.trim()}>
+                            {feedback}
+                          </span>}
+                          {feedback && item.replyAt && <span className="dshc-read__meta">
+                            后续对话 · {reply.day} {reply.time}
+                          </span>}
                         </div>
                       </li>
                     )

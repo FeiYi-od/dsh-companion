@@ -10,20 +10,25 @@ export interface CapabilityToggle {
   readonly frequency?: ShareFrequency
 }
 
-/** 同一角色向已核验主人主动分享时，所有平台共用的频率设置。 */
+/** @deprecated 仅兼容旧版配置和调用方，自适应分享不使用固定频率。 */
 export interface ShareFrequency {
   readonly dailyLimit: number
   readonly intervalHours: number
 }
 
-/** 新安装及未指定频率的默认值。 */
+/** @deprecated 旧版频率默认值，保留导出供迁移。 */
 export const DEFAULT_SHARE_FREQUENCY: ShareFrequency = { dailyLimit: 2, intervalHours: 4 }
 
-/** 面板展示的当天分享用量和候选筛选状态。 */
-export interface SharePreview extends ShareFrequency {
-  readonly used: number
+/** 只读试算。当天的分享数和待选数仅用于观察。 */
+export interface SharePreview {
   readonly day: string
+  readonly used: number
+  /** 当前分享意愿，0 到 100。 */
+  readonly desire: number
+  readonly state: string
   readonly reason: string
+  readonly interests: string[]
+  readonly pending: number
 }
 
 /** Persisted preference and current host support. */

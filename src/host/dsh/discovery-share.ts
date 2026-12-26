@@ -20,6 +20,23 @@ export interface DiscoveryShare {
 
 type Target = Required<Pick<ProactiveCandidate, 'contactId' | 'conversationId' | 'platform'>>
 
+/** Rebuild a canonical public video URL. Model text, query tokens and redirect URLs never enter this field. */
+export function publicVideoLink(raw: string): string | undefined {
+  let url: URL
+  try { url = new URL(raw) } catch { return }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return
+  if (/^(?:www\.|m\.)?bilibili\.com$/u.test(url.hostname)) {
+    const id = /^\/video\/(BV[a-zA-Z0-9]{10}|av\d{1,16})\/?$/u.exec(url.pathname)?.[1]
+    const part = url.searchParams.get('p')
+    if (id) return 'https://www.bilibili.com/video/' + id + (part && /^[1-9]\d{0,3}$/u.test(part) ? '?p=' + part : '')
+  }
+  if (/^(?:www\.)?douyin\.com$/u.test(url.hostname)) {
+    const id = /^\/video\/(\d{12,23})\/?$/u.exec(url.pathname)?.[1]
+    if (id) return 'https://www.douyin.com/video/' + id
+  }
+  return
+}
+
 /** Stable across role days. The queue still keeps the date on each individual opportunity. */
 export function discoveryLinkId(raw: string): string | undefined {
   let url: URL
@@ -44,6 +61,7 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
   const title = line(discovery.title, 180)
   if (title === '') return undefined
   const itemKey = discoveryLinkId(discovery.url)
+  const publicLink = discovery.fromOwnerLink ? undefined : publicVideoLink(discovery.url)
   if (!itemKey) return undefined
   const materialId = 'discovery:' + discovery.dateKey + ':' + itemKey
   const source = line(discovery.source, 70)
@@ -60,7 +78,7 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
 
   const summaryForScore = summary || keyPoints.join('；').slice(0, 280)
   const lead = discovery.fromOwnerLink === true
-    ? '刚看完你之前发我的《' + title + '》' + (source ? '（' + source + '）' : '')
+    ? '你之前发来的《' + title + '》' + (source ? '（' + source + '）' : '')
     : '刚从' + source + '看到《' + title + '》'
   const extraParts = [
     lead + (summary ? '。' + summary : ''),
@@ -91,6 +109,7 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
       ? {
           shareMeta: {
             title,
+            ...(publicLink ? { publicLink } : {}),
             ...(source ? { source } : {}),
             ...(discovery.fromOwnerLink === true ? { fromOwnerLink: true } : {}),
             ...(ownerNote ? { ownerNote } : {}),

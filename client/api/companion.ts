@@ -425,6 +425,7 @@ export interface SharingItemModel {
   readonly contentPreview: string
   readonly deliveredState: string | undefined
   readonly replyAt: string | undefined
+  readonly feedback?: string
   readonly shareKind?: 'discovery' | 'novel' | 'loop' | 'life'
   readonly attempts?: number
   readonly note?: string
@@ -1211,6 +1212,7 @@ export function createPanelApi(transport: AnyTransport): PanelApi {
             contentPreview: str(item.contentPreview) ?? '主动分享了一条近况',
             deliveredState: str(item.deliveredState) ?? str(item.state),
             replyAt: str(item.replyAt),
+            ...(str(item.feedback) === undefined ? {} : { feedback: str(item.feedback) }),
             ...(shareKind === undefined ? {} : { shareKind }),
             ...(num(item.attempts) === undefined ? {} : { attempts: num(item.attempts) }),
             ...(str(item.note) === undefined ? {} : { note: str(item.note) }),

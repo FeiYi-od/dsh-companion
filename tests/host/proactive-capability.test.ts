@@ -72,9 +72,10 @@ test('the persisted panel switch suppresses proactive pushes while scheduled new
     const initial = await first.request<QuickCapabilities>(PANEL_ROUTES.quickCapabilities)
     assert.equal(initial.proactiveShare.enabled, true)
     assert.equal(initial.proactiveShare.available, true)
-    assert.equal(initial.proactiveShare.preview?.dailyLimit, 2)
-    assert.equal(initial.proactiveShare.preview?.intervalHours, 4)
-    assert.equal(initial.proactiveShare.preview?.used, 0)
+    const preview = initial.proactiveShare.preview
+    assert.ok(preview && preview.desire >= 0 && preview.desire <= 100)
+    assert.equal('dailyLimit' in preview || 'intervalHours' in preview, false)
+    assert.equal(preview.used, 0)
     const history = await first.request<{ today: { count: number } }>(PANEL_ROUTES.sharingHistory)
     assert.equal(history.today.count, 0)
     const saved = await first.request<QuickCapabilities>(PANEL_ROUTES.saveQuickCapability, {
@@ -130,12 +131,13 @@ test('the persisted panel switch suppresses proactive pushes while scheduled new
   try {
     const persisted = await second.request<QuickCapabilities>(PANEL_ROUTES.quickCapabilities)
     assert.equal(persisted.proactiveShare.enabled, false)
-    assert.equal(persisted.proactiveShare.preview?.dailyLimit, 1)
-    assert.equal(persisted.proactiveShare.preview?.intervalHours, 8)
+    assert.equal(persisted.proactiveShare.preview?.reason, '主动消息开关已关闭')
     assert.equal(restarted.proactiveTick({ nowMs: clock }).skippedReason, '主动消息开关已关闭')
     const enabled = await second.request<QuickCapabilities>(PANEL_ROUTES.saveQuickCapability, { key: 'proactiveShare', enabled: true })
     assert.equal(enabled.proactiveShare.enabled, true)
-    assert.equal(enabled.proactiveShare.preview?.intervalHours, 8)
+    const restored = enabled.proactiveShare.preview
+    assert.ok(restored && restored.desire >= 0 && restored.desire <= 100)
+    assert.equal('dailyLimit' in restored || 'intervalHours' in restored, false)
   } finally {
     restarted.dispose()
   }

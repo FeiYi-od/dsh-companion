@@ -1,29 +1,47 @@
-/**
- * 主动层 · 判定策略（§08.21 §08.22）
- *
- * 这是"要不要现在主动说话"的**唯一裁决点**。输入是契约里的 `ProactiveGate` 快照 + 候选，
- * 输出只有三种：`deliver`（可以发）/ `hold`（现在不发，留着）/ `drop`（作废，不再考虑）。
- *
- * 顺序即优先级（前面的先判，命中就返回）：
- *   1. 暂停/退出 → drop，且不受任何预算影响
- *   2. 已分享去重 → drop（同一事件不重复说）
- *   3. 安静时段 → hold
- *   4. 冷却（距上次主动消息太近）→ hold
- *   5. 单联系人预算 → hold
- *   6. 全局预算 → hold
- *   7. 重要度不够 → drop（省得有话没话都开口）
- *
- * 失败语义：策略本身不失败；`gate` 里任一字段不可信（时间戳过期）按"不发"处理——宁可不打扰。
- * 超时行为：纯计算。
- */
+/** 主动投递只依据当前机会、聊天状态和安全开关判断。历史条数仅供统计。 */
 import type { ProactiveGate } from '../../contracts/life-events.ts'
-import { DEFAULT_SHARE_FREQUENCY } from '../../contracts/providers/panel-capabilities.ts'
 import { shouldSendSituationalGreeting, weightedShareScore, type GreetingKind } from './sharing-score.ts'
+
+export interface ShareFeedback {
+  warmth: number
+  silent: number
+  moodDelta: number
+  busy: boolean
+  interests: string[]
+  state: string
+  reason: string
+  prompt: string
+  pending: number
+}
+
+export interface SharePersona {
+  mood: number
+  energy: number
+  extraversion: number
+  openness: number
+}
+
+const bounded = (value: number | undefined, low: number, high: number, fallback: number) =>
+  value !== undefined && Number.isFinite(value) ? Math.min(high, Math.max(low, value)) : fallback
+
+/** 只读取反馈模块已核实的轮次。待回应会降低开新话题的意愿，不产生额外情绪。 */
+export function adaptiveSharingDesire(feedback?: ShareFeedback, persona?: SharePersona) {
+  const warmth = bounded(feedback?.warmth, 0, 1, 0.5)
+  const energy = bounded(persona?.energy, 0, 100, 50)
+  const mood = bounded((persona?.mood ?? 0) + (feedback?.moodDelta ?? 0), -2, 2, 0)
+  const traits = 16 * (bounded(persona?.extraversion, 0, 1, 0.5) - 0.5)
+    + 12 * (bounded(persona?.openness, 0, 1, 0.5) - 0.5)
+  const silent = bounded(feedback?.silent, 0, 4, 0)
+  const pending = bounded(feedback?.pending, 0, 2, 0)
+  const desire = 58 + traits + 0.3 * (energy - 50) + 6 * mood + 48 * (warmth - 0.5) - 8 * silent - 10 * pending
+  return Math.round(bounded(desire, 0, 100, 58))
+}
 
 /** 发现类分享的可选上下文元数据（供拟人化文案组装使用）。 */
 export interface ProactiveShareMeta {
   readonly title?: string
   readonly source?: string
+  readonly publicLink?: string
   readonly fromOwnerLink?: boolean
   readonly ownerNote?: string
   readonly keyPoints?: readonly string[]
@@ -76,12 +94,6 @@ export interface ProactivePolicyConfig {
    * 用户半夜想验证主动消息时，只能改代码。测试里也需要一条"全天都能发"的配置。
    */
   readonly quietHours: { readonly start: string; readonly end: string } | null
-  /** 距上次主动消息的冷却分钟数。 */
-  readonly cooldownMinutes: number
-  /** 单联系人每日主动消息上限。 */
-  readonly perContactDailyBudget?: number | null
-  /** 全局每日主动消息上限。 */
-  readonly globalDailyBudget?: number | null
   readonly activeChatMinutes?: number
   /** 低于此分（重要度 + 关联度 的均值）就不说。 */
   readonly minScore: number
@@ -97,9 +109,6 @@ export function isChatSuppressed(gate: Pick<ProactiveGate, 'chatActive' | 'minut
 
 export const DEFAULT_POLICY: ProactivePolicyConfig = {
   quietHours: { start: '23:00', end: '08:00' },
-  cooldownMinutes: DEFAULT_SHARE_FREQUENCY.intervalHours * 60,
-  perContactDailyBudget: DEFAULT_SHARE_FREQUENCY.dailyLimit,
-  globalDailyBudget: DEFAULT_SHARE_FREQUENCY.dailyLimit,
   activeChatMinutes: DEFAULT_ACTIVE_CHAT_MINUTES,
   minScore: 0.42,
 }
@@ -132,13 +141,15 @@ export function inWindow(minuteOfDay: number, start: string, end: string): boole
  * @param config 策略
  * @param alreadySharedKeys 已经跟该联系人说过的事件去重键（跨重启保留）
  * @param localMinuteOfDay 评估时刻的**世界本地**分钟数（0–1439）
+ * @param reviewedScore 本轮复核已按最新意愿筛选的分数，避免入队时的旧意愿再次否决。
  */
 export function decideDelivery(
   gate: ProactiveGate,
   candidate: ProactiveCandidate,
   config: ProactivePolicyConfig,
   alreadySharedKeys: ReadonlySet<string>,
-  localMinuteOfDay: number
+  localMinuteOfDay: number,
+  reviewedScore?: number,
 ): ProactiveDecision {
   // 1. 暂停/退出
   if (gate.muted) return { decision: 'drop', reason: '已退出或暂停主动消息' }
@@ -168,40 +179,25 @@ export function decideDelivery(
     if (!allowed) return { decision: 'hold', reason: '不在允许主动的时段内' }
   }
 
-  // 4. 冷却
-  if (
-    gate.minutesSinceLastShare !== undefined &&
-    gate.minutesSinceLastShare < config.cooldownMinutes
-  ) {
-    return {
-      decision: 'hold',
-      reason: `距上次主动消息只有 ${Math.round(gate.minutesSinceLastShare)} 分钟（冷却 ${config.cooldownMinutes}）`,
-    }
-  }
-
-  // 5/6. 预算
-  if (gate.budgetUsed.perContact >= (config.perContactDailyBudget ?? Infinity)) {
-    return { decision: 'hold', reason: '这个联系人今天的主动预算用完了' }
-  }
-  if (gate.budgetUsed.global >= (config.globalDailyBudget ?? Infinity)) {
-    return { decision: 'hold', reason: '全局主动预算用完了' }
-  }
-
-  // 7. 分数
-  const { score, threshold } = scoreProactiveCandidate(candidate, gate.budgetUsed.perContact, config.minScore)
+  const { score, threshold } = reviewedScore === undefined
+    ? scoreProactiveCandidate(candidate, config.minScore)
+    : { score: reviewedScore, threshold: config.minScore }
   if (!Number.isFinite(score) || score < threshold) {
     return { decision: 'drop', reason: `不够值得说（${score.toFixed(2)} < ${threshold}）` }
   }
   return { decision: 'deliver', reason: `值得说（${score.toFixed(2)}）` }
 }
 
-export function scoreProactiveCandidate(candidate: ProactiveCandidate, sharedTodayCount: number, minScore: number) {
+export function scoreProactiveCandidate(candidate: ProactiveCandidate, minScore: number, legacyMinScore?: number) {
+  // Older callers passed the daily count before the threshold. It no longer affects either value.
+  minScore = legacyMinScore ?? minScore
   if (candidate.sharingDesire === undefined || candidate.shareValue === undefined) {
     return { score: (candidate.importance + candidate.relevance) / 2, threshold: minScore }
   }
   const { score, threshold } = weightedShareScore({
     sharingDesire: candidate.sharingDesire, shareValue: candidate.shareValue,
-    relevance: candidate.relevance, sharedTodayCount,
+    // The legacy helper also supports per-day fatigue. Only topic feedback affects initiative here.
+    relevance: candidate.relevance, sharedTodayCount: 0,
   })
   return { score, threshold: Math.max(threshold, minScore) }
 }

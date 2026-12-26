@@ -10,6 +10,8 @@ export interface LanguageInput {
   text: string
   event: string
   messageId?: string
+  quoteId?: string
+  quotedText?: string
   speaker: string
   at: number
   // Only documents explicitly attributed to the owner or transcribed dialogue bubbles.

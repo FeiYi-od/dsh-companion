@@ -1,19 +1,4 @@
-/**
- * 主动层 · 统一队列（§08.22 §08.23）
- *
- * 为什么必须"统一"：陪伴底座里能有多个触发源（闹钟、心跳、分享素材到期、外部插件），
- * 各自发各自的就变成轰炸。这里把它们汇成**一条队列 + 一份预算**，由 `decideDelivery` 统一裁决。
- *
- * 保证（每条都有测试）：
- * - **幂等**：同一 `intentKey` 重复入队只算一条；重复 `tick` 也不会把同一条发两次；
- * - **不串目标**：投递目标由候选自己带的 `contactId/conversationId` 决定，队列不会改投；
- * - **去重跨平台**：`dedupeKey` 按**联系人**（不是会话/平台）去重，同一人绑了两个平台也只说一次；
- * - **预算按世界本地日**滚动，跨重启保留（快照带走计数与去重键）；
- * - **暂停/退出**：`muted` 一开，候选全部 drop，且不消耗预算。
- *
- * 失败语义：全部方法返回 `Result`（入队重复返回 `ALREADY_EXISTS` 之外的显式 `queued: false`）。
- * 超时行为：纯内存。
- */
+/** 主动队列统一去重、复核和排序。按日计数仅供展示，恢复快照不会恢复发送限制。 */
 import type { Result } from '../../contracts/common.ts'
 import type { ProactiveGate } from '../../contracts/life-events.ts'
 import { decideDelivery, scoreProactiveCandidate, type ProactiveCandidate, type ProactiveDecision, type ProactivePolicyConfig, type ProactiveShareMeta } from './policy.ts'
@@ -77,25 +62,20 @@ export interface TickInput {
   readonly nowMs: number
   /** 世界本地分钟数 0–1439。 */
   readonly localMinuteOfDay: number
-  /** 世界本地日期键 `yyyy-mm-dd`，用于预算按日滚动。 */
+  /** 世界本地日期键 `yyyy-mm-dd`，用于统计当日投递。 */
   readonly dayKey: string
   /** 安静时段判定（由调用方按世界时区算好，避免队列自己去猜时区）。 */
   readonly quietHours: boolean
   /** 全局暂停（优先级高于队列内部 muted）。 */
   readonly muted?: boolean
   readonly chatForTarget?: (candidate: ProactiveCandidate) => Pick<ProactiveGate, 'chatActive' | 'minutesSinceLastChat' | 'lastChatLocalMinute'>
+  /** 单次裁决默认只选一条，下一次重新核对其余候选。 */
   readonly maxDeliveries?: number
   /** Evaluate both new and held material against current verified interests before sorting. */
   readonly review?: (candidate: QueuedCandidate) => { reason: string; score?: number }
 }
 
-/**
- * 候选默认存活时长（分钟）。
- *
- * 取值依据：安静时段最长约 9 小时（23:00–08:00），配 6 小时意味着**跨一个安静时段还有效、
- * 跨两个就作废**——正好是"早上说昨晚的事"可以、"晚上说早上的事"不行。
- * 需要更保守就按候选单独给 `expiresAtMs`。
- */
+/** 候选的默认有效期（分钟），到期不补发。 */
 export const DEFAULT_CANDIDATE_TTL_MINUTES = 360
 
 const contactKeyOf = (candidate: ProactiveCandidate): string =>
@@ -163,8 +143,7 @@ export class ProactiveQueue {
   /**
    * 跑一次裁决。
    *
-   * 只有 `deliver` 的候选会被移出队列并消耗预算；`hold` 留在队列里等下次；`drop` 直接作废。
-   * 注意：**这里只是"允许发"，不是"已发"**——真正投递由通道层执行后调 `markDelivered`。
+   * hold 留队，drop 作废，deliver 仅代表允许投递。送达结果由通道回报。
    */
   tick(input: TickInput, localMinuteOfDayForGate = input.localMinuteOfDay): Result<TickResult> {
     this.beginDay(input.dayKey)
@@ -188,16 +167,16 @@ export class ProactiveQueue {
     const reviewed = new Map<string, { reason: string; score?: number }>()
     if (input.review) for (const candidate of this.pending.values()) {
       const result = input.review(candidate)
-      if (result.score === undefined) {
+      if (result.score === undefined || !Number.isFinite(result.score)) {
         dropped.push({ intentKey: candidate.intentKey, reason: result.reason })
         this.pending.delete(candidate.intentKey)
       } else reviewed.set(candidate.intentKey, result)
     }
     const score = (candidate: ProactiveCandidate) =>
       reviewed.get(candidate.intentKey)?.score ??
-        scoreProactiveCandidate(candidate, this.sharedToday(contactKeyOf(candidate), input.dayKey), this.config.minScore).score
+        scoreProactiveCandidate(candidate, this.config.minScore).score
     const ordered = [...this.pending.values()].sort((a, b) =>
-      (input.maxDeliveries === undefined ? 0 : score(b) - score(a)) || a.queuedAtMs - b.queuedAtMs)
+      score(b) - score(a) || b.createdAtMs - a.createdAtMs || a.queuedAtMs - b.queuedAtMs)
     for (const candidate of ordered) {
       const contactKey = contactKeyOf(candidate)
       const gate: ProactiveGate = {
@@ -208,14 +187,7 @@ export class ProactiveQueue {
         conversationId: candidate.conversationId as ProactiveGate['conversationId'],
         quietHours: input.quietHours,
         ...input.chatForTarget?.(candidate),
-        ...(this.lastShareAtMs === undefined
-          ? {}
-          : { minutesSinceLastShare: (input.nowMs - this.lastShareAtMs) / 60_000 }),
-        budgetUsed: {
-          perContact: (this.perContactCount.get(contactKey) ?? 0) +
-            deliveries.filter(item => (item.contactId ?? item.conversationId) === contactKey).length,
-          global: this.globalCount + deliveries.length,
-        },
+        budgetUsed: { perContact: this.perContactCount.get(contactKey) ?? 0, global: this.globalCount },
         muted: this.muted || input.muted === true,
         evaluatedAt: new Date(input.nowMs).toISOString(),
       }
@@ -225,11 +197,15 @@ export class ProactiveQueue {
         candidate,
         this.config,
         this.deliveredDedupeKeys,
-        localMinuteOfDayForGate
+        localMinuteOfDayForGate,
+        reviewed.get(candidate.intentKey)?.score,
       )
 
       if (decision.decision === 'deliver') {
-        if (deliveries.length >= (input.maxDeliveries ?? Infinity) || (deliveries.length && this.config.cooldownMinutes > 0)) continue
+        if (deliveries.length >= (input.maxDeliveries ?? 1)) {
+          held.push({ intentKey: candidate.intentKey, reason: '已选出更合适的内容，稍后重新判断' })
+          continue
+        }
         this.pending.delete(candidate.intentKey)
         deliveries.push({
           intentKey: candidate.intentKey,
@@ -257,10 +233,7 @@ export class ProactiveQueue {
   }
 
   /**
-   * 标记某条意图**已被通道层投递**。
-   *
-   * 这一步才计预算、记去重键、更新"距上次主动消息"。传 `state: 'failed'` 时不消耗去重键，
-   * 这样失败的消息下次还能再试（但不会重复计预算——预算只对成功的计）。
+   * 回执按意图幂等。明确失败不占素材去重键，送达不明时保留去重，避免重投。
    */
   markDelivered(
     intentKey: string,
@@ -333,7 +306,7 @@ export class ProactiveQueue {
     return oldest
   }
 
-  /** 预算使用情况快照。 */
+  /** 投递统计快照。 */
   stats(): {
     readonly pending: number
     readonly globalUsed: number
@@ -363,7 +336,7 @@ export class ProactiveQueue {
     }
   }
 
-  /** 从快照恢复：预算、去重键、暂停状态一并还原，防止重启后重复轰炸。 */
+  /** 从快照恢复：投递统计、去重键、暂停状态一并还原，防止重启后重复轰炸。 */
   restore(snapshot: QueueSnapshot): void {
     this.pending = new Map(snapshot.pending.map((c) => [c.intentKey, { ...c }]))
     this.deliveredIntentKeys = new Set(snapshot.deliveredIntentKeys)

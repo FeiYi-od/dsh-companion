@@ -526,7 +526,26 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 5px;
-  white-space: nowrap;
+  max-inline-size: 15rem;
+  overflow-wrap: anywhere;
+}
+
+.dshc-root .dshc-share-feedback-filter {
+  inline-size: auto;
+  max-inline-size: 100%;
+  font-size: var(--lg-meta-size);
+}
+
+.dshc-root .dshc-share-feedback {
+  color: var(--dshc-fg-2);
+  font-size: var(--lg-meta-size);
+}
+
+.dshc-root .dshc-share-feedback[data-known="true"] {
+  padding: 2px 9px;
+  border-radius: var(--dshc-r-pill);
+  color: var(--dshc-fg-link);
+  background: var(--dshc-bg-selected);
 }
 
 @container dshc-life-hub (max-width: 780px) {
@@ -541,16 +560,10 @@
   .dshc-root .dshc-share-item__status {
     flex-direction: row;
     align-items: center;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
   }
 
-  .dshc-root .dshc-watch-form__row,
-  .dshc-root .dshc-watch-item {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .dshc-root .dshc-watch-item__actions {
-    justify-content: flex-start;
-  }
 }
 
 /* ── 分享页：链接投递区与待看/已看清单（纯令牌、零嵌套 backdrop-filter） ── */
@@ -749,4 +762,13 @@
   align-items: center;
   justify-content: flex-end;
   gap: 6px 8px;
+}
+
+@container dshc-life-hub (max-width: 780px) {
+  .dshc-root .dshc-watch-form__row,
+  .dshc-root .dshc-watch-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dshc-root .dshc-watch-item__actions { justify-content: flex-start; }
 }

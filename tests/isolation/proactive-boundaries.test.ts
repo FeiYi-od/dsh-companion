@@ -1,11 +1,4 @@
-/**
- * 主动队列边界回归（task-22 第 4 项，§14 验收组 8「主动消息」）
- *
- * 六类边界各一组断言：安静时段 / 冷却 / 单联系人预算 / 全局预算 / 去重（按联系人不是按账号）/ 重启恢复；
- * 外加跨日：**预算重置，去重键不重置**。
- *
- * 每个断言都把"是哪条策略在拦"写进证据（配置值 + 命中原因），失败时不用猜。
- */
+/** 主动队列边界回归。每个断言保留触发条件和裁决结果。 */
 import test from 'node:test'
 import { DEFAULT_POLICY, ProactiveQueue, decideDelivery } from '../../src/core/proactive/index.ts'
 import type { ProactiveCandidate } from '../../src/core/proactive/index.ts'
@@ -35,7 +28,7 @@ function tickInput(overrides: Partial<Parameters<ProactiveQueue['tick']>[0]> = {
   return { nowMs: NOW, localMinuteOfDay: localMinute('20:00'), dayKey: DAY, quietHours: false, ...overrides }
 }
 
-test('边界① 安静时段：不投递、不丢弃、不消耗预算', () => {
+test('边界① 安静时段：不投递、不丢弃、不计入投递', () => {
   const queue = new ProactiveQueue(DEFAULT_POLICY)
   queue.enqueue(candidate(), NOW)
   const result = queue.tick(tickInput({ quietHours: true }))
@@ -44,7 +37,7 @@ test('边界① 安静时段：不投递、不丢弃、不消耗预算', () => {
   assertWithEvidence(result.value.deliveries.length, 0, {
     what: '安静时段不得投递',
     group: '组8 §08.22',
-    evidence: () => `quietHours 配置 ${DEFAULT_POLICY.quietHours.start}–${DEFAULT_POLICY.quietHours.end}`,
+    evidence: () => `quietHours 配置 ${DEFAULT_POLICY.quietHours?.start}–${DEFAULT_POLICY.quietHours?.end}`,
   })
   assertWithEvidence(result.value.held.length, 1, {
     what: '安静时段应"缓一缓"而不是丢弃',
@@ -57,85 +50,66 @@ test('边界① 安静时段：不投递、不丢弃、不消耗预算', () => {
     evidence: () => result.value.held[0]?.reason ?? '(空)',
   })
   assertWithEvidence(queue.stats().globalUsed, 0, {
-    what: '被安静时段拦住不该消耗预算',
+    what: '被安静时段拦住不该计入投递',
     group: '组8 §08.22',
     evidence: () => `globalUsed=${queue.stats().globalUsed}`,
   })
 })
 
-test('边界② 冷却：距上次主动消息太近就缓一缓', () => {
+test('边界② 近期刚有回执也允许下一条相关内容', () => {
   const queue = new ProactiveQueue(DEFAULT_POLICY)
-  queue.markDelivered('share:contact-a:earlier', 'contact-a|earlier', NOW - 20 * 60_000, 'acked', DAY)
+  queue.markDelivered('share:contact-a:earlier', 'contact-a|earlier', NOW, 'acked', DAY)
   queue.enqueue(candidate(), NOW)
-  const result = queue.tick(tickInput())
-  assertTrueWithEvidence(result.ok, { what: 'tick', group: '组8', evidence: () => '' })
-  if (!result.ok) return
-  assertWithEvidence(result.value.deliveries.length, 0, {
-    what: '冷却期内不得投递',
-    group: '组8 §08.22',
-    evidence: () => `cooldown=${DEFAULT_POLICY.cooldownMinutes} 分钟，距上次仅 20 分钟`,
-  })
-  assertTrueWithEvidence((result.value.held[0]?.reason ?? '').includes('冷却'), {
-    what: 'hold 原因必须写明是冷却拦的',
-    group: '组8 §08.22',
-    evidence: () => result.value.held[0]?.reason ?? '(空)',
-  })
-})
-
-test('边界③ 单联系人预算：这个人今天说够了，别人不受影响', () => {
-  const config = { ...DEFAULT_POLICY, cooldownMinutes: 0, perContactDailyBudget: 1, globalDailyBudget: 10 }
-  const queue = new ProactiveQueue(config)
-  queue.markDelivered('share:contact-a:prev', 'contact-a|prev', NOW - 3_600_000, 'acked', DAY)
-  queue.enqueue(candidate({ intentKey: 'share:contact-a:mat-2', dedupeKey: 'contact-a|second' }), NOW)
-  queue.enqueue(
-    candidate({ intentKey: 'share:contact-b:mat-1', contactId: 'contact-b', conversationId: 'conv-b', dedupeKey: 'contact-b|first' }),
-    NOW
-  )
   const result = queue.tick(tickInput())
   assertTrueWithEvidence(result.ok, { what: 'tick', group: '组8', evidence: () => '' })
   if (!result.ok) return
   assertWithEvidence(result.value.deliveries.length, 1, {
-    what: '只有一个联系人还有额度',
+    what: '不按距上次投递的时间拦截',
     group: '组8 §08.22',
-    evidence: () => `perContactDailyBudget=${config.perContactDailyBudget}；deliveries=${JSON.stringify(result.value.deliveries.map((d) => d.contactId))}`,
+    evidence: () => JSON.stringify(result.value),
   })
+})
+
+test('边界③ 聊天中的联系人暂缓，不拦截其他联系人', () => {
+  const queue = new ProactiveQueue(DEFAULT_POLICY)
+  queue.enqueue(candidate(), NOW)
+  queue.enqueue(
+    candidate({ intentKey: 'share:contact-b:mat-1', contactId: 'contact-b', conversationId: 'conv-b', dedupeKey: 'contact-b|first' }),
+    NOW
+  )
+  const result = queue.tick(tickInput({ chatForTarget: c => ({ chatActive: c.contactId === 'contact-a' }) }))
+  assertTrueWithEvidence(result.ok, { what: 'tick', group: '组8', evidence: () => '' })
+  if (!result.ok) return
   assertWithEvidence(result.value.deliveries[0]?.contactId, 'contact-b', {
-    what: '放行的应该是另一个联系人',
+    what: '只放行未在聊天的联系人',
     group: '组8 §08.22',
     evidence: () => JSON.stringify(result.value.deliveries),
   })
-  assertTrueWithEvidence(
-    result.value.held.some((held) => held.reason.includes('联系人') && held.reason.includes('预算')),
-    {
-      what: 'contact-a 的理由必须写明是"这个联系人的预算用完"',
-      group: '组8 §08.22',
-      evidence: () => JSON.stringify(result.value.held),
-    }
-  )
+  assertTrueWithEvidence(result.value.held.some(held => held.reason.includes('聊天')), {
+    what: '应明确写出因聊天而暂缓',
+    group: '组8 §08.22',
+    evidence: () => JSON.stringify(result.value.held),
+  })
 })
 
-test('边界④ 全局预算：所有人加起来不能超', () => {
-  const config = { ...DEFAULT_POLICY, cooldownMinutes: 0, perContactDailyBudget: 5, globalDailyBudget: 1 }
-  const queue = new ProactiveQueue(config)
-  queue.markDelivered('share:someone:prev', 'someone|prev', NOW - 3_600_000, 'acked', DAY)
+test('边界④ 旧配置、旧快照中的统计和最后投递时间不构成上限', () => {
+  const legacy = { ...DEFAULT_POLICY, cooldownMinutes: 240, perContactDailyBudget: 1, globalDailyBudget: 1 }
+  const queue = new ProactiveQueue(legacy)
+  queue.restore({ ...queue.snapshot(), dayKey: DAY, lastShareAtMs: NOW,
+    perContactCount: [['contact-a', 70]], globalCount: 99 })
   queue.enqueue(candidate(), NOW)
   const result = queue.tick(tickInput())
   assertTrueWithEvidence(result.ok, { what: 'tick', group: '组8', evidence: () => '' })
   if (!result.ok) return
-  assertWithEvidence(result.value.deliveries.length, 0, {
-    what: '全局预算用完后不得投递',
+  assertWithEvidence(result.value.deliveries.length, 1, {
+    what: '不再使用旧间隔和条数上限',
     group: '组8 §08.22',
-    evidence: () => `globalDailyBudget=${config.globalDailyBudget}，已用 ${queue.stats().globalUsed}`,
-  })
-  assertTrueWithEvidence((result.value.held[0]?.reason ?? '').includes('全局'), {
-    what: 'hold 原因必须写明是全局预算拦的（不是"联系人的"）',
-    group: '组8 §08.22',
-    evidence: () => result.value.held[0]?.reason ?? '(空)',
+    evidence: () => JSON.stringify(result.value),
   })
 })
 
 test('边界⑤ 去重按联系人而非账号：QQ 与 B站 同一人只说一次', () => {
-  const queue = new ProactiveQueue({ ...DEFAULT_POLICY, cooldownMinutes: 0 })
+  const queue = new ProactiveQueue(DEFAULT_POLICY)
   const first = queue.enqueue(candidate(), NOW)
   assertTrueWithEvidence(first.ok && first.value.queued, {
     what: '首条应入队',
@@ -161,8 +135,8 @@ test('边界⑤ 去重按联系人而非账号：QQ 与 B站 同一人只说一�
   })
 })
 
-test('边界⑥ 重启恢复：预算与去重键一起回来，不会重复轰炸', () => {
-  const config = { ...DEFAULT_POLICY, cooldownMinutes: 0, perContactDailyBudget: 1 }
+test('边界⑥ 重启恢复：统计与去重键一起回来，不会重复轰炸', () => {
+  const config = DEFAULT_POLICY
   const queue = new ProactiveQueue(config)
   queue.enqueue(candidate(), NOW)
   const first = queue.tick(tickInput())
@@ -180,7 +154,7 @@ test('边界⑥ 重启恢复：预算与去重键一起回来，不会重复轰�
   const revived = new ProactiveQueue(config)
   revived.restore(queue.snapshot())
   assertWithEvidence(revived.stats().globalUsed, 1, {
-    what: '重启后预算消耗应保留',
+    what: '重启后投递统计应保留',
     group: '组8 §08.23',
     evidence: () => `snapshot.globalCount=${queue.stats().globalUsed}`,
   })
@@ -192,12 +166,12 @@ test('边界⑥ 重启恢复：预算与去重键一起回来，不会重复轰�
   })
 })
 
-test('跨日：预算重置，但去重键不重置（否则第二天会把昨天的事再说一遍）', () => {
-  const config = { ...DEFAULT_POLICY, cooldownMinutes: 0, perContactDailyBudget: 1 }
+test('跨日：统计重置，但去重键不重置（否则第二天会把昨天的事再说一遍）', () => {
+  const config = DEFAULT_POLICY
   const queue = new ProactiveQueue(config)
   queue.markDelivered('share:contact-a:day1', 'contact-a|day1', NOW, 'acked', DAY)
   assertWithEvidence(queue.stats().globalUsed, 1, {
-    what: '当天预算已用 1',
+    what: '当天统计已用 1',
     group: '组8 §08.22',
     evidence: () => `globalUsed=${queue.stats().globalUsed}`,
   })
@@ -205,7 +179,7 @@ test('跨日：预算重置，但去重键不重置（否则第二天会把昨�
   const nextDay = queue.tick(tickInput({ dayKey: '2026-11-04', nowMs: NOW + 86_400_000 }))
   assertTrueWithEvidence(nextDay.ok, { what: '跨日 tick', group: '组8', evidence: () => '' })
   assertWithEvidence(queue.stats().globalUsed, 0, {
-    what: '跨日后预算必须重置',
+    what: '跨日后统计必须重置',
     group: '组8 §08.22',
     evidence: () => `dayKey 从 ${DAY} 切到 2026-11-04`,
   })

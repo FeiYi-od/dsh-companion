@@ -6,7 +6,7 @@ import { mimeFromMagic } from '../../core/media/media-fetch.ts'
 import { callCustomEndpoint, type CustomUsageObserver } from './model-custom.ts'
 import { retryVideoModel, terminalVideoFailure, videoModelReason } from './video-failure.ts'
 import { CUSTOM_PROVIDER, type ModelRoutePolicy } from './model-routing.ts'
-import type { createCharacterRecognition } from './character-recognition.ts'
+import type { createCharacterRecognition, ImageContext } from './character-recognition.ts'
 
 export const MAX_CHAT_ATTACHMENTS = 4
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -33,6 +33,9 @@ interface AttachmentInput {
   readonly image?: ImageRef
   readonly expectedImage?: boolean
   readonly sessionKey?: string
+  readonly messageId?: string
+  readonly at?: number
+  readonly imageCount?: number
   readonly privateOwner?: boolean
 }
 
@@ -69,7 +72,7 @@ export const unreadAttachment = (name: string, kind: AttachmentFinding['kind'], 
   ({ name: chatAttachmentName(name), kind, status })
 
 export function createChatAttachments(options: {
-  readonly identify?: (input:Uint8Array,owner:boolean)=>ReturnType<ReturnType<typeof createCharacterRecognition>['prepare']>
+  readonly identify?: (input:Uint8Array,owner:boolean,context?:ImageContext)=>ReturnType<ReturnType<typeof createCharacterRecognition>['prepare']>
   readonly route: () => ModelRoutePolicy | undefined
   readonly comicLearning?: () => boolean
   readonly detailedRoute?: () => ModelRoutePolicy | undefined
@@ -108,6 +111,7 @@ export function createChatAttachments(options: {
       ? 'companion-vision-' + randomUUID()
       : 'companion-vision-' + createHash('sha256').update(input.sessionKey).digest('hex').slice(0, 32))
     let ref = input.image
+    let partialCaption = ''
     let frameFailure=''
     const seen = new Set<string>()
     for (const group of groups) {
@@ -129,7 +133,7 @@ export function createChatAttachments(options: {
         const candidatePolicy = candidate as Partial<ModelRoutePolicy>
         const timeoutMs = candidatePolicy.timeoutMs ?? group.timeoutMs ?? 15_000
         const configuredTokens = candidatePolicy.maxTokens ?? group.maxTokens
-        const maxTokens = referenceImages.length ? 256 : sticker ? Math.min(configuredTokens || 2000, 1200) : configuredTokens || 2000
+        const maxTokens = referenceImages.length ? Math.min(configuredTokens || 2048,2048) : sticker ? Math.min(configuredTokens || 2000, 1200) : configuredTokens || (cast ? 3072 : 2000)
         const deadline = AbortSignal.any([budget, AbortSignal.timeout(timeoutMs)])
         try {
           if (candidate.provider === CUSTOM_PROVIDER) {
@@ -188,13 +192,22 @@ export function createChatAttachments(options: {
               if(video && chunk.reason.kind==='max-tokens')frameFailure='视频模型输出截断'
             }
           }
-          if (finished && content.trim()) return { status: '已识别', content: content.trim() }
+          if (finished && content.trim()) {
+            // Preserve ordinary OCR if the primary response lost the cast tag, but try the configured fallback first.
+            if (cast && !/<cast>\s*\{[^{}]*"fiction"\s*:\s*(?:true|false)[^{}]*\}/u.test(content)) {
+              partialCaption ||= content.trim()
+              continue
+            }
+            if (referenceImages.length && !content.includes('}')) continue
+            return { status: '已识别', content: content.trim() }
+          }
         } catch (error) {
           if(video && error instanceof Error && terminalVideoFailure(error.message))return {status:'视频模型拒绝访问或限流'}
           if(video && deadline.aborted)frameFailure='视频模型请求超时'
         }
       }
     }
+    if (partialCaption) return {status:'已识别', content:partialCaption}
     return { status: frameFailure || '图片识别失败，请检查所选模型是否支持图像输入以及连接是否正常' }
   }
 
@@ -205,7 +218,15 @@ export function createChatAttachments(options: {
       if (mediaType === undefined || input.bytes.byteLength > MAX_IMAGE_BYTES) return unreadAttachment(name, '图片', '格式损坏、不支持或超过 8 MiB')
       try {
         let identity
-        try{identity=options.identify?.(input.bytes,input.privateOwner===true)}catch{/* preserve normal OCR */}
+        const owner = input.privateOwner === true
+        const context = owner && input.sessionKey ? {
+          conversation: input.sessionKey,
+          ...(input.messageId === undefined ? {} : { messageId: input.messageId }),
+          ...(input.at === undefined ? {} : { at: input.at }),
+          ...(input.imageCount === undefined ? {} : { imageCount: input.imageCount }),
+          ...(signal ? { signal } : {}),
+        } : undefined
+        try{identity=options.identify?.(input.bytes,owner,context)}catch{/* preserve normal OCR */}
         const result=await describe(input,mediaType,question,signal,false,identity?.instruction)
         if(identity&&!signal?.aborted&&(result.content||identity.exactName)){
           const deadline=AbortSignal.timeout(15_000)
@@ -235,8 +256,8 @@ export function createChatAttachments(options: {
     return unreadAttachment(name, '文档', status)
   }
 
-  function nativeBlocks(content: readonly unknown[]): readonly { type: 'image' | 'file'; attachment: Record<string, unknown> }[] {
-    return content.flatMap<{ type: 'image' | 'file'; attachment: Record<string, unknown> }>((value) => {
+  function nativeBlocks(content: readonly unknown[]): readonly { type: 'image' | 'file'; attachment: Record<string, unknown>; imageCount?: number }[] {
+    const blocks = content.flatMap<{ type: 'image' | 'file'; attachment: Record<string, unknown> }>((value) => {
       if (typeof value !== 'object' || value === null) return []
       const block = value as Record<string, unknown>
       if (block['type'] !== 'image' && block['type'] !== 'file') return []
@@ -244,12 +265,17 @@ export function createChatAttachments(options: {
       return typeof ref === 'object' && ref !== null
         ? [{ type: block['type'], attachment: ref as Record<string, unknown> }]
         : []
-    }).slice(0, MAX_CHAT_ATTACHMENTS)
+    })
+    if (blocks.length <= MAX_CHAT_ATTACHMENTS) return blocks
+    // Truncating attachments must not turn a multi-image message into a single target.
+    const imageCount = blocks.filter(block => block.type === 'image').length
+    return blocks.slice(0, MAX_CHAT_ATTACHMENTS).map(block => ({ ...block, imageCount }))
   }
 
-  async function inspectNative(blocks: ReturnType<typeof nativeBlocks>, question: string, signal?: AbortSignal, sessionKey?: string, privateOwner=false) {
+  async function inspectNative(blocks: ReturnType<typeof nativeBlocks>, question: string, signal?: AbortSignal, sessionKey?: string, privateOwner=false, messageId?: string) {
     const store = options.store()
     const findings: AttachmentFinding[] = []
+    const imageCount = blocks[0]?.imageCount ?? blocks.filter(block => block.type === 'image').length
     for (const { type, attachment } of blocks) {
       if (signal?.aborted) break
       const name = typeof attachment['name'] === 'string' ? attachment['name'] : type === 'image' ? '图片' : '文档'
@@ -262,10 +288,10 @@ export function createChatAttachments(options: {
       try {
         if (store === undefined) throw new Error('attachment store unavailable')
         if (type === 'image') {
-          if (options.route() === undefined && (!DETAIL_REQUEST.test(question) || options.detailedRoute?.() === undefined)) continue
+          if (!options.identify && options.route() === undefined && (!DETAIL_REQUEST.test(question) || options.detailedRoute?.() === undefined)) continue
           const image = attachment as unknown as ImageRef
           const { data } = await store.readImage(image, signal)
-          findings.push(await inspect({ name, bytes: data, image, expectedImage: true,privateOwner,
+          findings.push(await inspect({ name, bytes: data, image, expectedImage: true, privateOwner, messageId, imageCount,
             ...(sessionKey === undefined ? {} : { sessionKey }) }, question, signal))
           continue
         }

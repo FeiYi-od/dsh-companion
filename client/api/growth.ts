@@ -7,13 +7,22 @@ export interface GrowthSettings {
   topics: boolean
 }
 
-export interface GrowthRef {
-  id: string
+interface ReferenceDetails {
   name: string
   variant: string
   self: boolean
+  features?: string[]
+  relation?: string
+  author?: string
+  style?: string
+}
+
+export interface GrowthRef extends ReferenceDetails {
+  id: string
   image: string
   builtin: boolean
+  status?: 'confirmed' | 'likely' | 'pending'
+  source?: string
 }
 
 export interface GrowthReview {
@@ -44,7 +53,8 @@ export interface GrowthView {
 
 export type GrowthAction =
   | { action: 'view' }
-  | ({ action: 'addRef' } & Omit<GrowthRef, 'id' | 'builtin'>)
+  | ({ action: 'addRef'; image: string } & ReferenceDetails)
+  | ({ action: 'confirmRef'; id: string } & ReferenceDetails)
   | { action: 'removeRef' | 'done' | 'dismiss'; id: string }
   | { action: 'dismissReview'; day: string }
   | ({ action: 'settings' } & Partial<GrowthSettings>)

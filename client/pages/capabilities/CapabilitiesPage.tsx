@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { PanelApi } from '../../api/companion.ts'
 import { useResource } from '../../api/use-resource.ts'
-import type { QuickCapabilities, QuickCapability, RuntimeCheck, RuntimeCheckReport, ShareFrequency } from '../../../src/contracts/providers/panel-capabilities.ts'
+import type { QuickCapabilities, QuickCapability, RuntimeCheck, RuntimeCheckReport, SharePreview } from '../../../src/contracts/providers/panel-capabilities.ts'
 import { Button, Icon, Notice } from '../../design-system/components/index.ts'
 import { LanguagePanel } from './LanguagePanel.tsx'
 import { PageShell } from '../PageShell.tsx'
@@ -9,7 +9,6 @@ import { PageShell } from '../PageShell.tsx'
 const CONTROLS = [
   { key: 'mergeReplies', title: '连续消息合并回复', detail: '阅读和思考时，等同一个人说完再一起回复。开始打字后收到的消息留到下一轮。' },
   { key: 'qqTyping', title: 'QQ 私聊输入提示', detail: '回复准备期间显示正在输入。' },
-  { key: 'proactiveShare', title: '主动消息', detail: '关闭后不再主动发独立消息，但仍会继续日常浏览、学习并在聊天中自然回应。' },
   { key: 'lifeStudy', title: '日程自主学习', detail: '为阅读和整理资料预留时段。次日生效。' },
   { key: 'lifeEvents', title: '生活插曲', detail: '为日常加入符合世界观的变化。次日生效。' },
   { key: 'webRead', title: '读取公开网页', detail: '允许 Agent 阅读公网网页。' },
@@ -31,27 +30,58 @@ const STATUS_LABEL: Readonly<Record<RuntimeCheck['status'], string>> = {
   unavailable: '不可用',
 }
 
+function ShareMonitor({ preview, enabled }: { preview?: SharePreview; enabled: boolean }) {
+  // 旧版快照没有意愿值，不能把缺失的指标当成 0。
+  if (!preview || !Number.isFinite(preview.desire) || !Array.isArray(preview.interests)) {
+    return <p>暂时没有分享状态，可稍后再试算。</p>
+  }
+  const desire = Math.round(Math.min(100, Math.max(0, preview.desire)))
+  const topics = [...new Set(preview.interests.filter(topic => typeof topic === 'string' && topic.trim()))]
+  return <div className="dshc-share-monitor__summary">
+    <div className="dshc-share-monitor__desire">
+      <div className="dshc-quick__doctor-header">
+        <span>分享意愿</span>
+        <strong>{desire}%</strong>
+      </div>
+      <div role="meter" aria-label="分享意愿" aria-valuenow={desire} aria-valuemin={0} aria-valuemax={100}>
+        <span style={{ width: desire + '%' }} />
+      </div>
+      <small>{preview.day} · 已分享 {preview.used} 次 · 暂存 {preview.pending} 条</small>
+    </div>
+    <div className="dshc-share-monitor__context">
+      <div className="dshc-quick__actions">
+        <strong>{enabled ? preview.state : '主动消息已关闭'}</strong>
+        <p>{preview.reason || '暂无变化原因'}</p>
+      </div>
+      <div className="dshc-quick__actions">
+        <small>近期常聊</small>
+        {topics.length ? topics.map(topic => <span key={topic}>{topic}</span>) : <small>暂无话题</small>}
+      </div>
+    </div>
+  </div>
+}
+
 export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi; readonly onNavigate: (page: string) => void }) {
   const state = useResource(api?.quickCapabilities, () => undefined, 'quick-capabilities')
   const [saved, setSaved] = useState<QuickCapabilities | undefined>(undefined)
-  const [busy, setBusy] = useState<QuickCapability | 'check' | 'repair' | undefined>(undefined)
+  const [busy, setBusy] = useState<QuickCapability | 'check' | 'repair' | 'preview' | undefined>(undefined)
   const [report, setReport] = useState<RuntimeCheckReport | undefined>(undefined)
   const [repairResult, setRepairResult] = useState<RuntimeCheckReport | undefined>(undefined)
   const [message, setMessage] = useState('')
   const [fault, setFault] = useState('')
   const [copyText, setCopyText] = useState('')
   const settings = saved ?? (state.kind === 'ready' ? state.data : undefined)
-  const preview = settings?.proactiveShare?.preview
+  const sharing = settings?.proactiveShare
   const canRepair = report?.results.some(({ target, status }) =>
     (target === 'snapshot' || target === 'clock') && status === 'blocked') === true
 
-  async function update(key: QuickCapability, enabled: boolean, frequency?: ShareFrequency) {
+  async function update(key: QuickCapability, enabled: boolean) {
     if (busy !== undefined || api?.saveQuickCapability === undefined) return
     setBusy(key)
     setFault('')
     setMessage('')
     try {
-      setSaved(await api.saveQuickCapability({ key, enabled, ...(frequency ? { frequency } : {}) }))
+      setSaved(await api.saveQuickCapability({ key, enabled }))
       setMessage('设置已保存。')
     } catch (error) {
       setFault(error instanceof Error ? error.message : '保存失败，请重试。')
@@ -62,14 +92,14 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
 
   async function dryRun() {
     if (busy || !api?.quickCapabilities) return
-    setBusy('proactiveShare')
+    setBusy('preview')
     setFault('')
     setMessage('')
     try {
       setSaved(await api.quickCapabilities())
-      setMessage('已按当前日程和分享记录试算，未发送消息。')
+      setMessage('试算完成，未发送消息。')
     } catch {
-      setFault('暂时无法试算，请稍后重试。')
+      setFault('试算失败，仍显示上次的状态。请稍后重试。')
     } finally {
       setBusy(undefined)
     }
@@ -122,6 +152,29 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
         {state.kind === 'error' && api ? <Notice variant="inline" kind="warn">{state.message}</Notice> : null}
         {fault ? <Notice variant="inline" kind="danger">{fault}</Notice> : null}
         {message ? <p role="status">{message}</p> : null}
+        {sharing && (
+          <section className="dshc-quick__doctor dshc-share-monitor dshc-glass--2" aria-labelledby="dshc-share-title">
+            <div className="dshc-quick__doctor-header">
+              <h2 id="dshc-share-title"><Icon name="sharing" size={18} />自适应分享</h2>
+              <label className="dshc-quick__actions">主动消息
+                <input type="checkbox" role="switch" checked={sharing.enabled} aria-describedby="dshc-share-note"
+                  disabled={!sharing.available || !api?.saveQuickCapability || !!busy}
+                  onChange={event => void update('proactiveShare', event.currentTarget.checked)} />
+              </label>
+            </div>
+            {sharing.available && <ShareMonitor preview={sharing.preview} enabled={sharing.enabled} />}
+            <div className="dshc-quick__doctor-header">
+              <small id="dshc-share-note">{!sharing.available ? '当前部署尚未接入主动消息。'
+                : sharing.enabled ? '她会根据话题和回应选择时机，次数仅供参考。'
+                  : '她仍会浏览、学习和正常回复，不会主动发起新对话。'}</small>
+              <div className="dshc-quick__actions">
+                <Button size="sm" variant="ghost" onClick={() => onNavigate('sharing-history')}>分享记录</Button>
+                <Button size="sm" loading={busy === 'preview'} disabled={!!busy || !sharing.available || !api?.quickCapabilities}
+                  onClick={() => void dryRun()}>试算，不发送</Button>
+              </div>
+            </div>
+          </section>
+        )}
         {settings ? (
           <div className="dshc-quick__grid">
             {CONTROLS.map(({ key, title, detail }) => {
@@ -143,30 +196,6 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
             })}
           </div>
         ) : null}
-        {settings && preview && (
-          <section className="dshc-quick__doctor dshc-glass--2" aria-labelledby="dshc-share-frequency">
-            <div className="dshc-quick__doctor-header">
-              <h2 id="dshc-share-frequency">主动分享频次</h2>
-              <Button disabled={!!busy || !api?.quickCapabilities} onClick={() => { void dryRun() }}>试算，不发送</Button>
-            </div>
-            <div className="dshc-quick__actions">
-              <label>每天最多 <select value={preview.dailyLimit} disabled={!!busy || !api?.saveQuickCapability}
-                onChange={event => { void update('proactiveShare', settings.proactiveShare.enabled, {
-                  dailyLimit: Number(event.currentTarget.value), intervalHours: preview.intervalHours,
-                }) }}>
-                {[1, 2].map(n => <option key={n} value={n}>{n} 条</option>)}
-              </select></label>
-              <label>至少间隔 <select value={preview.intervalHours} disabled={!!busy || !api?.saveQuickCapability}
-                onChange={event => { void update('proactiveShare', settings.proactiveShare.enabled, {
-                  dailyLimit: preview.dailyLimit, intervalHours: Number(event.currentTarget.value),
-                }) }}>
-                {Array.from({ length: 21 }, (_, i) => i + 4).map(n => <option key={n} value={n}>{n} 小时</option>)}
-              </select></label>
-            </div>
-            <p>按角色当地日期计算，所有平台合计。只分享与主人兴趣或私聊话题相关的新内容，没有合适的就跳过。一次未回应至少等 24 小时，连续两次至少等 48 小时。</p>
-            <p role="status">{preview.day} 已占用 {preview.used} 条额度。{preview.reason}</p>
-          </section>
-        )}
         {settings?.languageLearning?.enabled && settings.languageLearning.available && busy !== 'languageLearning' &&
           api?.languageMonitor && api.languageChange ? <LanguagePanel read={api.languageMonitor} save={api.languageChange} /> : null}
         {settings && api?.inspectRuntime ? (

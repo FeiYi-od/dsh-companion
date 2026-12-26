@@ -368,6 +368,8 @@
 .dshc-root .dshc-growth-settings small { margin-block-start: var(--dshc-s-4); }
 .dshc-root .dshc-growth-settings svg { flex: none; color: var(--dshc-fg-link); }
 
+.dshc-root .dshc-growth-library,
+.dshc-root .dshc-growth-library > section,
 .dshc-root .dshc-growth-form,
 .dshc-root .dshc-growth-refs,
 .dshc-root .dshc-growth-columns,
@@ -378,8 +380,17 @@
 }
 .dshc-root .dshc-growth-form {
   align-items: end;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-radius: var(--dshc-r-lg);
+  padding: var(--dshc-s-5);
+  background: var(--lg-opaque-fill, var(--lg-surface-2));
+  border: 1px solid var(--lg-border-strong);
 }
+.dshc-root .dshc-growth-form > .dshc-growth-line {
+  grid-column: 1/-1;
+  justify-content: flex-end;
+}
+.dshc-root .dshc-growth-form .dshc-field { min-inline-size: 0; }
 .dshc-root .dshc-growth-form .dshc-field__error { grid-column: 1/-1; }
 .dshc-root .dshc-growth-form .dshc-field__label { flex-direction: row; }
 .dshc-root .dshc-growth-form .dshc-growth-pick {
@@ -390,35 +401,102 @@
   border-style: dashed;
 }
 .dshc-root .dshc-growth-pick img { width: 2.75rem; height: 2.75rem; object-fit: contain; }
-.dshc-root .dshc-growth-form + .dshc-growth-refs { margin-block-start: var(--dshc-s-6); }
+.dshc-root .dshc-growth-library h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.dshc-root .dshc-growth-library h3 small { font-weight: 400; margin-inline-start: .45em; }
+.dshc-root .dshc-growth-library > section + section {
+  border-block-start: 1px solid var(--dshc-bd-hairline);
+  padding-block-start: var(--dshc-s-5);
+}
 .dshc-root .dshc-growth-refs,
 .dshc-root .dshc-growth-topics {
   list-style: none;
   padding: 0;
 }
 .dshc-root .dshc-growth-refs {
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
 }
 .dshc-root .dshc-growth-refs li {
   display: flex;
-  align-items: center;
-  gap: var(--dshc-s-5);
-  padding: var(--dshc-s-4);
-  background: var(--lg-opaque-fill, var(--lg-surface-2));
+  flex-direction: column;
+  gap: var(--dshc-s-4);
+  padding: var(--dshc-s-5);
+  background: var(--lg-opaque-fill, var(--dshc-appearance-matte-fill, var(--lg-surface-2)));
   border: 1px solid var(--lg-border);
   border-radius: var(--dshc-r-lg);
+  box-shadow: var(--lg-specular);
 }
+.dshc-root .dshc-growth-refs li[data-editing="true"] {
+  grid-column: 1/-1;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.dshc-root .dshc-growth-profile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--dshc-s-4);
+  align-items: center;
+}
+.dshc-root .dshc-growth-profile small { display: block; margin-block-start: var(--dshc-s-2); }
+.dshc-root .dshc-growth-profile .dshc-growth-line { gap: var(--dshc-s-3); justify-content: flex-start; }
+.dshc-root .dshc-growth-features {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dshc-s-2);
+}
+.dshc-root .dshc-growth-features span,
+.dshc-root .dshc-growth-status {
+  color: var(--dshc-fg-link);
+  background: var(--dshc-bg-selected);
+  font-size: var(--dshc-fs-13);
+  border-radius: var(--dshc-r-pill);
+  padding: var(--dshc-s-1) var(--dshc-s-3);
+}
+.dshc-root .dshc-growth-status {
+  background: var(--dshc-st-success-bg);
+  color: var(--dshc-st-success-fg);
+}
+.dshc-root .dshc-growth-status[data-candidate="true"] {
+  background: var(--dshc-st-warn-bg);
+  color: var(--dshc-st-warn-fg);
+}
+.dshc-root .dshc-growth-actions {
+  margin-block-start: auto;
+  gap: var(--dshc-s-2);
+  justify-content: flex-end;
+}
+.dshc-root .dshc-growth-actions small { margin-inline-end: auto; }
 .dshc-root .dshc-growth-thumb {
   display: grid;
   place-items: center;
-  width: clamp(3rem, 14cqi, 4.75rem);
+  width: clamp(3.5rem, 17cqi, 5rem);
   aspect-ratio: 1;
   flex: none;
-  object-fit: contain;
+  padding: 0;
+  border: 0;
+  color: var(--dshc-fg-link);
   background: var(--dshc-bg-selected);
   border-radius: var(--dshc-r-md);
 }
-.dshc-root .dshc-growth-confirm { display: grid; gap: var(--dshc-s-2); }
+.dshc-root button.dshc-growth-thumb { cursor: zoom-in; }
+.dshc-root .dshc-growth-thumb img {
+  inline-size: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: inherit;
+}
+.dshc-root .dshc-growth-portrait {
+  inline-size: min(90vw, 42rem);
+  color: var(--dshc-fg-1);
+  background: var(--lg-opaque-fill, var(--dshc-bg-raised));
+  border-radius: var(--dshc-r-xl);
+  border: 1px solid var(--lg-border);
+  box-shadow: var(--lg-shadow-card);
+}
+.dshc-root .dshc-growth-portrait img { inline-size: 100%; max-block-size: 68vh; object-fit: contain; }
 .dshc-root .dshc-growth-review ul { padding-inline-start: 1.25em; }
 .dshc-root .dshc-growth-review li::marker { color: var(--dshc-fg-link); }
 .dshc-root .dshc-growth-review p,
@@ -442,10 +520,19 @@
 }
 @container dshc-growth (min-width: 46rem) {
   .dshc-root .dshc-growth-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .dshc-root .dshc-growth-refs li:only-child[data-editing="false"] {
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--dshc-s-6);
+  }
+  .dshc-root .dshc-growth-refs li:only-child .dshc-growth-profile { flex: 1 1 17rem; }
+  .dshc-root .dshc-growth-refs li:only-child .dshc-growth-features { flex: 1 1 12rem; }
+  .dshc-root .dshc-growth-refs li:only-child .dshc-growth-actions { margin-block-start: 0; }
 }
 @container dshc-growth (max-width: 42rem) {
   .dshc-root .dshc-growth-pick img { width: 2rem; height: 2rem; }
-  .dshc-root .dshc-growth-form button[type="submit"] { grid-column: 1/-1; }
+  .dshc-root .dshc-growth-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dshc-root .dshc-growth-settings .dshc-growth-line {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -453,4 +540,7 @@
   }
   .dshc-root .dshc-growth-settings .dshc-btn { grid-column: 1/-1; }
   .dshc-root .dshc-growth-settings label { font-size: var(--dshc-fs-13); }
+}
+@container dshc-growth (max-width: 26rem) {
+  .dshc-root .dshc-growth-form { grid-template-columns: minmax(0, 1fr); }
 }
