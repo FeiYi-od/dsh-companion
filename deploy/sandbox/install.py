@@ -49,6 +49,9 @@ After=docker.service
 ExecStart=/usr/bin/python3 -I /usr/local/lib/dsh-sandbox/worker.py
 Environment=COMPANION_IMAGE={image_id}
 Environment=COMPANION_DOCKER={docker}
+RuntimeDirectory=dsh-sandbox-client-%i
+RuntimeDirectoryMode=0700
+Environment=DOCKER_CONFIG=/run/dsh-sandbox-client-%i
 StandardInput=socket
 StandardOutput=socket
 StandardError=null

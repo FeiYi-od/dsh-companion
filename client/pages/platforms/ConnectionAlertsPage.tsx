@@ -7,11 +7,12 @@
  * 2. 页面只保留两个核心开关：「掉线提醒」（外部推送通道）与「自动重连」（优先自愈）。
  * 3. 发现掉线即刻处理与提醒，无需手动设置冷却时间（同一轮持续掉线仅发一次不刷屏）。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button, Notice } from '../../design-system/components/index.ts'
 import { BrandIcon, BRAND_TINT, type PlatformBrand } from '../../design-system/components/BrandIcon.tsx'
 import { PageShell } from '../PageShell.tsx'
 import { ALERT_CHANNEL_ICON_URLS } from './alert-channel-icons.ts'
+import { HealthMatrix, RecoveryRecords } from './ConnectionRecovery.tsx'
 import type { AnyTransport } from '../../api/transport.ts'
 import {
   PLATFORMS,
@@ -37,7 +38,14 @@ const BRANDS: Readonly<Record<string, PlatformBrand>> = {
 }
 
 function platformName(id: string): string {
-  return PLATFORMS.find((p) => p.id === id)?.name ?? id
+  return PLATFORMS.find((p) => p.id === id)?.name ?? '其他平台'
+}
+
+const eventLabels: Record<ConnectionAlertEvent['kind'], string> = {
+  reconnected: '已重新连接', recovered: '连接已恢复', 'alert-failed': '提醒失败',
+  'alerted-agent': '已通过其他在线平台提醒', 'alerted-serverchan': '已通过方糖提醒',
+  'alerted-pushplus': '已通过 PushPlus 提醒', 'alerted-bark': '已通过 Bark 提醒',
+  'alerted-webhook': '已通过群机器人提醒', 'alerted-telegram': '已通过 Telegram 提醒',
 }
 
 function eventTone(kind: ConnectionAlertEvent['kind']): 'ok' | 'agent' | 'ext' | 'fail' {
@@ -66,7 +74,7 @@ function ToggleSwitch({
       role="switch"
       aria-checked={checked}
       aria-label={label}
-      disabled={disabled}
+      disabled={disabled ?? false}
       className={`dshc-ca-toggle${size === 'sm' ? ' dshc-ca-toggle--sm' : ''}`}
       onClick={(e) => {
         e.stopPropagation()
@@ -82,6 +90,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
   const api = useMemo(() => (transport === undefined ? undefined : createPlatformsApi(transport)), [transport])
   const [snap, setSnap] = useState<ConnectionAlertSnapshot | undefined>(undefined)
   const [loading, setLoading] = useState(true)
+  const request = useRef(0)
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState<AlertChannelKind | undefined>(undefined)
   const [notice, setNotice] = useState<{ kind: 'info' | 'warn' | 'danger'; text: string } | undefined>(undefined)
@@ -94,23 +103,33 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
   const [tgChatDraft, setTgChatDraft] = useState('')
 
   const loadAlerts = async (): Promise<void> => {
+    const generation = ++request.current
     if (!api) {
+      setSnap(undefined)
       setLoading(false)
       return
     }
+    setLoading(true)
     try {
       const next = await api.alerts()
-      if (next) {
-        setSnap(next)
-        if (next.config.telegramChatId) setTgChatDraft(next.config.telegramChatId)
+      if (generation !== request.current) return
+      setSnap(next)
+      if (!next) {
+        setServerChanDraft('')
+        setPushPlusDraft('')
+        setBarkDraft('')
+        setWebhookDraft('')
+        setTgTokenDraft('')
+        setTgChatDraft('')
       }
     } finally {
-      setLoading(false)
+      if (generation === request.current) setLoading(false)
     }
   }
 
   useEffect(() => {
     void loadAlerts()
+    return () => { request.current++ }
   }, [api])
 
   const savePatch = async (patch: Parameters<NonNullable<typeof api>['saveAlerts']>[0]): Promise<void> => {
@@ -124,10 +143,11 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
       if (patch.barkUrl !== undefined) setBarkDraft('')
       if (patch.webhookUrl !== undefined) setWebhookDraft('')
       if (patch.telegramBotToken !== undefined) setTgTokenDraft('')
+      if (patch.telegramChatId !== undefined) setTgChatDraft('')
       await loadAlerts()
       setNotice({ kind: 'info', text: '掉线提醒设置已保存' })
-    } catch (error) {
-      setNotice({ kind: 'danger', text: error instanceof Error ? error.message : '保存设置失败' })
+    } catch {
+      setNotice({ kind: 'danger', text: '无法确认设置是否保存，请刷新状态并检查通道配置。' })
     } finally {
       setSaving(false)
     }
@@ -147,9 +167,9 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
         ...(channel === 'telegram' && tgTokenDraft.trim() ? { telegramBotToken: tgTokenDraft.trim() } : {}),
         ...(channel === 'telegram' && tgChatDraft.trim() ? { telegramChatId: tgChatDraft.trim() } : {}),
       })
-      setNotice({ kind: res.ok ? 'info' : 'warn', text: res.detail })
-    } catch (error) {
-      setNotice({ kind: 'danger', text: error instanceof Error ? error.message : '测试推送失败' })
+      setNotice({ kind: res.ok ? 'info' : 'warn', text: res.ok ? '测试推送已提交，请核对接收情况。' : '测试推送失败，请检查通道配置。' })
+    } catch {
+      setNotice({ kind: 'danger', text: '无法确认推送结果，请先核对接收情况。' })
     } finally {
       setTesting(undefined)
     }
@@ -157,7 +177,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
 
   const monitored = snap ? snap.platforms.filter((p) => p.everConnected) : []
   const onlineCount = monitored.filter((p) => p.lastState === 'connected').length
-  const offlineCount = monitored.filter((p) => p.lastState !== 'connected').length
+  const offlineCount = monitored.filter((p) => p.lastState === 'disconnected').length
   const activeExternalCount = snap
     ? [
         snap.config.notifyViaServerChan && snap.config.serverChanConfigured,
@@ -178,8 +198,9 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
       dataState={loading ? 'loading' : snap ? 'ready' : 'error'}
     >
       {!loading && !snap ? (
-        <Notice kind="warn" variant="inline" title="掉线提醒接口未装配">
-          当前宿主尚未返回掉线提醒状态，请检查服务是否正常运行。
+        <Notice kind="warn" variant="inline" title="暂时无法读取连接状态">
+          请检查服务及访问权限。
+          {api && <Button size="sm" onClick={() => void loadAlerts()}>重新读取</Button>}
         </Notice>
       ) : null}
 
@@ -191,14 +212,15 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
               <div>
                 <h2 className="dshc-ca-hero__title">连接守护与掉线提醒</h2>
                 <p className="dshc-ca-hero__sub">
-                  仅监控<strong>已连上过</strong>的平台（未接入的平台不会误报）。发现掉线立即处理，同一次持续掉线仅提醒一次，恢复在线后自动重置。
+                  {snap.recovery ? '各项功能独立记录。未知表示暂无确切结果。' : '仅监控曾经连上的平台，同一次持续掉线仅提醒一次。'}
                 </p>
               </div>
-              <Button variant="secondary" size="sm" onClick={() => void loadAlerts()}>
+              <Button variant="secondary" size="sm" disabled={loading || saving} onClick={() => void loadAlerts()}>
                 刷新状态
               </Button>
             </div>
 
+            {snap.recovery ? <HealthMatrix panel={snap.recovery} monitored={monitored}/> : <>
             <div className="dshc-ca-stats">
               <div className="dshc-ca-stat">
                 <span className="dshc-ca-stat__label">已纳入监控</span>
@@ -239,18 +261,18 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                 <div className="dshc-ca-radar__pills">
                   {monitored.map((p) => {
                     const online = p.lastState === 'connected'
-                    const brand = BRANDS[p.platform]
+                    const offline = p.lastState === 'disconnected'
+                    const brand = Object.hasOwn(BRANDS, p.platform) ? BRANDS[p.platform] : undefined
                     return (
                       <span
                         key={p.platform}
-                        className={`dshc-ca-pill dshc-ca-pill--${online ? 'online' : 'offline'}`}
-                        title={online ? '在线守护中' : p.lastReason ?? '已掉线'}
+                        className={`dshc-ca-pill dshc-ca-pill--${online ? 'online' : offline ? 'offline' : 'unknown'}`}
                       >
                         <span className="dshc-ca-pill__dot" aria-hidden="true" />
-                        {brand ? <BrandIcon brand={brand} size={14} color={online ? BRAND_TINT[brand] : undefined} /> : null}
+                        {brand ? <BrandIcon brand={brand} size={14} {...(online ? { color: BRAND_TINT[brand] } : {})}/> : null}
                         <span>{platformName(p.platform)}</span>
                         <span className="dshc-ca-pill__state">
-                          {online ? '在线' : p.openThreadMemoryId ? '已掉线 · 已记未完话头' : '已掉线'}
+                          {online ? '在线' : !offline ? '未知' : p.openThreadMemoryId ? '已掉线 · 已记未完话头' : '已掉线'}
                         </span>
                       </span>
                     )
@@ -258,12 +280,14 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                 </div>
               ) : (
                 <span className="dshc-ca-section__sub">
-                  尚无已连上过的平台进入监控；任意平台首次登录成功后将自动纳入守护。
+                  尚无已连上过的平台进入监控。首次登录成功后将自动纳入守护。
                 </span>
               )}
             </div>
+            </>}
           </section>
 
+          {snap.recovery && <RecoveryRecords panel={snap.recovery}/>}
           {notice ? (
             <Notice kind={notice.kind} variant="inline" title="掉线提醒">
               {notice.text}
@@ -301,7 +325,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
               <div className="dshc-ca-switch-card__info">
                 <span className="dshc-ca-switch-card__title">自动重连</span>
                 <span className="dshc-ca-switch-card__desc">
-                  发现掉线时优先由 Agent 自行尝试重连（最多 2 次）；重连成功即静默恢复，不打扰你。
+                  只控制后台恢复。自动处理仅限低风险操作，登录和授权需你手动完成。关闭后仍可查看状态。
                 </span>
               </div>
               <ToggleSwitch
@@ -314,11 +338,11 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
           </section>
 
           {/* 3. 推送样式直观预览 */}
-          <section className="dshc-ca-preview" aria-label="提醒样式预览">
-            <div className="dshc-ca-preview__head">
+          <details className="dshc-ca-preview" aria-label="提醒样式预览">
+            <summary className="dshc-ca-preview__head">
               <span className="dshc-ca-preview__label">推送消息样式预览</span>
-              <span className="dshc-ca-preview__hint">标题直指掉线平台，一眼定位无需点开翻找</span>
-            </div>
+              <span className="dshc-ca-preview__hint">仅为示例，点击展开</span>
+            </summary>
             <div className="dshc-ca-preview__card">
               <div className="dshc-ca-preview__msg-title">【掉线提醒】QQ 已掉线</div>
               <div className="dshc-ca-preview__rows">
@@ -328,7 +352,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                 <span><strong>自动重连：</strong>{cfg.autoReconnectFirst ? '已自动尝试重连，未能恢复' : '未开启自动重连'}</span>
               </div>
             </div>
-          </section>
+          </details>
 
           {/* 4. 外部推送通道接入 */}
           <section className="dshc-ca-section" aria-label="外部推送通道接入">
@@ -352,7 +376,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                       <span className="dshc-ca-channel__badge-row">
                         <span className="dshc-ca-channel__tag">微信推送</span>
                         {cfg.serverChanConfigured ? (
-                          <span className="dshc-ca-channel__mask">{cfg.serverChanKeyMask ?? '已配置'}</span>
+                          <span className="dshc-ca-channel__mask">已配置</span>
                         ) : null}
                       </span>
                     </div>
@@ -418,7 +442,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                       <span className="dshc-ca-channel__badge-row">
                         <span className="dshc-ca-channel__tag">微信免费推送</span>
                         {cfg.pushPlusConfigured ? (
-                          <span className="dshc-ca-channel__mask">{cfg.pushPlusTokenMask ?? '已配置'}</span>
+                          <span className="dshc-ca-channel__mask">已配置</span>
                         ) : null}
                       </span>
                     </div>
@@ -504,7 +528,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                     className="dshc-input"
                     value={barkDraft}
                     onChange={(e) => setBarkDraft(e.currentTarget.value)}
-                    placeholder={cfg.barkConfigured ? cfg.barkUrlMask ?? '输入新地址更换' : '粘贴 Key 或 https://api.day.app/...'}
+                    placeholder={cfg.barkConfigured ? '输入新地址更换' : '粘贴 Key 或 https://api.day.app/...'}
                   />
                   <Button
                     variant="primary"
@@ -586,7 +610,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                     className="dshc-input"
                     value={webhookDraft}
                     onChange={(e) => setWebhookDraft(e.currentTarget.value)}
-                    placeholder={cfg.webhookConfigured ? cfg.webhookUrlMask ?? '输入新地址更换' : '粘贴 https:// 机器人 Webhook'}
+                    placeholder={cfg.webhookConfigured ? '输入新地址更换' : '粘贴 https:// 机器人 Webhook'}
                   />
                   <Button
                     variant="primary"
@@ -652,24 +676,26 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                     className="dshc-input"
                     value={tgTokenDraft}
                     onChange={(e) => setTgTokenDraft(e.currentTarget.value)}
-                    placeholder={cfg.telegramConfigured ? cfg.telegramTokenMask ?? 'Bot Token' : 'Bot Token'}
+                    placeholder={cfg.telegramConfigured ? '输入新令牌更换' : 'Bot Token'}
                   />
                   <input
-                    type="text"
+                    type="password"
+                    autoComplete="off"
+                    aria-label="Telegram Chat ID"
                     className="dshc-input"
                     style={{ flex: '0 1 112px' }}
                     value={tgChatDraft}
                     onChange={(e) => setTgChatDraft(e.currentTarget.value)}
-                    placeholder="Chat ID"
+                    placeholder={cfg.telegramConfigured ? '保留原 Chat ID' : 'Chat ID'}
                   />
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={(!tgTokenDraft.trim() && !cfg.telegramConfigured) || !tgChatDraft.trim() || saving}
+                    disabled={(!cfg.telegramConfigured && (!tgTokenDraft.trim() || !tgChatDraft.trim())) || saving}
                     onClick={() =>
                       void savePatch({
                         ...(tgTokenDraft.trim() ? { telegramBotToken: tgTokenDraft.trim() } : {}),
-                        telegramChatId: tgChatDraft.trim(),
+                        ...(tgChatDraft.trim() ? { telegramChatId: tgChatDraft.trim() } : {}),
                         notifyViaTelegram: true,
                       })
                     }
@@ -710,7 +736,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
             <div className="dshc-ca-section__head">
               <h3 className="dshc-ca-section__title">最近掉线与自愈记录</h3>
               <span className="dshc-ca-section__sub">
-                {snap.events.length > 0 ? `共 ${snap.events.length} 条记录` : '当前各平台运行平稳，暂无掉线事件'}
+                {snap.events.length > 0 ? `共 ${snap.events.length} 条记录` : '暂无掉线事件记录'}
               </span>
             </div>
             {snap.events.length > 0 ? (
@@ -719,7 +745,7 @@ export function ConnectionAlertsPage({ transport }: ConnectionAlertsPageProps) {
                   <li key={evt.id} className={`dshc-ca-event dshc-ca-event--${eventTone(evt.kind)}`}>
                     <span className="dshc-ca-event__dot" aria-hidden="true" />
                     <div className="dshc-ca-event__body">
-                      <span>{evt.summary}</span>
+                      <span>{Object.hasOwn(eventLabels, evt.kind) ? eventLabels[evt.kind] : '连接状态更新'}</span>
                       <span className="dshc-ca-event__time">
                         {platformName(evt.platform)} · {new Date(evt.at).toLocaleString('zh-CN', { hour12: false })}
                       </span>

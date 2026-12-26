@@ -82,6 +82,14 @@ test('成长说明区分交流和事项，用实例讲清六层记忆及跨渠�
   assert.doesNotMatch(render('sharing-history'), /六层记忆/)
 })
 
+test('连接守护解释独立实测、后台恢复边界、历史和人工登录', () => {
+  const text = render('connection-alerts').replace(/<[^>]+>/g, '')
+  for (const term of ['平台健康矩阵', '登录、接收、发送、回执和浏览', '未知', '本机时区', '模型和沙箱',
+    '操作历史', '复发次数', '历史遗留单独统计', '只控制后台恢复', '低风险操作', '手动登录', '实际发送']) {
+    assert.ok(text.includes(term), term)
+  }
+})
+
 test('成长说明区分任务执行与反馈、操作范围及两个开关', () => {
   const text = render('growth').replace(/<[^>]+>/g, '')
   for (const term of ['个人待办与承诺', '任务时区', '执行时间', '反馈时间', '反馈回执', '前置条件', '完成依据',

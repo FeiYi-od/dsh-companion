@@ -145,6 +145,10 @@ function rankCandidates(candidates:ReadonlyMap<string,string>, topics:readonly s
 }
 
 type Browser=Pick<ReturnType<typeof createAgentBrowser>,'execute'|'closeSession'>
+function restricted(result:Awaited<ReturnType<Browser['execute']>>){
+  return !result.ok && result.code==='BROWSER_HTTP_ERROR' && 'httpStatus' in result &&
+    (result.httpStatus===401||result.httpStatus===403||result.httpStatus===429)
+}
 export type PublicLeisureOutcome='ok'|'empty'|'challenge'|'network'
 export interface PublicLeisureDiagnostics {
   readonly items:PlatformBrowseItem[]
@@ -170,6 +174,7 @@ export async function readPublicLeisureWithDiag(browser:Browser,site:Site,signal
       const entryOrigin=safeOrigin(entryUrl)
       if(entryOrigin===undefined)continue
       const open=await browser.execute(id,{action:'open',url:entryUrl},signal)
+      if(restricted(open)){sawChallenge=true;break}
       if(!open.ok||!('page' in open)||!open.page){networkFailures+=1;continue}
       let page=open.page
       if(!page.links.some(link=>publicPost(site,link.url)!==undefined)){
@@ -196,6 +201,7 @@ export async function readPublicLeisureWithDiag(browser:Browser,site:Site,signal
           continue
         }
         const article=await browser.execute(id,{action:'open',url},signal)
+        if(restricted(article)){sawChallenge=true;break}
         if(!article.ok||!('page' in article)||!article.page){networkFailures+=1;break}
         let detail=article.page
         if(detail.text.trim().length<MIN_ANCHORED_BODY||!detail.text.includes(anchorOf(title))){
@@ -217,8 +223,8 @@ export async function readPublicLeisureWithDiag(browser:Browser,site:Site,signal
   }catch{ /* Incomplete and blocked pages do not count as reads. */ }
   finally{await browser.closeSession(id).catch(()=>undefined)}
   const outcome:PublicLeisureOutcome=items.length>0 ? 'ok'
-    : triedUrls.length>0&&networkFailures>=triedUrls.length ? 'network'
     : sawChallenge ? 'challenge'
+    : triedUrls.length>0&&networkFailures>=triedUrls.length ? 'network'
     : 'empty'
   return {items,attempts,outcome,triedUrls}
 }

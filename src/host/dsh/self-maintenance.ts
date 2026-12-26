@@ -396,7 +396,8 @@ export function createSelfMaintenance(options: SelfMaintenanceOptions) {
     (incident_id, fingerprint, module, code, severity, sample_message, count, first_seen_at, last_seen_at, status, diagnosis_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`)
   const bumpIncident = db.prepare(`UPDATE companion_maintenance_incidents
-    SET count = ?, last_seen_at = ?, severity = ? WHERE incident_id = ?`)
+    SET count = ?, last_seen_at = ?, severity = ?,
+        status = CASE WHEN status='resolved' THEN 'open' ELSE status END WHERE incident_id = ?`)
   const updateStatus = db.prepare('UPDATE companion_maintenance_incidents SET status = ? WHERE incident_id = ?')
   const updateDiagnosis = db.prepare(`UPDATE companion_maintenance_incidents
     SET diagnosis_json = ?, status = CASE WHEN status IN ('resolved', 'ignored') THEN status ELSE 'diagnosed' END

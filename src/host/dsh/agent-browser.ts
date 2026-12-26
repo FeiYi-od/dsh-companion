@@ -349,7 +349,9 @@ export function createAgentBrowser(options: Options = {}) {
         let response: Response | null = null
         if (target !== undefined) response = await state.page.goto(target, { waitUntil: 'domcontentloaded', timeout: 14_000 })
         if (args.action === 'back') response = await state.page.goBack({ waitUntil: 'domcontentloaded', timeout: 14_000 })
-        if (response !== null && response.status() >= 400) return failure('BROWSER_HTTP_ERROR', '网页返回 HTTP ' + response.status())
+        if (response !== null && response.status() >= 400) {
+          return {...failure('BROWSER_HTTP_ERROR', '网页返回 HTTP ' + response.status()), httpStatus:response.status()}
+        }
         signal.throwIfAborted()
         const page = await capture(state)
         return { ok: true as const, page }

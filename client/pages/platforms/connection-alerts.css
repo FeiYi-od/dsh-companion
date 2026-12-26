@@ -3,9 +3,12 @@
  * ========================================================================== */
 
 .dshc-ca-page {
+  container: connection-alerts / inline-size;
   display: flex;
   flex-direction: column;
   gap: 18px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 
 /* 顶部英雄总览卡 */
@@ -323,6 +326,7 @@
 }
 
 .dshc-ca-preview__head {
+  cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -642,6 +646,157 @@
   font-size: 11px;
   color: var(--dshc-fg-3);
   font-variant-numeric: tabular-nums;
+}
+
+/* 最新实测状态和故障记录共用页面的玻璃层，表格内只分行。 */
+.dshc-root .dshc-ca-page :is(.dshc-ca-health, .dshc-ca-dependencies, .dshc-ca-recovery) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--dshc-s-5);
+  color: var(--dshc-fg-1);
+  line-height: 1.5;
+  font-size: var(--dshc-fs-13);
+  font-variant-numeric: tabular-nums;
+}
+.dshc-root .dshc-ca-page :is(.dshc-ca-section__head > span, time, dt, .dshc-ca-impact, .dshc-ca-feature) {
+  color: var(--dshc-fg-2);
+}
+.dshc-root .dshc-ca-health table {
+  color: var(--dshc-fg-1);
+  font: inherit;
+  border-spacing: 0;
+  table-layout: fixed;
+  inline-size: 100%;
+  text-align: left;
+}
+.dshc-root .dshc-ca-health :is(td, th) {
+  padding: var(--dshc-s-4);
+  border-bottom: 1px solid var(--dshc-bd-hairline);
+  text-align: start;
+  vertical-align: middle;
+}
+.dshc-root .dshc-ca-health tbody th { color: var(--dshc-fg-1); }
+.dshc-root .dshc-ca-health thead th { font-weight: 500; color: var(--dshc-fg-2); }
+.dshc-root .dshc-ca-health tbody tr:last-child > * { border: 0; }
+.dshc-root .dshc-ca-health tbody tr:hover { background: var(--dshc-bg-hover); }
+.dshc-root .dshc-ca-feature { display: none; }
+.dshc-root .dshc-ca-signal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dshc-s-1) var(--dshc-s-4);
+  color: var(--dshc-fg-2);
+}
+.dshc-root .dshc-ca-signal > span { display: inline-flex; gap: var(--dshc-s-3); align-items: center; }
+.dshc-root .dshc-ca-signal > span::before {
+  content: '';
+  inline-size: .5rem;
+  block-size: .5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+.dshc-root .dshc-ca-signal time { font-size: var(--dshc-fs-12); }
+.dshc-root .dshc-ca-signal[data-state="unknown"] > span::before {
+  border: 1px solid currentColor;
+  background: transparent;
+}
+.dshc-root .dshc-ca-signal[data-state="ok"] { color: var(--dshc-badge-ok-fg); }
+.dshc-root .dshc-ca-signal[data-state="pending"] { color: var(--dshc-fg-link); }
+.dshc-root .dshc-ca-signal[data-state="failed"] { color: var(--dshc-badge-warn-fg); }
+.dshc-root .dshc-ca-page .dshc-ca-dependencies,
+.dshc-root .dshc-ca-faults {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--dshc-s-5);
+  align-items: start;
+}
+.dshc-root .dshc-ca-dependencies > div,
+.dshc-root .dshc-ca-fault {
+  padding: var(--dshc-s-5);
+  border-radius: var(--dshc-r-lg);
+  background: var(--lg-opaque-fill, var(--lg-surface-2));
+  border: 1px solid var(--lg-border);
+}
+.dshc-root .dshc-ca-dependencies > div,
+.dshc-root .dshc-ca-recovery :is(header, li, .dshc-ca-impact) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--dshc-s-3) var(--dshc-s-5);
+}
+.dshc-root .dshc-ca-recovery {
+  padding: clamp(.8rem, 2cqi, 1.4rem);
+  border-radius: var(--dshc-r-lg);
+}
+.dshc-root .dshc-ca-faults > article:only-child { grid-column: 1/-1; }
+.dshc-root .dshc-ca-fault { display: grid; gap: var(--dshc-s-4); }
+.dshc-root .dshc-ca-recovery :is(h4, p, dl, dd, ol, ul), .dshc-root .dshc-ca-health p { margin: 0; }
+.dshc-root .dshc-ca-recovery h4 { font-size: var(--dshc-fs-14); }
+.dshc-root .dshc-ca-recovery .dshc-ca-impact { justify-content: flex-start; }
+.dshc-root .dshc-ca-phase {
+  border-radius: var(--dshc-r-pill);
+  padding: var(--dshc-s-1) var(--dshc-s-4);
+  color: var(--dshc-fg-link);
+  background: var(--dshc-bg-selected);
+}
+.dshc-root .dshc-ca-phase:is([data-phase="failed"], [data-phase="paused"]) {
+  color: var(--dshc-badge-warn-fg);
+  background: var(--dshc-badge-warn-bg);
+}
+.dshc-root .dshc-ca-phase[data-phase="recovered"] {
+  color: var(--dshc-badge-ok-fg);
+  background: var(--dshc-badge-ok-bg);
+}
+.dshc-root .dshc-ca-fault dl > div {
+  display: grid;
+  grid-template-columns: 4.25em 1fr;
+  gap: var(--dshc-s-4);
+  padding-block: var(--dshc-s-1);
+}
+.dshc-root .dshc-ca-recovery :is(details, .dshc-ca-legacy) {
+  padding-block-start: var(--dshc-s-4);
+  border-block-start: 1px solid var(--dshc-bd-hairline);
+}
+.dshc-root .dshc-ca-recovery summary {
+  cursor: pointer;
+  padding-block: var(--dshc-s-2);
+  color: var(--dshc-fg-link);
+  font-weight: 550;
+}
+.dshc-root .dshc-ca-recovery details[open] > summary { margin-bottom: var(--dshc-s-4); }
+.dshc-root .dshc-ca-recovery :is(ol, ul) { padding: 0; }
+.dshc-root .dshc-ca-recovery li { padding-block: var(--dshc-s-2); }
+
+@container connection-alerts (max-width: 46rem) {
+  .dshc-root .dshc-ca-page :is(.dshc-ca-switches, .dshc-ca-channels, .dshc-ca-faults, .dshc-ca-preview__rows) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dshc-root .dshc-ca-hero { padding: var(--dshc-s-5); gap: var(--dshc-s-5); }
+  .dshc-root .dshc-ca-hero__head { gap: var(--dshc-s-4); }
+  .dshc-root .dshc-ca-health :is(table, tbody, td, th) { display: block; }
+  .dshc-root .dshc-ca-health thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dshc-root .dshc-ca-health tbody tr {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--dshc-s-4);
+    padding-block: var(--dshc-s-4);
+    border-top: 1px solid var(--dshc-bd-hairline);
+  }
+  .dshc-root .dshc-ca-health tbody :is(th, td) { padding: 0; border: 0; }
+  .dshc-root .dshc-ca-health tbody th { grid-column: 1/-1; }
+  .dshc-root .dshc-ca-feature { display: block; margin-bottom: var(--dshc-s-1); }
+}
+@container connection-alerts (max-width: 32rem) {
+  .dshc-root .dshc-ca-health tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .dshc-root .dshc-ca-page .dshc-ca-dependencies { grid-template-columns: minmax(0, 1fr); }
+  .dshc-root .dshc-ca-page .dshc-ca-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 @media (max-width: 900px) {

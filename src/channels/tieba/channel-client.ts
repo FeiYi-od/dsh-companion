@@ -82,13 +82,21 @@ export function createTiebaClient(input: {
       }
     } finally {
       if (!signal.aborted) {
-        timer = setTimeout(() => { void poll(signal) }, delay)
+        timer = setTimeout(() => { timer = undefined; void poll(signal) }, delay)
         timer.unref()
       }
     }
   }
   return {
     status: () => state,
+    // Do not interrupt a draining batch or duplicate a consume-on-read stream.
+    resumePolling() {
+      if (!controller || timer === undefined) return false
+      clearTimeout(timer)
+      timer = undefined
+      void poll(controller.signal)
+      return true
+    },
     start() {
       if (controller) return
       controller = new AbortController()
@@ -98,6 +106,7 @@ export function createTiebaClient(input: {
       controller?.abort()
       controller = undefined
       clearTimeout(timer)
+      timer = undefined
       state = { loggedIn: false, channelOnline: false }
     },
     async send({ conversation, text }: { conversation: string; text: string }) {

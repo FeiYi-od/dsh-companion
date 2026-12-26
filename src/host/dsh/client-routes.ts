@@ -952,6 +952,7 @@ export interface PanelApi {
     status(): Promise<{ readonly items: readonly unknown[] }>
     requestQrcode(input: { readonly platform: unknown }): Promise<unknown>
     qrcodeStatus(input: { readonly ticket: unknown }): Promise<unknown>
+    loggedOut?(platform:string):void
     alerts?(): unknown
     saveAlerts?(patch: unknown): unknown
     testAlerts?(input: unknown): Promise<unknown>
@@ -2233,32 +2234,38 @@ async function dispatchPanelRequest(
        * 不是 NAS —— 所以不能直连通道插件的 6721，必须由服务端转发。
        */
       const result = await proxyToChannel(request)
+      if(result.ok&&(request.body as {path?:string})?.path==='/logout')deps.api.platforms?.loggedOut?.('bilibili')
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 
     case PANEL_ROUTES.zhihuProxy: {
       const result = await proxyToZhihuChannel(request)
+      if(result.ok&&(request.body as {path?:string})?.path==='/logout')deps.api.platforms?.loggedOut?.('zhihu')
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 
     case PANEL_ROUTES.wechatProxy: {
       const result = await proxyToWechatChannel(request)
+      if(result.ok&&(request.body as {path?:string})?.path==='/logout')deps.api.platforms?.loggedOut?.('wechat')
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 
     case PANEL_ROUTES.douyinProxy: {
       const result = await proxyToDouyin(request)
+      if(result.ok&&(request.body as {path?:string})?.path==='/logout')deps.api.platforms?.loggedOut?.('douyin')
       if(result.ok&&(request.body as {path?:string})?.path==='/logout')await deps.api.douyinWebLogout?.()
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } },
         headers: { 'cache-control': 'no-store' } }
     }
     case PANEL_ROUTES.tiebaProxy: {
       const result = await proxyToTieba(request)
+      if(result.ok&&(request.body as {path?:string})?.path==='/logout')deps.api.platforms?.loggedOut?.('tieba')
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } },
         headers: { 'cache-control': 'no-store' } }
     }
     case PANEL_ROUTES.xiaoheiheProxy: {
       const result = await proxyToXiaoheiheChannel(request)
+      if(result.ok&&(request.body as {path?:string})?.path==='/logout')deps.api.platforms?.loggedOut?.('xiaoheihe')
       return { status: result.status, body: { data: result.ok ? result.data : { ok: false, reason: result.reason } }, headers: { 'cache-control': 'no-store' } }
     }
 

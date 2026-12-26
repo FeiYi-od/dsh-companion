@@ -74,6 +74,7 @@ export interface ChannelClientDeps {
 
 export interface ChannelClient {
   start(): void
+  resumePolling?(): boolean
   stop(): void
   /** 本端视角的健康状况（面板用）。 */
   status(): {
@@ -332,6 +333,14 @@ export function createChannelClient(deps: ChannelClientDeps): ChannelClient {
   }
 
   return {
+    // Only replace a pending backoff. Preserve cursor, dedupe set and media session.
+    resumePolling() {
+      if (!running || stopped || inFlight || timer === undefined) return false
+      clearTimer(timer)
+      timer = undefined
+      void loop(++generation)
+      return true
+    },
     start() {
       if (running) return
       running = true

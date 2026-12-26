@@ -1,0 +1,9 @@
+export type FaultKind='network'|'offline'|'auth'|'limited'|'service'|'model'|'sandbox'|'unknown'
+export type RecoveryAction='retry'|'reconnect'|'restart'|'notify'|'fallback'|'retest'|'manual'|'observe'
+export type IncidentPhase='observed'|'retrying'|'waiting'|'paused'|'recovered'|'failed'
+export type Feature='login'|'receive'|'send'|'receipt'|'browse'|'model'|'sandbox'
+export type ServiceName='qq'|'wechat'|'bilibili'|'zhihu'|'douyin'|'xiaoheihe'|'tieba'|'model'|'sandbox'
+export type HealthEvent={service:ServiceName;feature:Feature;kind:FaultKind;action:RecoveryAction;phase:IncidentPhase;at:number;nextAt?:number}
+export type Incident=HealthEvent & {firstAt:number;attempts:number;recurrences:number;history:HealthEvent[]}
+export type HealthSignal={service:ServiceName;feature:Feature;at:number;state:'ok'|'failed'|'unknown'|'pending'}
+export type HealthPanel={incidents:Incident[];signals:HealthSignal[];open:number;resolved:number;legacyOpen:number;legacy?:{module:string;code:string;count:number;at:number}[]}

@@ -111,6 +111,7 @@ export interface InboundStatus {
 
 export interface InboundSource {
   start(): void;
+  resumePolling?(): boolean;
   stop(): void;
   status(): InboundStatus;
 }
@@ -704,12 +705,14 @@ export function createInboundSource(options: InboundSourceOptions): InboundSourc
     socket = ws;
 
     ws.addEventListener('open', () => {
+      if (stopped || socket !== ws) return;
       connected = true;
       backoffMs = initialMs; // 成功即重置退避
       reconnectAttempts = 0;
     });
 
     ws.addEventListener('message', (event) => {
+      if (stopped || socket !== ws) return;
       if (typeof event.data !== 'string') {
         droppedFrames += 1;
         fault('parse', '收到二进制帧（OneBot v11 只用文本帧）');
@@ -720,19 +723,29 @@ export function createInboundSource(options: InboundSourceOptions): InboundSourc
 
     // ★ 规则 4：连接层失败要报出来，且不吞
     ws.addEventListener('error', () => {
+      if (stopped || socket !== ws) return;
       fault('connect', `WS 错误（${url.host}）：连接中断或握手失败`);
     });
 
     ws.addEventListener('close', () => {
+      if (stopped || socket !== ws) return;
+      socket = undefined;
       connected = false;
-      if (stopped) return;
       fault('connect', `连接已关闭，将在 ${Math.min(maxMs, backoffMs)}ms 后重连`);
       scheduleReconnect();
     });
   };
 
   return {
+    resumePolling() {
+      if (stopped || connected || socket !== undefined || timer === undefined) return false;
+      clearTimeout(timer);
+      timer = undefined;
+      connect();
+      return true;
+    },
     start() {
+      if (socket !== undefined || timer !== undefined) return;
       stopped = false;
       connect();
     },

@@ -13,6 +13,21 @@ type FakeLink={url:string;text:string;ref:string}
 type FakePage={url:string;text:string;links:FakeLink[]}
 type FakeRoute=FakePage|{fail:true}
 
+test('公开入口明确拒绝或限流时立即结束并冷却，不计空页或网络中断',async()=>{
+  for(const httpStatus of [401,403,429]){
+    let closed=0
+    const browser={
+      execute:async()=>({ok:false as const,code:'BROWSER_HTTP_ERROR',httpStatus,message:'denied'}),
+      closeSession:async()=>{closed++},
+    }
+    const diag=await readPublicLeisureWithDiag(browser as never,'tieba',new AbortController().signal,[],new Set())
+    assert.equal(diag.outcome,'challenge')
+    assert.equal(diag.attempts,1)
+    assert.equal(diag.items.length,0)
+    assert.equal(closed,1)
+  }
+})
+
 /** 假浏览器：按入口地址回放预置页面，记录打开顺序与会话关闭次数。 */
 function fakeBrowser(routes:Record<string,FakeRoute>,log:string[]){
   let current:FakePage|undefined

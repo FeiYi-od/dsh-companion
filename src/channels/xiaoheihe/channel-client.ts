@@ -49,6 +49,7 @@ export interface XiaoheiheChannelClientDeps {
 
 export interface XiaoheiheChannelClient {
   start(): void
+  resumePolling?(): boolean
   stop(): void
   status(): {
     readonly running: boolean
@@ -251,6 +252,14 @@ export function createXiaoheiheChannelClient(deps: XiaoheiheChannelClientDeps): 
   }
 
   return {
+    // Only replace a pending backoff. Preserve cursor, dedupe set and media session.
+    resumePolling() {
+      if (!running || stopped || inFlight || timer === undefined) return false
+      clearTimer(timer)
+      timer = undefined
+      void loop(++generation)
+      return true
+    },
     start() {
       if (running) return
       running = true
