@@ -38,11 +38,13 @@ export function createScheduledBrowseRuns<Item extends { readonly title: string;
       exhausted?:()=>Promise<void> }) {
       if (closing.signal.aborted) return
       const key = [input.identity, input.dateKey, input.blockId] as const
-      const holdUntil = input.nowMs + (kind==='douyin'?3*60*60_000+30_000:120_000)
+      // Discovery (60 s) + two detail pages (45 s each) and their vision
+      // budgets (32 s each). A crash must not hold a skim for three hours.
+      const holdUntil = input.nowMs + (kind==='douyin'?240_000:120_000)
       const atIso = new Date(input.nowMs).toISOString()
       const row = claim.get(...key, holdUntil, atIso, input.nowMs)
       if (typeof row?.attempts !== 'number') return
-      const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(kind==='douyin'?3*60*60_000:45_000)])
+      const signal = AbortSignal.any([closing.signal, AbortSignal.timeout(kind==='douyin'?225_000:45_000)])
       const seen = new Set<string>()
       const start = new Date(input.nowMs - 7 * 86400_000).toISOString().slice(0,10)
       for (const prior of recent.all(input.identity, start, input.dateKey)) {

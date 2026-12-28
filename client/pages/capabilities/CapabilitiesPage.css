@@ -172,8 +172,42 @@
   padding: 3px 10px;
 }
 
+.dshc-share-monitor__diagnostics {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--dshc-bd-hairline);
+  font-size: var(--lg-meta-size);
+  line-height: var(--lg-meta-leading);
+  font-variant-numeric: tabular-nums;
+  color: var(--dshc-fg-1);
+}
+
+.dshc-share-monitor__diagnostics > div {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  gap: 4px 16px;
+}
+
+.dshc-share-monitor__diagnostics dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.dshc-share-monitor__diagnostics :is(dt, time) { color: var(--dshc-fg-2); }
+.dshc-share-monitor__diagnostics strong { color: var(--dshc-fg-link); }
+
 @container share-monitor (max-width: 36rem) {
   .dshc-share-monitor__summary { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container share-monitor (max-width: 26rem) {
+  .dshc-share-monitor__diagnostics > div { grid-template-columns: minmax(0, 1fr); }
 }
 
 .dshc-language {

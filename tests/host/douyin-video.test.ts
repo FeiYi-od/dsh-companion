@@ -77,3 +77,16 @@ test('仅有效视频模型结果标记抽帧分析，不将标题、取消或�
   assert.match(result!.modeLabel, /单条视频抽帧分析 · 3 帧/u)
   assert.equal(calls, 2)
 })
+
+test('日程浏览只做短速记，明确要求看视频仍使用完整提示', async () => {
+  const frames = validateSamples(url, samples)!
+  const seen: boolean[] = []
+  const reader = createVideoUnderstanding({ describeImage: async ({prompt, preview}) => {
+    seen.push(Boolean(preview) && prompt.includes('中文速记') && !prompt.includes('120–400'))
+    return 'UNREADABLE'
+  } })
+  const signal = new AbortController().signal
+  assert.equal(await reader.understandDouyinFrames(frames,signal,undefined,true),undefined)
+  assert.equal(await reader.understandDouyinFrames(frames,signal),undefined)
+  assert.deepEqual(seen,[true,false])
+})

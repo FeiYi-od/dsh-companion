@@ -92,7 +92,9 @@ test('proactive tick requires owner evidence before delivering a same-day news d
       await runs.run({ identity, dateKey, blockId: 'test-news', nowMs: clock - 60_000, topics: [] })
       const input = db.prepare("insert into companion_owner_continuity(identity,channel,role,text,at_ms) values (?,'qq',?,?,?)")
       input.run(identity, '你', '我喜欢深海热液口', clock - 3600000)
-      assert.deepEqual(runtime.proactiveTick({ dryRun: true }).deliveries, [])
+      // A scheduled meal greeting needs no interest evidence. A news item still does.
+      const preview = runtime.proactiveTick({ dryRun: true }).deliveries
+      assert.ok(preview.every(row => row.dedupeKey.startsWith('share:greeting:meal:') && !row.discoveryText))
       input.run(identity, '主人', '我喜欢深海热液口', clock - 3600000)
     } finally {
       db.close()

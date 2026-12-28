@@ -19,7 +19,7 @@ export interface ShareFrequency {
 /** @deprecated 旧版频率默认值，保留导出供迁移。 */
 export const DEFAULT_SHARE_FREQUENCY: ShareFrequency = { dailyLimit: 2, intervalHours: 4 }
 
-/** 只读试算。当天的分享数和待选数仅用于观察。 */
+/** 只读试算。分享记录、意愿和候选统计仅用于观察。 */
 export interface SharePreview {
   readonly day: string
   readonly used: number
@@ -29,6 +29,16 @@ export interface SharePreview {
   readonly reason: string
   readonly interests: string[]
   readonly pending: number
+  /** 上次主动联系的时间，Unix 毫秒。 */
+  readonly lastSentAt?: number
+  /** 本轮去重后的候选总数，独立于暂存条数和分类计数。 */
+  readonly candidates?: number
+  /** 按中文类别汇总的候选数。 */
+  readonly breakdown?: Readonly<Record<string, number>>
+  /** 按中文原因汇总的拦截次数。 */
+  readonly blocks?: Readonly<Record<string, number>>
+  /** 最近一次决策的时间（Unix 毫秒）与原因，和当前试算分开记录。 */
+  readonly lastDecision?: { readonly at: number; readonly reason: string }
 }
 
 /** Persisted preference and current host support. */

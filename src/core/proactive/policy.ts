@@ -49,7 +49,9 @@ export interface ProactiveShareMeta {
 }
 
 /** 候选分享。 */
+export type InitiativePurpose = 'company' | 'greeting' | 'life' | 'interest' | 'followup'
 export interface ProactiveCandidate {
+  readonly purpose?: InitiativePurpose
   /** 投递意图键：同一受众 + 同一批素材 → 同键（去重用）。 */
   readonly intentKey: string
   readonly contactId?: string

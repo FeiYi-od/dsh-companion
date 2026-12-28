@@ -2,16 +2,18 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { OutboxRecord } from '../../channels/onebot11/outbox-store.ts'
 import type { ShareFrequency } from '../../contracts/providers/panel-capabilities.ts'
 import { safeForPrivateContext } from '../../core/memory/pipeline.ts'
-import { declinesShare, digest, duplicateShare, groundedShare, ownerTopics, sharePrint, shareTitle, type OwnerEvidence, type SharePrint } from '../../core/proactive/owner-topics.ts'
+import { declinesShare, digest, duplicateShare, ownerTopics, sharePrint, shareTitle, type OwnerEvidence, type SharePrint } from '../../core/proactive/owner-topics.ts'
+import { groundedInitiative } from './proactive-share-composer.ts'
 import { adaptiveSharingDesire, DEFAULT_POLICY, scoreProactiveCandidate, type ProactiveCandidate, type ShareFeedback, type SharePersona } from '../../core/proactive/policy.ts'
 import type { QueueSnapshot } from '../../core/proactive/queue.ts'
 import { extractSharedLinks } from './shared-link-inbox.ts'
 import { discoveryLinkId, publicVideoLink } from './discovery-share.ts'
+import { purposeOf } from '../../core/proactive/initiative.ts'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 type Target = Pick<ProactiveCandidate, 'platform' | 'conversationId'>
-type TopicMatch = { kind: 'continue' | 'revisit' | 'blocked' | 'new'; key?: string }
+type TopicMatch = { kind: 'continue' | 'revisit' | 'blocked' | 'new'; key?: string; reason?: string; explicit?: boolean }
 type Options = {
   now(): number
   day(ms: number): string
@@ -194,14 +196,22 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
       match ??= signals(at, id, since)
       const related = match(candidate)
       if (related.veto) return { reason: related.reason }
-      const topic = opt.match?.(title, at) ?? { kind: 'new' }
-      if (!related.rank && !chat && topic.kind === 'new') return { reason: related.reason }
-      const print = sharePrint(candidate.dedupeKey, title, related.hits, body, candidate.shareMeta?.publicLink)
+      const relation = opt.match?.(title, at) ?? { kind: 'new' }
+      const purpose = purposeOf(candidate,relation.kind)
+      const social = purpose === 'company' || purpose === 'greeting'
+      // A recurring greeting is a new opportunity, not a sequel to yesterday's
+      // message. Keep explicit preferences, quiet periods and actual body dedup.
+      const topic:TopicMatch = social && !relation.explicit ? {kind:'new'} : relation
+      if (purpose === 'interest' && !related.rank && !chat && topic.kind === 'new') return { reason: related.reason }
+      const print = sharePrint(candidate.dedupeKey, social ? '' : title, related.hits, body, candidate.shareMeta?.publicLink)
       if (fingerprints.some(row => duplicateShare(print, row.print))) return { reason: '近期已分享相同素材或相似内容' }
-      if (topic.kind === 'blocked') return { reason: '主人已拒绝或搁置这个话题' }
+      if (topic.kind === 'blocked') return { reason: topic.reason || '上次的话题暂时没有新进展' }
 
       const continuing = topic.kind === 'continue'
-      const value = candidate.shareValue ?? candidate.importance
+      // News specificity (keywords, length, numbers) says nothing about
+      // whether a short hello is welcome or an actual life event matters.
+      const value = social ? (purpose==='greeting' ? 0.76 : 0.70) :
+        purpose==='life' ? Math.max(candidate.importance,candidate.shareValue??0) : candidate.shareValue ?? candidate.importance
       if (!Number.isFinite(value) || value < 0.55 || !Number.isFinite(candidate.relevance))
         return { reason: '内容不够具体，暂不分享' }
       const sharingDesire = chat ? 1 : continuing ? Math.max(0.65, desire / 100) : desire / 100
@@ -216,11 +226,14 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
       if (!chat && !body) drafts.set(candidate, { revision, ...topic })
       const rank = continuing ? 5 : topic.kind === 'revisit' ? Math.max(related.rank, 3) : related.rank
       return {
-        reason: continuing ? '顺着主人正在聊的话题' : topic.kind === 'revisit' ? '之前聊过的话题有了新内容' : related.reason,
+        reason: purpose==='greeting' ? '日程里适合打招呼的时刻' : purpose==='company' ? '有阵子没聊，想陪你说说话' :
+          purpose==='life' ? '有件亲历的事想跟你说' :
+          continuing ? '顺着主人正在聊的话题' : topic.kind === 'revisit' ? '之前聊过的话题有了新内容' : related.reason,
         match: { ...topic, print: { ...print, turn }, score: rank + scored.score - cost },
       }
     }
-    return { day, used, desire, reason, check }
+    const lastOutbound = history.find(row => row.kind === 'send' || row.kind === 'legacy')?.at_ms
+    return { day, used, desire, reason, check, lastOutbound: Number(lastOutbound??0) }
   }
 
   return {
@@ -236,7 +249,7 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
     unlink() { db.prepare('UPDATE companion_share_transition SET cutoff=? WHERE id=1').run(opt.now()) },
     // Never hold a transaction across network or model awaits. An interrupted attempt remains charged.
     reserve(candidate: ProactiveCandidate, body: string, expectedIdentity: string) {
-      if (!groundedShare(body, candidate.discoveryText ?? candidate.materialText ?? '')) return false
+      if (!groundedInitiative(body, candidate.discoveryText ?? candidate.materialText ?? '', purposeOf(candidate,'new'))) return false
       return atomic(() => {
         const at = opt.now()
         if (expectedIdentity !== identity()) return false

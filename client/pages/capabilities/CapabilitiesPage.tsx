@@ -30,6 +30,57 @@ const STATUS_LABEL: Readonly<Record<RuntimeCheck['status'], string>> = {
   unavailable: '不可用',
 }
 
+const localTime = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+
+function shareTime(at?: number) {
+  if (typeof at !== 'number' || at <= 0) return null
+  const date = new Date(at)
+  if (!Number.isFinite(date.getTime())) return null
+  return <time dateTime={date.toISOString()} title="本机时间">{localTime.format(date)}</time>
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function countItems(counts: Readonly<Record<string, number>> | undefined, minCount: 0 | 1) {
+  if (!counts || typeof counts !== 'object' || Array.isArray(counts)) return undefined
+  const entries = Object.entries(counts)
+  const visible = entries.filter(([label, count]) => label.trim() && isCount(count) && count >= minCount)
+  // 仅空表或有效的全零统计能表示暂无拦截记录。
+  if (!visible.length && entries.some(([, count]) => count !== 0)) return undefined
+  return visible.map(([label, count]) => <span key={label}>{label} <b>{count}</b></span>)
+}
+
+function ShareDiagnostics({ preview }: { readonly preview: SharePreview }) {
+  // 分类可能重叠。只展示宿主给出的去重总数，不从分类或暂存数推算。
+  const { candidates, lastDecision } = preview
+  const categories = countItems(preview.breakdown, 0) ?? []
+  const blocks = countItems(preview.blocks, 1)
+  const reason = typeof lastDecision?.reason === 'string' ? lastDecision.reason.trim() : ''
+  const hasCandidates = isCount(candidates) || categories.length > 0
+  if (!hasCandidates && !blocks && !reason) return null
+  return <dl className="dshc-share-monitor__diagnostics">
+    {hasCandidates && <div>
+      <dt>本轮候选</dt>
+      <dd>
+        {isCount(candidates) && <strong>{candidates} 条（去重后）</strong>}
+        {categories}
+      </dd>
+    </div>}
+    {blocks && <div>
+      <dt>拦截原因</dt>
+      <dd>{blocks.length ? blocks : '暂无拦截记录'}</dd>
+    </div>}
+    {reason && <div>
+      <dt>最近一次决策</dt>
+      <dd>{shareTime(lastDecision?.at)}<span>{reason}</span></dd>
+    </div>}
+  </dl>
+}
+
 function ShareMonitor({ preview, enabled }: { preview?: SharePreview; enabled: boolean }) {
   // 旧版快照没有意愿值，不能把缺失的指标当成 0。
   if (!preview || !Number.isFinite(preview.desire) || !Array.isArray(preview.interests)) {
@@ -37,6 +88,7 @@ function ShareMonitor({ preview, enabled }: { preview?: SharePreview; enabled: b
   }
   const desire = Math.round(Math.min(100, Math.max(0, preview.desire)))
   const topics = [...new Set(preview.interests.filter(topic => typeof topic === 'string' && topic.trim()))]
+  const lastSent = shareTime(preview.lastSentAt)
   return <div className="dshc-share-monitor__summary">
     <div className="dshc-share-monitor__desire">
       <div className="dshc-quick__doctor-header">
@@ -46,18 +98,23 @@ function ShareMonitor({ preview, enabled }: { preview?: SharePreview; enabled: b
       <div role="meter" aria-label="分享意愿" aria-valuenow={desire} aria-valuemin={0} aria-valuemax={100}>
         <span style={{ width: desire + '%' }} />
       </div>
-      <small>{preview.day} · 已分享 {preview.used} 次 · 暂存 {preview.pending} 条</small>
+      <small>{preview.day}
+        {isCount(preview.used) && <> · 当日已分享 {preview.used} 次</>}
+        {isCount(preview.pending) && <> · 暂存 {preview.pending} 条</>}
+      </small>
+      {lastSent && <small>上次主动联系 {lastSent}</small>}
     </div>
     <div className="dshc-share-monitor__context">
       <div className="dshc-quick__actions">
         <strong>{enabled ? preview.state : '主动消息已关闭'}</strong>
-        <p>{preview.reason || '暂无变化原因'}</p>
+        {enabled && <p>{preview.reason || '暂无变化原因'}</p>}
       </div>
       <div className="dshc-quick__actions">
         <small>近期常聊</small>
         {topics.length ? topics.map(topic => <span key={topic}>{topic}</span>) : <small>暂无话题</small>}
       </div>
     </div>
+    <ShareDiagnostics preview={preview} />
   </div>
 }
 
@@ -165,7 +222,7 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
             {sharing.available && <ShareMonitor preview={sharing.preview} enabled={sharing.enabled} />}
             <div className="dshc-quick__doctor-header">
               <small id="dshc-share-note">{!sharing.available ? '当前部署尚未接入主动消息。'
-                : sharing.enabled ? '她会根据话题和回应选择时机，次数仅供参考。'
+                : sharing.enabled ? '她会根据话题和回应选择时机，有候选也可能暂不发送。'
                   : '她仍会浏览、学习和正常回复，不会主动发起新对话。'}</small>
               <div className="dshc-quick__actions">
                 <Button size="sm" variant="ghost" onClick={() => onNavigate('sharing-history')}>分享记录</Button>

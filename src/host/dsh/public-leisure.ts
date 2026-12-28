@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import type { createAgentBrowser } from './agent-browser.ts'
+import { douyinBrowseTarget } from './douyin-video.ts'
 import type { PlatformBrowseItem } from './platform-browse.ts'
 
 export type Site = 'zhihu'|'tieba'|'xiaoheihe'|'douyin'
@@ -23,6 +24,7 @@ const MIN_ANCHORED_BODY = 100
 const MIN_FALLBACK_BODY = 80
 const TIEBA_BARS: readonly string[] = ['游戏', '生活']
 const TIEBA_HOT = 'https://tieba.baidu.com/hottopic/browse/topicList'
+const DOUYIN_HOT = 'https://www.douyin.com/hot'
 
 const CHALLENGE = /访问受限|安全验证|请完成验证|登录后查看全文|人机验证|操作过于频繁|访问异常/u
 const challenge = (text: string) => CHALLENGE.test(text)
@@ -41,12 +43,12 @@ export function publicPost(site:Site, value:string):string|undefined {
     if(url.protocol!=='https:'||url.port||url.username||url.password)return
     const host=url.hostname
     const path=url.pathname
+    if(site==='douyin')return host==='www.douyin.com'||host==='so.douyin.com'?douyinBrowseTarget(value):undefined
     const valid=site==='zhihu' ? (host==='daily.zhihu.com' && /^\/story\/\d+$/u.test(path)) ||
       (host==='www.zhihu.com' && /^\/question\/\d+(?:\/answer\/\d+)?\/?$/u.test(path)) ||
       (host==='zhuanlan.zhihu.com' && /^\/p\/\d+\/?$/u.test(path)) :
       site==='xiaoheihe' ? /^(?:www\.)?xiaoheihe\.cn$/u.test(host)&&/^(?:\/app)?\/bbs\/link\/\d+\/?$/u.test(path) :
-      site==='tieba' ? host==='tieba.baidu.com' && /^\/p\/\d+\/?$/u.test(path) :
-      host==='www.douyin.com' && /^\/video\/\d{6,24}\/?$/u.test(path)
+      host==='tieba.baidu.com' && /^\/p\/\d+\/?$/u.test(path)
     if(valid)return url.origin+path
   }catch{ /* Ignore malformed links. */ }
 }
@@ -77,7 +79,7 @@ export function publicEntryPool(site:Site, topics:readonly string[]):readonly st
   }else if(site==='zhihu'){
     pool.push('https://daily.zhihu.com/','https://www.zhihu.com/billboard','https://www.zhihu.com/explore')
   }else{
-    pool.push('https://www.douyin.com/discover','https://www.douyin.com/hot','https://www.douyin.com/jingxuan')
+    pool.push(DOUYIN_HOT,'https://www.douyin.com/discover','https://www.douyin.com/jingxuan')
   }
   return [...new Set(pool)].slice(0,MAX_ENTRIES)
 }
@@ -136,7 +138,7 @@ function rankCandidates(candidates:ReadonlyMap<string,string>, topics:readonly s
   const titles=new Set<string>()
   for(const entry of ranked){
     const key=entry.title.replace(/[\s\p{P}\p{S}]+/gu,'').toLowerCase()
-    if(titles.has(key))continue
+    if(key && titles.has(key))continue
     titles.add(key)
     picks.push([entry.url,entry.title])
     if(picks.length>=2)break
@@ -147,7 +149,13 @@ function rankCandidates(candidates:ReadonlyMap<string,string>, topics:readonly s
 type Browser=Pick<ReturnType<typeof createAgentBrowser>,'execute'|'closeSession'>
 function restricted(result:Awaited<ReturnType<Browser['execute']>>){
   return !result.ok && result.code==='BROWSER_HTTP_ERROR' && 'httpStatus' in result &&
-    (result.httpStatus===401||result.httpStatus===403||result.httpStatus===429)
+    (result.httpStatus===401||result.httpStatus===403||result.httpStatus===412||result.httpStatus===429)
+}
+
+function blockedDouyinPage(page:{url:string;title:string;text:string}){
+  const notice=page.title+'\n'+page.text
+  return challenge(notice)||/访问验证|安全检查|滑块验证|拖动滑块|验证码|请先登录|登录后(?:观看|继续|查看)|访问频繁|captcha|forbidden/iu.test(notice)||
+    /(?:^|[/.])(?:login|passport|verify|captcha)(?:[/.?#]|$)/iu.test(page.url)
 }
 export type PublicLeisureOutcome='ok'|'empty'|'challenge'|'network'
 export interface PublicLeisureDiagnostics {
@@ -155,6 +163,7 @@ export interface PublicLeisureDiagnostics {
   readonly attempts:number
   readonly outcome:PublicLeisureOutcome
   readonly triedUrls:readonly string[]
+  readonly douyinLinks?:{readonly total:number;readonly videos:number;readonly seen:number}
 }
 
 /** 带诊断信息的公开休闲浏览：调用方据此记录为什么没有读到内容。 */
@@ -163,11 +172,12 @@ export async function readPublicLeisureWithDiag(browser:Browser,site:Site,signal
   const id='leisure-'+randomUUID()
   const items:PlatformBrowseItem[]=[]
   const triedUrls:string[]=[]
+  const douyinLinks={total:0,videos:0,seen:0}
   let attempts=0
   let sawChallenge=false
   let networkFailures=0
   try{
-    for(const entryUrl of publicEntryPool(site,topics)){
+    entries: for(const entryUrl of publicEntryPool(site,topics)){
       if(signal.aborted||items.length>0)break
       attempts+=1
       triedUrls.push(entryUrl)
@@ -177,27 +187,45 @@ export async function readPublicLeisureWithDiag(browser:Browser,site:Site,signal
       if(restricted(open)){sawChallenge=true;break}
       if(!open.ok||!('page' in open)||!open.page){networkFailures+=1;continue}
       let page=open.page
-      if(!page.links.some(link=>publicPost(site,link.url)!==undefined)){
-        await wait(2200,undefined,{signal})
+      if(site==='douyin'&&blockedDouyinPage(page)){sawChallenge=true;break}
+      // /hot often hydrates after four seconds. Recheck the same page without navigating again.
+      for(const delay of entryUrl===DOUYIN_HOT ? [2200,3000] : [2200]){
+        const current=site==='douyin'?publicPost(site,page.url):undefined
+        if(current&&!seen.has(current)||page.links.some(link=>{
+          const url=publicPost(site,link.url)
+          return url!==undefined&&(site!=='douyin'||!seen.has(url))
+        }))break
+        if(site==='douyin'&&safeOrigin(page.url)!==entryOrigin)continue entries
+        await wait(delay,undefined,{signal})
         const updated=await browser.execute(id,{action:'snapshot'},signal)
-        if(!updated.ok||!('page' in updated)||!updated.page){networkFailures+=1;continue}
+        if(restricted(updated)){sawChallenge=true;break entries}
+        if(!updated.ok||!('page' in updated)||!updated.page){networkFailures+=1;continue entries}
         page=updated.page
+        if(site==='douyin'&&blockedDouyinPage(page)){sawChallenge=true;break entries}
       }
       if(challenge(page.text)){sawChallenge=true;continue}
       // 只信任停留在当前入口站点上的页面，跳转去别处不算读到内容。
       if(safeOrigin(page.url)!==entryOrigin)continue
       const candidates=new Map<string,string>()
-      for(const link of page.links){
+      const links=site==='douyin'&&publicPost(site,page.url) ? [{url:page.url,text:page.title},...page.links] : page.links
+      for(const link of links){
         const url=publicPost(site,link.url)
         const label=link.text.trim()
-        if(url!==undefined&&!seen.has(url)&&label.length>=4)candidates.set(url,label.slice(0,140))
+        if(site==='douyin'){
+          douyinLinks.total++
+          if(!url)continue
+          douyinLinks.videos++
+          if(seen.has(url)){douyinLinks.seen++;continue}
+          // An image-only link is a candidate, never evidence. Read its detail page first.
+          if(!candidates.has(url)||label.length>candidates.get(url)!.length)candidates.set(url,label.slice(0,140))
+        }else if(url!==undefined&&!seen.has(url)&&label.length>=4)candidates.set(url,label.slice(0,140))
       }
       if(candidates.size===0)continue
       // 这条入口是健康入口：之后不再回退其它入口，避免重复请求。
       for(const [url,title] of rankCandidates(candidates,topics)){
         if(signal.aborted)break
         if(site==='douyin'){
-          items.push({url,title,summary:'公开推荐，等待关键帧分析',source:'douyin-directory'})
+          items.push({url,title,summary:'',source:'douyin-directory'})
           continue
         }
         const article=await browser.execute(id,{action:'open',url},signal)
@@ -226,7 +254,7 @@ export async function readPublicLeisureWithDiag(browser:Browser,site:Site,signal
     : sawChallenge ? 'challenge'
     : triedUrls.length>0&&networkFailures>=triedUrls.length ? 'network'
     : 'empty'
-  return {items,attempts,outcome,triedUrls}
+  return {items,attempts,outcome,triedUrls,...(site==='douyin'?{douyinLinks}:{})}
 }
 
 export async function readPublicLeisure(browser:Browser,site:Site,signal:AbortSignal,

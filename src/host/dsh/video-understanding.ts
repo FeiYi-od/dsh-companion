@@ -55,7 +55,7 @@ export interface VideoUnderstandingDeps {
   readonly onWatching?: () => (item: UnderstoodVideo, page: number, total: number) => void
   readonly bilibiliEndpoint?: () => { readonly port: number; readonly token?: string }
   readonly summarizeText?: (input: { readonly system: string; readonly prompt: string; readonly signal?: AbortSignal; readonly onIncomplete?:(reason:string)=>void }) => Promise<string | undefined>
-  readonly describeImage?: (input: { readonly bytes: Uint8Array; readonly prompt: string; readonly signal?: AbortSignal; readonly onIncomplete?:(reason:string)=>void }) => Promise<string | undefined>
+  readonly describeImage?: (input: { readonly bytes: Uint8Array; readonly prompt: string; readonly signal?: AbortSignal; readonly onIncomplete?:(reason:string)=>void; readonly preview?:boolean }) => Promise<string | undefined>
   readonly fetch?: typeof fetch
   readonly now?: () => number
   readonly log?: (level: 'info' | 'warn', message: string) => void
@@ -777,7 +777,7 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
       }
     },
 
-    async understandDouyinFrames(frames: DouyinFrames, signal: AbortSignal, onIncomplete?:(reason:string)=>void): Promise<UnderstoodVideo | undefined> {
+    async understandDouyinFrames(frames: DouyinFrames, signal: AbortSignal, onIncomplete?:(reason:string)=>void, preview=false): Promise<UnderstoodVideo | undefined> {
       const url = douyinVideoTarget(frames.url)
       const title = videoTitle(frames.title)
       const bytes = Buffer.from(frames.bytes)
@@ -788,9 +788,10 @@ export function createVideoUnderstanding(deps: VideoUnderstandingDeps) {
       const prompt = [
         system, '这是单条抖音公开视频《' + title + '》。时长约 ' + durationSec + ' 秒。',
         '拼图从左至右、从上至下按秒标注。仅根据可见关键帧解释画面变化和清晰可读的文字。',
-        '没有音频或完整字幕。不要推断未出现的剧情、对白、作者意图或同系列其他集。' + summaryFormat,
+        '没有音频或完整字幕。不要推断未出现的剧情、对白、作者意图或同系列其他集。' +
+          (preview ? '只写一段 60–100 字的中文速记，直接说一两个能确认的画面细节，不列提纲。画面证据不足只返回 UNREADABLE。' : summaryFormat),
       ].join('\n')
-      const text = await deps.describeImage({ bytes, prompt, signal, onIncomplete }).catch(() => undefined)
+      const text = await deps.describeImage({ bytes, prompt, signal, onIncomplete, preview }).catch(() => undefined)
       const summary = substantive(text, title)
       if (signal.aborted || !summary) return undefined
       return { platform: 'douyin', title, author: '', url, durationSec,

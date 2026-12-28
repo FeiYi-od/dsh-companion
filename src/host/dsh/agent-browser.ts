@@ -3,7 +3,7 @@ import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { browserTarget, createBrowserNetwork } from './browser-network.ts'
 import { randomUUID } from 'node:crypto'
-import { douyinVideoTarget, samplePublicPlayer, validateSamples, type DouyinRead } from './douyin-video.ts'
+import { douyinBrowseTarget, douyinVideoTarget, samplePublicPlayer, validateSamples, visibleDouyinCaption, type DouyinRead } from './douyin-video.ts'
 import { publicVideoLinks, directoryOf, type Directory } from './douyin-series.ts'
 import { inspectPlayer, recordPlayerClip, readTimeline, type ClipReader, type ReadTimelineOptions } from './continuous-video.ts'
 import { videoAccessFailure, videoExceptionDenial } from './video-failure.ts'
@@ -136,21 +136,31 @@ async function loadChromium(options: Options): Promise<{ chromium: BrowserType; 
   }
 }
 
-async function pageContent(page: Page) {
+async function pageContent(page: Page, recommendations = false) {
   const title = await page.title()
-  const { text, anchors } = await page.evaluate(({ limit, linkLimit }) => {
+  const { text, anchors } = await page.evaluate(({ limit, linkLimit, recommendations }) => {
     const main = document.querySelector('main, article') ?? document.body
-    const text = main instanceof HTMLElement ? main.innerText.slice(0, limit) : ''
+    const douyin = location.origin === 'https://www.douyin.com'
+    const text = (douyin ? document.body?.innerText ?? '' : main instanceof HTMLElement ? main.innerText : '').slice(0, limit)
     const anchors: Array<{ text: string; url: string }> = []
-    for (const entry of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    // The navigation alone can fill the snapshot before the first public video card.
+    const links = document.querySelectorAll<HTMLAnchorElement>('a[href]')
+    const ordered = douyin ? new Set([
+      ...document.querySelectorAll<HTMLAnchorElement>('a[href*="/video/"], a[href*="modal_id="]'), ...links,
+    ]) : links
+    for (const entry of ordered) {
       if (entry.getClientRects().length === 0 || entry.hasAttribute('download')) continue
-      const label = (entry.innerText || entry.getAttribute('aria-label') || '').trim()
-      if (!label) continue
+      if (douyin && (getComputedStyle(entry).visibility !== 'visible' ||
+          entry.closest('[role=dialog], [data-e2e*="comment"]') ||
+          (recommendations && entry.closest('[data-e2e="aweme-mix"]')))) continue
+      const label = entry.innerText?.trim() || entry.getAttribute('aria-label')?.trim() ||
+        (douyin ? entry.title?.trim() || entry.querySelector('img')?.alt.trim() : '') || ''
+      if (!label && !(douyin && /\/video\/|[?&]modal_id=/u.test(entry.href))) continue
       anchors.push({ text: label.slice(0, 160), url: entry.href })
       if (anchors.length >= linkLimit) break
     }
     return { text, anchors }
-  }, { limit: MAX_TEXT, linkLimit: MAX_LINKS * 2 })
+  }, { limit: MAX_TEXT, linkLimit: MAX_LINKS * 2, recommendations })
   return { title, text, anchors }
 }
 
@@ -369,7 +379,7 @@ export function createAgentBrowser(options: Options = {}) {
     }
   }
 
-  async function douyinDirectory(value:string,caller:AbortSignal):Promise<Directory|undefined>{
+  async function douyinDirectory(value:string,caller:AbortSignal,onBlocked?:()=>void):Promise<Directory|undefined>{
     const target=douyinVideoTarget(value)
     if(!target||caller.aborted)return undefined
     const id='douyin-list-'+randomUUID()
@@ -378,14 +388,29 @@ export function createAgentBrowser(options: Options = {}) {
       return await bounded(async()=>{
         const {page}=await getPage(id,signal)
         const response=await page.goto(target,{waitUntil:'domcontentloaded',timeout:13000})
+        if(videoAccessFailure(response?.status(),'抖音公开页')){onBlocked?.();return undefined}
         if(!response||response.status()>=400)return undefined
         const url=new URL(page.url())
+        if(/login|passport|captcha|verify/iu.test(url.hostname+url.pathname)){onBlocked?.();return undefined}
         const canonical=douyinVideoTarget(url.href)
         if(url.origin!=='https://www.douyin.com'||!canonical||!/^\/video\/\d{6,24}\/?$/u.test(url.pathname)||
           (!target.startsWith('https://v.douyin.com/')&&canonical!==target))return undefined
+        const blocked=async()=>(await page.evaluate(inspectPlayer,{site:'douyin'} as const)).blocked
+        if(await blocked()){onBlocked?.();return undefined}
         const data=await page.evaluate(publicVideoLinks,url.pathname)
+        // Discovery can use other visible video cards, but they must never join episode matching.
+        const cards=onBlocked && data ? (await pageContent(page,true)).anchors : []
+        if(await blocked()){onBlocked?.();return undefined}
         if(!data||douyinVideoTarget(page.url())!==canonical||signal.aborted)return undefined
-        return directoryOf(canonical,data)
+        const directory=directoryOf(canonical,data)
+        const known=new Set([canonical,...directory.series.map(row=>row.url),...directory.related.map(row=>row.url)])
+        for(const card of cards){
+          const url=douyinBrowseTarget(card.url)
+          if(!url?.startsWith('https://www.douyin.com/video/')||known.has(url))continue
+          known.add(url)
+          directory.related.push({url,title:card.text})
+        }
+        return directory
       },signal)
     }catch{return undefined}
     finally{await remove(id)}
@@ -479,8 +504,9 @@ export function createAgentBrowser(options: Options = {}) {
     finally{control.abort();operations.delete(id);await remove(id)}
   }
 
-  async function readDouyin(value: string, caller: AbortSignal): Promise<DouyinRead> {
-    const target = douyinVideoTarget(value)
+  async function readDouyin(value: string, caller: AbortSignal, preview = false): Promise<DouyinRead> {
+    const resolve = preview ? douyinBrowseTarget : douyinVideoTarget
+    const target = resolve(value)
     if (!target) return { ok: false, reason: '请提供抖音单条公开视频链接或分享短链' }
     const id = 'douyin-public-' + randomUUID()
     const denied=new AbortController()
@@ -493,21 +519,38 @@ export function createAgentBrowser(options: Options = {}) {
         const response = await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 15_000 })
         if (!response || response.status() >= 400) return { ok: false, reason: videoAccessFailure(response?.status(),'抖音公开页') ?? '抖音公开页暂时无法访问，未获取视频画面' }
         const url = new URL(page.url())
-        const canonical = douyinVideoTarget(url.href)
+        if (/login|passport|captcha|verify/iu.test(url.hostname + url.pathname)) return { ok: false, reason: '抖音要求登录或验证' }
+        const canonical = resolve(url.href)
         if (url.origin !== 'https://www.douyin.com' || !canonical || !/^\/video\/\d{6,24}\/?$/u.test(url.pathname) ||
           (!target.startsWith('https://v.douyin.com/') && canonical !== target)) {
           return { ok: false, reason: '分享未跳转到对应的抖音公开视频，可能需要在官方客户端确认' }
         }
         const guard=await page.evaluate(inspectPlayer,{site:'douyin'} as const)
         if(guard.blocked)return {ok:false,reason:guard.blocked}
-        const samples = await page.evaluate(samplePublicPlayer, url.pathname)
+        let samples: Awaited<ReturnType<typeof samplePublicPlayer>>
+        try {
+          samples = await page.evaluate(samplePublicPlayer, preview ? { path: url.pathname, preview: true } as const : url.pathname)
+        } catch (error) {
+          const denial = videoExceptionDenial(error, '抖音公开页')
+          if (denial) return { ok: false, reason: denial }
+          if (!preview || signal.aborted) throw error
+          // Unavailable canvas frames do not invalidate independently visible public text.
+        }
+        let text: string | undefined
+        if (preview) {
+          const check = await page.evaluate(inspectPlayer, { site: 'douyin' } as const)
+          if (check.blocked) return { ok: false, reason: check.blocked }
+          text = await page.evaluate(visibleDouyinCaption, url.pathname).catch(() => undefined)
+        }
         const finalGuard=await page.evaluate(inspectPlayer,{site:'douyin'} as const)
         if(finalGuard.blocked)return {ok:false,reason:finalGuard.blocked}
         // The player removes share parameters after hydration. The origin and video must not change.
         const final = new URL(page.url())
-        const frames = final.origin === url.origin && final.pathname === url.pathname && douyinVideoTarget(final.href) === canonical
-          ? validateSamples(final.href, samples) : undefined
-        return frames ? { ok: true, frames } : { ok: false, reason: '公开页没有足够的可读画面，未完成视频分析' }
+        if (signal.aborted || final.origin !== url.origin || final.pathname !== url.pathname || resolve(final.href) !== canonical)
+          return { ok: false, reason: '播放页发生变化或读取已取消' }
+        const caption = text ? { url: canonical, text } : undefined
+        const frames = validateSamples(final.href, samples)
+        return frames ? { ok: true, frames, caption } : { ok: false, reason: '公开页没有足够的可读画面，未完成视频分析', caption }
       }, signal)
     } catch {
       if(denied.signal.aborted)return {ok:false,reason:String(denied.signal.reason)}

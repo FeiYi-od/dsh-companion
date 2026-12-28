@@ -93,14 +93,16 @@ export function createChatAttachments(options: {
     mediaType: ImageType,
     question: string,
     signal?: AbortSignal,
-    mode: boolean | 'sticker' | 'video' = false,
+    mode: boolean | 'sticker' | 'video' | 'preview' = false,
     cast = '',
     referenceImages:readonly string[]=[],
   ) {
     const sticker = mode === true || mode === 'sticker'
-    const video = mode === 'video'
-    // An explicit video policy owns its fallback list. Without it, keep the original detail → daily chain.
-    const dedicated = video ? options.videoRoute?.() : undefined
+    const video = mode === 'video' || mode === 'preview'
+    // A scheduled skim sends just one contact sheet. Keep the frame-specific
+    // prompt and refusal handling while using the lower-cost image route.
+    const dedicated = mode === 'preview' ? options.route() ?? options.videoRoute?.() :
+      video ? options.videoRoute?.() : undefined
     const detailed = !dedicated && (video || (!sticker && DETAIL_REQUEST.test(question))) ? options.detailedRoute?.() : undefined
     const base = dedicated ?? options.route()
     const primary = detailed ?? base
@@ -324,10 +326,10 @@ export function createChatAttachments(options: {
       if (mediaType === undefined || bytes.byteLength > MAX_IMAGE_BYTES || signal?.aborted) return undefined
       return (await describe({ name: 'sticker', bytes }, mediaType, prompt, signal, 'sticker')).content
     },
-    async describeVideoFrame({ bytes, prompt, signal, onIncomplete }: { bytes: Uint8Array; prompt: string; signal?: AbortSignal; onIncomplete?:(reason:string)=>void }) {
+    async describeVideoFrame({ bytes, prompt, signal, onIncomplete, preview }: { bytes: Uint8Array; prompt: string; signal?: AbortSignal; onIncomplete?:(reason:string)=>void; preview?:boolean }) {
       const mediaType = IMAGE_TYPES.find((type) => type === mimeFromMagic(bytes))
       if (mediaType === undefined || bytes.byteLength > MAX_IMAGE_BYTES || signal?.aborted) return undefined
-      const result=await describe({ name: 'video-frame', bytes }, mediaType, prompt, signal, 'video')
+      const result=await describe({ name: 'video-frame', bytes }, mediaType, prompt, signal, preview ? 'preview' : 'video')
       if(!result.content && !signal?.aborted)onIncomplete?.(result.status)
       return result.content
     },

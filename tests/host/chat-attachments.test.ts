@@ -45,6 +45,19 @@ function nativeVisionFixture(options: { textOnly?: string; incomplete?: string }
   return { image, store, llm, requests, resolved, imagesSaved: () => imagesSaved }
 }
 
+test('抖音日程浏览的四帧拼图走识图，主人分享视频仍走独立视频路由',async()=>{
+  const fixture=nativeVisionFixture()
+  const service=createChatAttachments({
+    route:()=>({provider:'fixture-native',model:'daily'}),
+    videoRoute:()=>({provider:'fixture-native',model:'movie'}),
+    llm:()=>fixture.llm,store:()=>fixture.store,
+  })
+  const input={bytes:png,prompt:'概括关键帧'}
+  assert.equal(await service.describeVideoFrame({...input,preview:true}),'图片输出:daily')
+  assert.equal(await service.describeVideoFrame(input),'图片输出:movie')
+  assert.deepEqual(fixture.resolved,['daily','movie'])
+})
+
 test('native vision routes ordinary images and OCR with independent output budgets and conversation isolation', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dshc-vision-routes-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

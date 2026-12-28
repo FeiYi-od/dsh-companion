@@ -1,12 +1,13 @@
 /**
  * 知乎 / 抖音 / 小黑盒 / 贴吧日程浏览执行器。
  *
- * 各平台都按同一优先级工作：
+ * 抖音日程仅使用公开来源（消息通道的 /recent 是私信记录）。其它平台：
  * 1. 先读本机真实通道（`dsh-channel-*`）的只读接口；
  * 2. 通道离线、无内容或接口失败时，才退回公开搜索；
  * 3. 搜索也只保留合法公开链接，仍拿不到就返回 `[]` —— 不编造标题、摘要或链接。
  */
 import { isIP } from 'node:net'
+import { douyinBrowseTarget } from './douyin-video.ts'
 import { hostname, publicAddress, targetUrl } from './public-web.ts'
 
 export interface PlatformBrowseItem {
@@ -139,21 +140,6 @@ function zhihuQuestionUrl(value: string): string | undefined {
   }
 }
 
-function douyinPublicUrl(value: string, schemes: readonly string[] = ['https:']): string | undefined {
-  const safe = safePublicUrl(value, schemes)
-  if (safe === undefined) return undefined
-  try {
-    const url = new URL(safe)
-    const host = url.hostname.toLowerCase()
-    if (host === 'douyin.com' || host.endsWith('.douyin.com')) {
-      return url.href
-    }
-    return undefined
-  } catch {
-    return undefined
-  }
-}
-
 function tiebaPublicUrl(value: string, schemes: readonly string[] = ['https:']): string | undefined {
   const safe = safePublicUrl(value, schemes)
   if (safe === undefined) return undefined
@@ -256,16 +242,14 @@ function xiaoheiheItem(entry: unknown): PlatformBrowseItem | undefined {
 function douyinItem(entry: unknown): PlatformBrowseItem | undefined {
   const record = asRecord(entry)
   if (record === undefined) return undefined
-  const text = pick(record, ['text', 'content', 'summary', 'description', 'desc', 'caption'])
+  // Only explicitly supplied, structured public feed entries. Never mine chat text for links.
+  if ('conversation' in record || 'who' in record) return undefined
   const rawUrl = pick(record, ['url', 'share_url', 'shareUrl', 'link'])
-  const extracted = /https?:\/\/(?:[\w-]+\.)?douyin\.com\/[^\s"'<>]+/iu.exec(text)?.[0] ?? ''
   const awemeId = pick(record, ['aweme_id', 'awemeId', 'video_id', 'videoId'])
-  const url = douyinPublicUrl(rawUrl, ['https:', 'http:'])
-    ?? douyinPublicUrl(extracted, ['https:', 'http:'])
-    ?? (/^\d{6,}$/u.test(awemeId) ? 'https://www.douyin.com/video/' + awemeId : undefined)
+  const url = douyinBrowseTarget(rawUrl || 'https://www.douyin.com/video/' + awemeId)
   if (url === undefined) return undefined
-  const rawTitle = clean(pick(record, ['title', 'desc', 'caption', 'name']) || text, 160)
-  const rawSummary = clean(pick(record, ['summary', 'description', 'desc', 'content', 'text', 'caption']) || rawTitle, 240)
+  const rawTitle = clean(pick(record, ['title', 'desc', 'caption', 'name']), 160)
+  const rawSummary = clean(pick(record, ['summary', 'description', 'desc', 'caption']) || rawTitle, 240)
   const title = /^https?:\/\//iu.test(rawTitle) ? '' : rawTitle
   const summary = /^https?:\/\//iu.test(rawSummary) ? '' : rawSummary
   if (title === '' && summary === '') return undefined
@@ -443,9 +427,13 @@ export function createXiaoheiheBrowse(deps: PlatformBrowseDeps = {}): PlatformBr
   }
 }
 
+export function douyinInterestQuery(input: PlatformBrowseInput): string | undefined {
+  const topic = fallbackTopic(input)
+  return topic ? 'site:www.douyin.com/video ' + topic : undefined
+}
+
 export function createDouyinBrowse(deps: PlatformBrowseDeps = {}): PlatformBrowse {
   const port = deps.port ?? DEFAULT_DOUYIN_PORT
-  const doFetch = deps.fetch ?? fetch
   const headers: Record<string, string> = {
     accept: 'application/json',
     ...(deps.token === undefined || deps.token === '' ? {} : { 'x-douyin-token': deps.token }),
@@ -454,28 +442,35 @@ export function createDouyinBrowse(deps: PlatformBrowseDeps = {}): PlatformBrows
     const signal = input.signal ?? new AbortController().signal
     if (signal.aborted) return []
     const items: PlatformBrowseItem[] = []
-    try {
+    // Legacy structured feeds must opt in with an adapter. Never query the IM port by default.
+    if (deps.fetch) {
       const entries = await channelPayload(
         `http://127.0.0.1:${String(port)}/recent?limit=8`,
         headers,
-        doFetch,
+        deps.fetch,
         signal,
-      )
+      ).catch(() => [])
       for (const entry of entries) {
         const item = douyinItem(entry)
-        if (item !== undefined) items.push(item)
-        if (items.length >= MAX_CHANNEL_ITEMS) break
+        if (item && !input.seen?.has(item.url)) items.push(item)
       }
-    } catch {
-      /* 通道离线时继续走公开搜索。 */
     }
+    if (signal.aborted) return []
     const channelItems = dedupe(items, MAX_CHANNEL_ITEMS)
     if (channelItems.length > 0) return channelItems
 
-    const topic = fallbackTopic(input)
-    if (deps.search === undefined || topic === '') return []
-    const hits = await deps.search('site:www.douyin.com/video ' + topic, searchSignal(input)).catch(() => [])
-    return mapSearchHits(hits, (url) => douyinPublicUrl(url, ['https:']), 'douyin-search')
+    const query = douyinInterestQuery(input)
+    if (deps.search === undefined || !query) return []
+    const hits = await deps.search(query, searchSignal(input)).catch(() => [])
+    if (signal.aborted) return []
+    // Apply the cap after validating and de-duplicating. Results often repeat a tracked link.
+    const seen = new Set(input.seen)
+    return mapSearchHits(hits, raw => {
+      const url = douyinBrowseTarget(raw)
+      if (!url || seen.has(url)) return
+      seen.add(url)
+      return url
+    }, 'douyin-search')
   }
 }
 
