@@ -16,14 +16,13 @@ import {
   type WechatChannelState,
   type WechatContactItem,
   type WechatGroupItem,
-  type WechatQrResponse,
-  type WechatQrStatusResponse,
   type WechatRedactedConfig,
   type WechatSaveConfigResult,
   type WechatSelfProfile,
   type WechatStickerItem,
 } from '../../api/wechat.ts'
 import type { AnyTransport } from '../../api/transport.ts'
+import { ChannelLogin } from './ChannelLogin.tsx'
 import { GuideDetail } from '../../components/PageGuide.tsx'
 import { Button, Field, Input, Notice, useDshcId } from '../../design-system/components/index.ts'
 import {
@@ -40,17 +39,6 @@ const DEFAULT_HTTP_TRANSPORT: AnyTransport = { kind: 'http' }
 const DEFAULT_ENDPOINTS: Readonly<Record<string, string>> = {
   wechatpadpro: 'http://127.0.0.1:8059',
   'agent-wechat': 'http://127.0.0.1:8787',
-}
-
-function normalizeQrImageSrc(res: WechatQrResponse): string | undefined {
-  if (typeof res.image === 'string' && res.image.trim() !== '') {
-    return res.image.trim()
-  }
-  if (typeof res.qrBase64 === 'string' && res.qrBase64.trim() !== '') {
-    const raw = res.qrBase64.trim()
-    return raw.startsWith('data:') ? raw : `data:image/png;base64,${raw}`
-  }
-  return undefined
 }
 
 export function WechatPanel({
@@ -89,10 +77,11 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
   const [tokenDraft, setTokenDraft] = useState('')
   const [configDirty, setConfigDirty] = useState(false)
 
-  const [qr, setQr] = useState<{ readonly ticket: string; readonly image?: string; readonly url?: string } | undefined>(undefined)
-  const [qrStatusText, setQrStatusText] = useState<string | undefined>(undefined)
+  const [loginOpen, setLoginOpen] = useState(false)
+  const lastAccount = useRef<string | undefined>(undefined)
 
   const refreshSummaries = useCallback(async (): Promise<void> => {
+    const account = lastAccount.current
     const [contactsRes, groupsRes, stickersRes] = await Promise.allSettled([
       callWechat<{ readonly contacts?: readonly WechatContactItem[] }>(transport, '/contacts'),
       callWechat<{ readonly groups?: readonly WechatGroupItem[] }>(transport, '/groups'),
@@ -103,6 +92,7 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
       ),
     ])
 
+    if (account !== lastAccount.current) return
     const errs: string[] = []
     if (contactsRes.status === 'fulfilled') {
       setContacts(Array.isArray(contactsRes.value.contacts) ? contactsRes.value.contacts : [])
@@ -133,32 +123,23 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
     setSummaryError(errs.length > 0 ? errs.join('；') : undefined)
   }, [transport])
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (statusOnly = false): Promise<void> => {
     const request = ++refreshRequest.current
-    const [stateRes, profileRes, configRes] = await Promise.allSettled([
+    const [stateRes, configRes] = await Promise.allSettled([
       callWechat<WechatChannelState>(transport, '/state'),
-      callWechat<WechatSelfProfile>(transport, '/profile'),
-      callWechat<WechatRedactedConfig>(transport, '/config'),
+      statusOnly ? Promise.resolve(undefined) : callWechat<WechatRedactedConfig>(transport, '/config'),
     ])
     if (request !== refreshRequest.current) return
-
-    let nextLoggedIn = false
+    const next = stateRes.status === 'fulfilled' ? stateRes.value : undefined
     if (stateRes.status === 'fulfilled') {
       setState(stateRes.value)
       setError(undefined)
-      nextLoggedIn = stateRes.value.loggedIn
     } else {
+      setState(undefined)
       setError(stateRes.reason instanceof Error ? stateRes.reason.message : '无法读取微信通道状态')
     }
 
-    if (profileRes.status === 'fulfilled') {
-      setProfile(profileRes.value)
-      nextLoggedIn = true
-    } else if (stateRes.status === 'fulfilled' && !stateRes.value.loggedIn) {
-      setProfile(undefined)
-    }
-
-    if (configRes.status === 'fulfilled') {
+    if (configRes.status === 'fulfilled' && configRes.value) {
       const cfg = configRes.value
       setConfig(cfg)
       if (!configDirty) {
@@ -168,70 +149,49 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
       }
     }
 
-    if (nextLoggedIn) {
-      await refreshSummaries()
-    } else {
+    const online = next?.loggedIn && next.connected
+    const account = online ? next.selfWxid : undefined
+    const changed = lastAccount.current !== account
+    lastAccount.current = account
+    if (!online || changed) {
+      setProfile(undefined)
       setContacts([])
       setGroups([])
       setStickers([])
       setSummaryLoaded(false)
       setSummaryError(undefined)
     }
-  }, [configDirty, refreshSummaries, transport])
+    if (online && (!statusOnly || changed)) {
+      const current = await callWechat<WechatSelfProfile>(transport, '/profile').catch(() => undefined)
+      if (request !== refreshRequest.current) return
+      setProfile(current?.wxid === account ? current : undefined)
+    }
+  }, [configDirty, transport])
 
   useEffect(() => {
     void refresh()
-    const timer = setInterval(() => void refresh(), 10_000)
+    const timer = setInterval(() => { if (!document.hidden) void refresh(true) }, 30_000)
     return () => {
       clearInterval(timer)
       refreshRequest.current += 1
     }
   }, [refresh])
 
-  useEffect(() => {
-    if (qr === undefined) return
-    let active = true
-    let polling = false
-    const timer = setInterval(() => {
-      if (polling) return
-      polling = true
-      void (async () => {
-        try {
-          const res = await callWechat<WechatQrStatusResponse>(transport, '/login/qr/status', {
-            query: { ticket: qr.ticket },
-          })
-          if (!active) return
-          if (res.status === 'confirmed') {
-            setQr(undefined)
-            const who = res.nickname ?? res.alias ?? res.wxid
-            setQrStatusText(who ? `微信扫码登录成功：${who}` : '微信扫码登录成功')
-            await refresh()
-            return
-          }
-          if (res.status === 'expired' || res.status === 'failed') {
-            setQr(undefined)
-            setQrStatusText(res.message ?? (res.status === 'expired' ? '二维码已过期，请重新获取' : '扫码登录失败'))
-            return
-          }
-          if (res.status === 'scanned') {
-            setQrStatusText(res.message ?? '已扫码，请在手机微信上确认登录')
-            return
-          }
-          setQrStatusText(res.message ?? '等待手机微信扫码…')
-        } catch (err: unknown) {
-          if (active) {
-            setQrStatusText(err instanceof Error ? err.message : '查询扫码状态失败')
-          }
-        } finally {
-          polling = false
-        }
-      })()
-    }, 2_500)
-    return () => {
-      active = false
-      clearInterval(timer)
+  const requestSync = async (part: 'contacts' | 'stickers') => {
+    if (busy || !state?.connected || !state.loggedIn || !state.selfWxid) return
+    setBusy(true)
+    try {
+      const result = await callWechat<{ submitted?: boolean }>(transport, '/account/sync', {
+        method: 'POST', body: { part, accountId: state.selfWxid },
+      })
+      if (!result.submitted) throw Error()
+      setNotice({ kind: 'info', text: '已提交同步任务，稍后可刷新汇总。' })
+    } catch {
+      setNotice({ kind: 'warn', text: '同步未确认，请核实主人权限、微信状态及通道版本。' })
+    } finally {
+      setBusy(false)
     }
-  }, [qr, refresh, transport])
+  }
 
   const handleBackendChange = (nextBackend: WechatBackendKind): void => {
     setConfigDirty(true)
@@ -273,33 +233,6 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
       await refresh()
     } catch (err: unknown) {
       setNotice({ kind: 'danger', text: err instanceof Error ? err.message : '保存配置失败' })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const requestQr = async (): Promise<void> => {
-    setBusy(true)
-    setQrStatusText('正在向微信协议后端申请二维码…')
-    try {
-      const res = await callWechat<WechatQrResponse>(transport, '/login/qr', { method: 'POST' })
-      const ticket = res.ticket ?? res.key
-      if (typeof ticket !== 'string' || ticket.trim() === '') {
-        setQr(undefined)
-        setQrStatusText('未获取到有效的扫码 ticket')
-        return
-      }
-      const image = normalizeQrImageSrc(res)
-      const url = typeof res.url === 'string' && res.url.trim() !== '' ? res.url.trim() : undefined
-      setQr({
-        ticket: ticket.trim(),
-        ...(image === undefined ? {} : { image }),
-        ...(url === undefined ? {} : { url }),
-      })
-      setQrStatusText('请使用手机微信扫描下方二维码')
-    } catch (err: unknown) {
-      setQr(undefined)
-      setQrStatusText(err instanceof Error ? err.message : '申请微信二维码失败')
     } finally {
       setBusy(false)
     }
@@ -348,7 +281,7 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
   const statusText = state.connected && state.loggedIn
     ? '已连接并登录真实账号'
     : state.connected
-      ? '后端已连接（等待扫码登录）'
+      ? '后端在线 · 账号未登录'
       : '后端未连接'
 
   const contactSummary = summarizeWechatContacts(contacts)
@@ -482,56 +415,43 @@ function WechatConnection({ transport }: { readonly transport: AnyTransport }): 
         </div>
       </ChannelSection>
 
-      {/* ③ 扫码登录 */}
-      <ChannelSection title="扫码登录">
-        <div className="dshc-bili-login">
-          <div className="dshc-bili-login__qr">
-            {qr?.image !== undefined ? (
-              <div className="dshc-bili-login__qr-img">
-                <img src={qr.image} alt="微信登录二维码" width={200} height={200} />
-              </div>
-            ) : (
-              <div className="dshc-bili-login__qr-empty">
-                <span>{qr?.url !== undefined ? '后端返回了扫码链接' : '尚未获取二维码'}</span>
-              </div>
-            )}
-            <Button variant="secondary" size="sm" loading={busy} onClick={() => void requestQr()}>
-              {qr === undefined ? '获取登录二维码' : '重新获取二维码'}
-            </Button>
-          </div>
-          <div className="dshc-bili-login__paste">
-            <span className="dshc-bili-login__paste-title">实时扫码状态</span>
-            <p className="dshc-bili-login__qr-hint" role="status" style={{ textAlign: 'left' }}>
-              {qrStatusText ?? (state.loggedIn ? '已登录，重新扫码可切换账号。' : '获取二维码后用微信扫码。')}
-            </p>
-            {qr?.url !== undefined && qr.image === undefined ? (
-              <p className="dshc-bili-login__paste-hint">
-                扫码地址：<code>{qr.url}</code>
-              </p>
-            ) : null}
-          </div>
+      {!state.loggedIn && <ChannelSection title="微信登录">
+        <div className="dshc-row">
+          <Button variant="secondary" size="sm" disabled={busy || isReservedBackend || !state.connected || !!state.lastError?.includes('安全限制')}
+            onClick={() => setLoginOpen(true)}>查看登录选项</Button>
+          <span>个人号接入有风险。收到安全提醒后，请暂停扫码。</span>
         </div>
-      </ChannelSection>
+      </ChannelSection>}
+      {loginOpen && <ChannelLogin platform="wechat" transport={transport}
+        onChanged={() => void refresh()} onClose={() => setLoginOpen(false)} />}
 
       {/* ④ 联系人 / 群聊与原生表情快览 */}
       <ChannelSection
         title="联系人、群聊与原生表情快览"
         actions={
+          <div className="dshc-row">
+          {state.backend === 'agent-wechat' && state.loggedIn && state.connected && state.selfWxid && <>
+            <Button size="sm" disabled={busy} onClick={() => void requestSync('contacts')}>同步联系人</Button>
+            <Button size="sm" disabled={busy} onClick={() => void requestSync('stickers')}>同步表情</Button>
+          </>}
           <Button
             variant="ghost"
             size="sm"
             loading={busy}
-            disabled={!state.loggedIn}
+            disabled={!state.loggedIn || !state.connected}
             onClick={() => void refreshSummaries()}
           >
-            刷新汇总
+            {summaryLoaded ? '刷新汇总' : '读取汇总'}
           </Button>
+          </div>
         }
       >
-        {!state.loggedIn ? (
+        {!state.loggedIn || !state.connected ? (
           <p className="dshc-bili-login__paste-hint">
-            请先扫码登录微信。
+            未登录，已暂停读取。
           </p>
+        ) : !summaryLoaded ? (
+          <p className="dshc-bili-login__paste-hint">按需读取，尚未加载。</p>
         ) : (
           <>
             <div className="dshc-bili-metrics">

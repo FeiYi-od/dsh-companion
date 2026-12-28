@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { call, type AnyTransport } from '../../api/transport.ts'
+import { WECHAT_PERSONAL_NOTICE, wechatQrDeadline } from '../../api/wechat.ts'
 import { Button, Modal } from '../../design-system/components/index.ts'
 
 const channels = {
@@ -16,6 +17,7 @@ export function isScanPlatform(id: string): id is ScanPlatform {
 
 interface ResponseData {
   ok?: boolean
+  reason?: string
   message?: string
   phase?: string
   status?: string
@@ -51,11 +53,13 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
 }) {
   const { name, route } = channels[platform]
   const dy = platform === 'douyin'
+  const wechat = platform === 'wechat'
   const changed = useRef(onChanged)
   changed.current = onChanged
   const [attempt, setAttempt] = useState(0)
+  const wechatConsent = useRef<AnyTransport | undefined>(undefined)
   const [image, setImage] = useState('')
-  const [hint, setHint] = useState('正在获取二维码…')
+  const [hint, setHint] = useState(wechat ? WECHAT_PERSONAL_NOTICE : '正在获取二维码…')
   const [retry, setRetry] = useState(false)
   const [online, setOnline] = useState<ResponseData | undefined>(undefined)
   const [sms, setSms] = useState(false)
@@ -82,6 +86,14 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
   }, [dy, sms, requestSms, busy, cooldown])
 
   useEffect(() => {
+    if (wechat && (attempt === 0 || wechatConsent.current !== transport)) {
+      wechatConsent.current = undefined
+      setImage('')
+      setOnline(undefined)
+      setHint(WECHAT_PERSONAL_NOTICE)
+      setAttempt(0)
+      return
+    }
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     let query: { key: string } | { ticket: string } | undefined
@@ -97,7 +109,7 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
     const fail = (message: string) => {
       stopped = true
       clearTimeout(timer)
-      setRetry(true)
+      setRetry(!wechat)
       setImage('')
       setSms(false)
       setCode('')
@@ -110,7 +122,7 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
     setSmsNote('')
     setRequestSms(false)
     setCode('')
-    const expire = () => fail('二维码已过期，请重新获取。')
+    const expire = () => fail(wechat ? '二维码已过期，已停止查询。若微信提示安全限制，请暂停扫码。' : '二维码已过期，请重新获取。')
     async function read(first: boolean) {
       if (stopped) return
       if (!first && Date.now() >= expiry) return expire()
@@ -121,6 +133,7 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
         })
         if (stopped) return
         if (!result || result.ok === false) {
+          if (wechat) return fail(result?.reason ?? '微信接入不可用，请检查安全通知和通道状态。')
           return fail(name + '通道未返回登录信息，请检查插件版本和运行状态。')
         }
         failures = 0
@@ -136,6 +149,7 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
         }
         if (status === 'expired') return expire()
         if (status === 'failed' || status === 'error' || result.phase === 'error' || result.phase === 'offline') {
+          if (wechat) return fail(result.message ?? '微信登录未完成，请暂停扫码并查看安全通知。')
           if (platform === 'zhihu' && result.message?.includes('知乎')) {
             return fail('知乎未能校验当前账号，请检查知乎的验证提示，或在「管理」里登录。')
           }
@@ -145,7 +159,9 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
           if (platform === 'zhihu' && result.key) query = { key: result.key }
           else if (result.ticket) query = { ticket: result.ticket }
           else return fail('登录凭据不完整，请重新获取。')
-          if (typeof result.expiresAt === 'number' && result.expiresAt > 1e12) expiry = result.expiresAt
+          if (wechat) expiry = wechatQrDeadline(result.expiresAt)
+          else if (typeof result.expiresAt === 'number' && result.expiresAt > 1e12) expiry = result.expiresAt
+          if (wechat && expiry <= Date.now()) return expire()
         }
         const src = imageSource(result.qrcodeBase64 ?? result.qrBase64 ?? result.image)
         if (src) {
@@ -186,7 +202,7 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
         timer = setTimeout(() => void read(false), dy && !hasImage ? 800 : 2000)
       } catch {
         if (stopped) return
-        if (!first && ++failures < 3) {
+        if (!wechat && !first && ++failures < 3) {
           setHint('连接中断，正在重试…')
           timer = setTimeout(() => void read(false), 2000)
         } else fail('获取登录状态失败，请检查主人会话和通道连接。')
@@ -194,7 +210,7 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
     }
     timer = setTimeout(() => void read(true), 0)
     return () => { generation.current++; stopped = true; clearTimeout(timer) }
-  }, [attempt, dy, name, platform, route, transport])
+  }, [attempt, dy, name, platform, route, transport, wechat])
 
   async function submit(path: '/relay' | '/logout' | '/login/sms' | '/login/sms/request') {
     if (busy) return
@@ -231,7 +247,8 @@ export function ChannelLogin({ platform, transport, onChanged, onClose }: {
   }
 
   return <Modal open size="sm" title={name + (online ? '账号' : '扫码登录')} onClose={onClose}
-    footer={retry ? <Button onClick={() => setAttempt(n => n + 1)}>重新获取</Button> :
+    footer={wechat && attempt === 0 ? <Button onClick={() => { wechatConsent.current = transport; setAttempt(1) }}>了解风险，申请二维码</Button> :
+      retry && !wechat ? <Button onClick={() => setAttempt(n => n + 1)}>重新获取</Button> :
       online ? <Button onClick={onClose}>完成</Button> : undefined}>
     <div style={{ display: 'grid', justifyItems: 'center', gap: 12, textAlign: 'center' }}>
       {image && <img alt={name + '登录二维码'} src={image} width={256} height={256}

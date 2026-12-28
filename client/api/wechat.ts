@@ -1,5 +1,13 @@
 import { call, type AnyTransport } from './transport.ts'
 
+export const WECHAT_PERSONAL_NOTICE = '此接入使用非官方个人号后端，可能触发账号限制。若收到安全提醒，请停止扫码，在微信官方客户端处理。'
+
+export function wechatQrDeadline(expiresAt: number | undefined, now = Date.now()): number {
+  const limit = now + 300_000
+  if (typeof expiresAt !== 'number' || !Number.isFinite(expiresAt) || expiresAt <= 0) return limit
+  return Math.min(limit, expiresAt < 10_000_000_000 ? expiresAt * 1000 : expiresAt)
+}
+
 export interface WechatRequest {
   readonly method?: 'GET' | 'POST'
   readonly query?: Readonly<Record<string, string | number>>

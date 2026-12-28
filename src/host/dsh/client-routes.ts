@@ -1711,13 +1711,15 @@ export async function handlePanelRequest(request: PanelRequest, deps: PanelRoute
   const capabilityControl = request.path === PANEL_ROUTES.quickCapabilities || request.path === PANEL_ROUTES.saveQuickCapability ||
     request.path === PANEL_ROUTES.inspectRuntime || request.path === PANEL_ROUTES.repairRuntime
   const ownerManagement = request.path === PANEL_ROUTES.relationSetTier
+  const wechatSync = request.path === PANEL_ROUTES.wechatProxy &&
+    (request.body as { path?: unknown } | undefined)?.path === '/account/sync'
   const worldviewWrite = request.path === PANEL_ROUTES.personaSave && request.channel === 'http' &&
     Object.hasOwn(request.body ?? {}, 'worldview')
   const privateChannelLogin = (request.path === PANEL_ROUTES.zhihuProxy || request.path === PANEL_ROUTES.wechatProxy ||
     request.path === PANEL_ROUTES.xiaoheiheProxy || request.path === PANEL_ROUTES.bilibiliProxy) &&
     String((request.body as { path?: unknown } | undefined)?.path ?? '').startsWith('/login/')
   const activitySite = request.path === PANEL_ROUTES.zhihuProxy ? 'zhihu' : request.path === PANEL_ROUTES.douyinProxy ? 'douyin' : undefined
-  const ownerOnly = request.path === PANEL_ROUTES.growthPortrait || request.path === PANEL_ROUTES.mapArt || (logsContent && query.flow === '1') || !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
+  const ownerOnly = wechatSync || request.path === PANEL_ROUTES.growthPortrait || request.path === PANEL_ROUTES.mapArt || (logsContent && query.flow === '1') || !!activitySite || privateChannelLogin || request.path === PANEL_ROUTES.versionStatus || request.path === PANEL_ROUTES.languageMonitor ||
     (request.path === PANEL_ROUTES.sharingWatchQueueAdd && ((request.body as { retryId?: unknown } | undefined)?.retryId !== undefined ||
       (request.body as {nextId?:unknown}|undefined)?.nextId!==undefined)) ||
     (request.path === PANEL_ROUTES.saveQuickCapability && readCapabilityToggle(request.body)?.key === 'languageLearning') ||

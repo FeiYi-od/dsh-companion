@@ -102,7 +102,6 @@ test('WechatChannelClient 拉取消息/撤回、保留 uncertain 回执，且支
 
   client.start()
   await new Promise((r) => setTimeout(r, 20))
-  client.stop()
 
   assert.equal(received.length, 1)
   assert.equal(received[0]?.platform, 'wechat')
@@ -112,7 +111,6 @@ test('WechatChannelClient 拉取消息/撤回、保留 uncertain 回执，且支
   assert.equal(recalls[0]?.botUin, 'wxid_bot_001')
   assert.equal(client.status().loggedIn, true)
   assert.equal(client.status().backend, 'wechatpadpro')
-  assert.equal(scheduled, undefined)
 
   const okSend = await client.send({ conversation: 'wechat:dm:wxid_peer1', text: '在的' })
   assert.equal(okSend.ok, true)
@@ -120,6 +118,10 @@ test('WechatChannelClient 拉取消息/撤回、保留 uncertain 回执，且支
   const uncertainSend = await client.send({ conversation: 'wechat:dm:wxid_peer1', text: 'trigger-uncertain' })
   assert.equal(uncertainSend.ok, false)
   if (!uncertainSend.ok) assert.equal(uncertainSend.status, 'uncertain')
+  client.stop()
+  assert.equal(scheduled, undefined)
+  assert.equal(client.status().loggedIn, false)
+  assert.equal((await client.send({ conversation: 'wechat:dm:wxid_peer1', text: '已停止' })).ok, false)
 
   // Proxy allowlist check
   const blockedReq: PanelRequest = {
@@ -170,7 +172,7 @@ for (const platform of ['wechat', 'xiaoheihe'] as const) {
       scheduled()
       await setImmediate()
     }
-    assert.deepEqual(cursors, ['0', '0', '0', '0', '0'])
+    assert.deepEqual(cursors, platform === 'wechat' ? ['0', '0', '0', '0'] : ['0', '0', '0', '0', '0'])
     assert.ok(delays[1]! > delays[0]!)
     assert.deepEqual(delivered, ['bot-a-one', 'bot-a-two', 'bot-b-one', 'bot-b-two'])
     assert.equal(client.status().delivered, 4)

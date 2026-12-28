@@ -229,6 +229,10 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
   let since = 0
   let delivered = 0
   let selfWxid = ''
+  let cursorOwner = ''
+  const accountHeaders = () => selfWxid
+    ? { ...headers, 'x-wechat-account': createHash('sha256').update(selfWxid).digest('hex') }
+    : headers
   let selfNickname = ''
   let selfAlias = ''
   let backend = ''
@@ -241,6 +245,16 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
   let generation = 0
   let inFlight: AbortController | undefined
   let mediaSession = new AbortController()
+  const suspendAccount = (): void => {
+    if (selfWxid) {
+      mediaSession.abort()
+      mediaSession = new AbortController()
+    }
+    loggedIn = false
+    selfWxid = ''
+    selfNickname = ''
+    selfAlias = ''
+  }
   const canUseMedia = (input: MediaScope) => {
     const target = privatePeer(input.conversation)
     return !stopped && !input.signal?.aborted && !!target && target !== input.accountId &&
@@ -320,6 +334,7 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
           backend?: unknown
           loggedIn?: unknown
           connected?: unknown
+          lastError?: unknown
           selfWxid?: unknown
           selfNickname?: unknown
           selfAlias?: unknown
@@ -333,18 +348,29 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
       channelOnline = true
       const d = stateBody.data
       backend = typeof d?.backend === 'string' ? d.backend : ''
-      loggedIn = d?.loggedIn === true
       const nextWxid =
         typeof d?.selfWxid === 'string'
           ? d.selfWxid
           : typeof d?.profile?.wxid === 'string'
             ? d.profile.wxid
             : ''
-      if (nextWxid !== selfWxid) {
-        mediaSession.abort()
-        mediaSession = new AbortController()
-        resetCursor()
+      // A reachable loopback server may have a stopped backend or a signed-out account.
+      // Do not drain (and implicitly acknowledge) its inbox until the owner is known.
+      if (d?.connected === false || d?.loggedIn !== true || !nextWxid.trim()) {
+        suspendAccount()
+        lastError = typeof d?.lastError === 'string' && /安全限制|安全提醒/u.test(d.lastError)
+          ? '微信出现安全提醒，已暂停收发'
+          : d?.connected === false ? '微信个人号后端未连接' : '微信个人号未登录或身份尚未确认'
+        retryIndex = 0
+        scheduleNext(gen, 30_000)
+        return
       }
+      if (selfWxid && nextWxid !== selfWxid) suspendAccount()
+      if (cursorOwner !== nextWxid) {
+        resetCursor()
+        cursorOwner = nextWxid
+      }
+      loggedIn = true
       selfWxid = nextWxid
       selfNickname =
         typeof d?.selfNickname === 'string'
@@ -361,8 +387,14 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
 
       const pollRes = await doFetch(
         `${base}/messages?since=${String(since)}&waitMs=${String(WECHAT_POLL_WAIT_MS)}`,
-        fetchOptions(WECHAT_POLL_WAIT_MS + 10_000),
+        { ...fetchOptions(WECHAT_POLL_WAIT_MS + 10_000), headers: accountHeaders() },
       )
+      if (pollRes.status === 409 && isCurrent(gen)) {
+        suspendAccount()
+        lastError = '微信账号已变化，正在重新核对'
+        scheduleNext(gen, 1000)
+        return
+      }
       if (!pollRes.ok) throw new Error(`/messages HTTP ${String(pollRes.status)}`)
       const pollBody = (await pollRes.json()) as {
         ok?: boolean
@@ -420,14 +452,14 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
       }
 
       lastPollAt = Date.now()
-      lastError = loggedIn ? undefined : '微信通道在线，但尚未登录真实微信账号'
+      lastError = undefined
       retryIndex = 0
       scheduleNext(gen, 200)
     } catch (error: unknown) {
       if (!isCurrent(gen)) return
       if (!readState) {
         channelOnline = false
-        loggedIn = false
+        suspendAccount()
       }
       lastError = error instanceof Error ? error.message : String(error)
       const waitMs = WECHAT_RETRY_BACKOFF_MS[Math.min(retryIndex, WECHAT_RETRY_BACKOFF_MS.length - 1)] ?? 15_000
@@ -467,6 +499,8 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
       }
       inFlight?.abort()
       inFlight = undefined
+      suspendAccount()
+      channelOnline = false
       mediaSession.abort()
     },
 
@@ -528,10 +562,13 @@ export function createWechatChannelClient(deps: WechatChannelClientDeps): Wechat
     },
 
     async send(input) {
+      if (stopped || (running && (!loggedIn || !selfWxid || !channelOnline))) {
+        return { ok: false, status: 'failed', reason: '微信个人号未就绪，未提交消息' }
+      }
       try {
         const res = await doFetch(`${base}/send`, {
           method: 'POST',
-          headers: { ...headers, 'content-type': 'application/json' },
+          headers: { ...accountHeaders(), 'content-type': 'application/json' },
           body: JSON.stringify({
             conversationId: input.conversation,
             text: input.text,

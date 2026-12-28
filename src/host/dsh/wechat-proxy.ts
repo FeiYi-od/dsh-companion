@@ -6,6 +6,15 @@ export const WECHAT_CHANNEL_BASE = 'http://127.0.0.1:6722'
 function safeQr(data: unknown): unknown {
   if (data === null || typeof data !== 'object') return undefined
   const source = data as Record<string, unknown>
+  // The backend may include URL tokens, raw login errors or profile data in a failed operation.
+  if (source['status'] === 'failed' || source['status'] === 'expired') {
+    return {
+      status: source['status'],
+      message: source['status'] === 'expired'
+        ? '二维码已过期，已停止查询。若微信提示安全限制，请暂停扫码。'
+        : '微信登录未完成，已停止查询。请在微信官方客户端查看安全提醒，勿重复扫码。',
+    }
+  }
   const safe: Record<string, string | number | boolean> = {}
   for (const key of ['ticket', 'key', 'url', 'image', 'qrBase64', 'status', 'message', 'wxid', 'nickname', 'alias']) {
     if (typeof source[key] === 'string') safe[key] = source[key]
@@ -29,6 +38,7 @@ export const WECHAT_PROXY_ALLOWLIST: readonly {
   { path: '/login/qr', method: 'POST', timeoutMs: 60_000, project: safeQr },
   { path: '/login/qr/status', method: 'GET', project: safeQr },
   { path: '/contacts', method: 'GET' },
+  { path: '/account/sync', method: 'POST' },
   { path: '/groups', method: 'GET' },
   { path: '/contact', method: 'GET' },
   { path: '/stickers', method: 'GET' },
@@ -63,5 +73,18 @@ export function proxyToWechatChannel(request: PanelRequest, deps: WechatProxyDep
     ...(token ? { headers: { 'x-channel-token': token, authorization: `Bearer ${token}` } } : {}),
     ...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
     ...(deps.log === undefined ? {} : { log: deps.log }),
+  }).then(result => {
+    const path = (request.body as { path?: string } | undefined)?.path
+    if (!result.ok && (path === '/login/qr' || path === '/login/qr/status')) {
+      const reason = result.reason ?? ''
+      if (/安全限制|非官方客户端|安全提醒|限制.{0,10}扫码/u.test(reason)) {
+        return { ...result, reason: '微信安全限制，已停止扫码。请在微信官方客户端查看安全通知。' }
+      }
+      if (/已有登录会话|重复申请|重复操作/u.test(reason)) {
+        return { ...result, reason: '已有微信登录会话或任务，请勿重复申请。' }
+      }
+      return { ...result, reason: '微信登录不可用，请核实微信安全提醒和接入服务状态。' }
+    }
+    return result
   })
 }
