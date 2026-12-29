@@ -67,6 +67,8 @@ export interface ProactiveCandidate {
   readonly greeting?: GreetingKind
   readonly care?: import('./initiative.ts').GreetingCare
   readonly dailyDiscovery?: boolean
+  /** Opaque host-issued revision. An earlier plan is invalid after a new owner turn. */
+  readonly threadRef?: string
   readonly materialText?: string
   /** 重要度 0–1（来自素材 `importance`）。 */
   readonly importance: number

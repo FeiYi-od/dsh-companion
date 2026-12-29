@@ -82,6 +82,16 @@ test('成长说明区分交流和事项，用实例讲清六层记忆及跨渠�
   assert.doesNotMatch(render('sharing-history'), /六层记忆/)
 })
 
+test('未完对话说明区分话题记录、对话中续聊和主动发起', () => {
+  const growth = render('growth').replace(/<[^>]+>/g, '')
+  const settings = render('capabilities').replace(/<[^>]+>/g, '')
+  assert.match(growth, /开启话题跟进.*模型.*已验证的主人私聊.*还没聊完.*何时.*未完对话/)
+  assert.match(growth, /对话中.*开启主动消息.*主动发消息.*忙.*拒绝/)
+  assert.match(growth, /关闭话题跟进会停止记录未完对话/)
+  assert.match(settings, /关闭主动消息.*仍可以在对话中/)
+  assert.doesNotMatch(settings, /早安|饭点|晚安/)
+})
+
 test('连接守护解释独立实测、后台恢复边界、历史和人工登录', () => {
   const text = render('connection-alerts').replace(/<[^>]+>/g, '')
   for (const term of ['平台健康矩阵', '登录、接收、发送、回执和浏览', '未知', '本机时区', '模型和沙箱',

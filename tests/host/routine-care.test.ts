@@ -5,7 +5,6 @@ import {createShareFeedback} from '../../src/host/dsh/share-feedback.ts'
 import {careMaterial, lifeDetail} from '../../src/core/proactive/initiative.ts'
 import {adaptiveSharingDesire} from '../../src/core/proactive/policy.ts'
 import {groundedInitiative} from '../../src/host/dsh/proactive-share-composer.ts'
-import {createContinuityTurns} from '../../src/host/dsh/continuity-turns.ts'
 
 const min=60000
 const noon=Date.parse('2026-12-27T12:00:00Z')
@@ -13,7 +12,7 @@ const key='share:p-owner:greeting:meal:day:lunch'
 function setup(t:TestContext){
   const db=new DatabaseSync(':memory:')
   t.after(()=>db.close())
-  let identity='A'
+  const identity='A'
   let clock=noon
   const open=()=>createShareFeedback(db,{identity:()=>identity,now:()=>clock})
   const feedback=open()
@@ -22,9 +21,9 @@ function setup(t:TestContext){
   }
   function reply(text:string,turn='one',at=noon+120*min){
     clock=at
-    feedback.receive({platform:'wechat',key:'event'+turn,text,turn,at})
+    feedback.receive({platform:'wechat',key:'event'+turn,text,at})
   }
-  return {db,open,feedback,lunch,reply,swap:()=>{identity=identity==='A'?'B':'A'}}
+  return {feedback,lunch,reply}
 }
 
 test('早安、午饭和晚安不占回应次数、意愿和冷却，关心最多一次，过后自然恢复', t=>{
@@ -49,54 +48,22 @@ test('早安、午饭和晚安不占回应次数、意愿和冷却，关心最�
   assert.ok(f.inspect(noon+725*min).moodDelta<0)
 })
 
-test('跨平台回来消除失落，只有当前回合能接上没答的午饭问题，合并消息中补答后失效',t=>{
-  const {feedback:f,lunch,reply,open,swap}=setup(t)
-  const now=noon+120*min
-  const turns=createContinuityTurns(()=> 'A',()=>now,0)
-  const a=turns.enqueue('session','first')
-  turns.claim('session','first',1)
+test('从另一个平台回来已能解除问候等待，不要求同话题作答',t=>{
+  const {feedback:f,lunch,reply}=setup(t)
   lunch()
-  reply('大肥鱼我回来啦，刚才在睡午觉',a.id)
-  assert.equal(f.replyAt(key),now)
-  assert.equal(f.inspect(now).moodDelta,0)
-  assert.equal(f.care(now),undefined)
-  const hint=()=>open().returnPrompt(turns.query('session').exclude,now)
-  assert.match(hint(),/午饭/)
-  swap();assert.equal(hint(),'');swap()
-  assert.equal(f.returnPrompt(new Set(['another']),now),'')
-  const b=turns.enqueue('session','second')
-  turns.claim('session','second',1)
-  reply('对了，中午吃的是牛肉面',b.id)
-  assert.equal(hint(),'')
+  reply('大肥鱼我回来啦，刚才在睡午觉')
+  assert.equal(f.replyAt(key),noon+120*min)
+  assert.equal(f.inspect(noon+120*min).moodDelta,0)
+  assert.equal(f.care(noon+120*min),undefined)
 })
 
-test('普通回复提出的餐食问题也只接一次，忙碌时留到空闲再说',t=>{
-  const {feedback:f,reply}=setup(t)
-  f.askedMeal(noon,'你午饭吃的啥呀？')
+test('正在忙只暂时停止打扰',t=>{
+  const {feedback:f,lunch,reply}=setup(t)
+  lunch()
   reply('我在忙')
   assert.equal(f.inspect(noon+120*min).busy,true)
-  assert.equal(f.returnPrompt(new Set(['one']),noon+120*min),'')
   reply('刚忙完，现在有空了','two',noon+130*min)
-  assert.match(f.returnPrompt(new Set(['two']),noon+130*min),/午饭/)
-  f.askedMeal(noon+131*min,'那你中午吃什么啦？')
-  reply('我回来啦','three',noon+166*min)
-  assert.equal(f.returnPrompt(new Set(['three']),noon+166*min),'')
-})
-
-for(const response of ['不想说了','中午没吃','一碗面','医院有急事','吃过了','换个话题','我想先休息']) {
-  test('回来不催问 · '+response,t=>{
-    const {feedback:f,lunch,reply}=setup(t)
-    lunch();reply(response)
-    assert.equal(f.inspect(noon+120*min).moodDelta,0)
-    assert.equal(f.returnPrompt(new Set(['one']),noon+120*min),'')
-  })
-}
-test('私聊清除和超时都能撤下问题',t=>{
-  const {feedback:f,lunch,reply}=setup(t)
-  lunch();reply('在吗')
-  assert.equal(f.returnPrompt(new Set(['one']),noon+620*min),'')
-  f.clear()
-  assert.equal(f.returnPrompt(new Set(['one']),noon+120*min),'')
+  assert.equal(f.inspect(noon+130*min).busy,false)
 })
 test('关心和轻松问题允许自然改写，不能断言对方在睡或指责未回复',()=>{
   assert.ok(groundedInitiative('是不是还没醒呀，小懒猪～',careMaterial.morning,'greeting'))

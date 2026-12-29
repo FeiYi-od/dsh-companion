@@ -39,7 +39,7 @@ export interface GrowthReview {
 
 export interface GrowthTopic {
   id: string
-  kind: 'question' | 'promise' | 'share' | 'followup'
+  kind: 'question' | 'promise' | 'share' | 'followup' | 'conversation'
   text: string
   status: 'open' | 'done' | 'dismissed'
   createdAt: number

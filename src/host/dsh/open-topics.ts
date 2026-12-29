@@ -7,7 +7,7 @@ import type { RecallEvent } from './continuity-types.ts'
 type Input = { persona: string; scope: string; at: number; text: string }
 type Event = Input & { id: string; role: 'user' | 'assistant' | 'share' }
 export type RecentExchange = Pick<RecallEvent, 'id' | 'role' | 'at' | 'text'> & { platform?: string }
-type Kind = 'question' | 'promise' | 'share' | 'followup'
+type Kind = 'question' | 'promise' | 'share' | 'followup' | 'conversation'
 export type OpenTopic = {
   id: string
   kind: Kind
@@ -24,14 +24,14 @@ const RECEIPT_TTL = 32 * DAY // 覆盖最长的相对延时加承诺保留期
 const RECENT_LIMIT = 48
 const platforms = new Set(['qq', 'wechat', 'bilibili', 'zhihu', 'tieba', 'xiaoheihe', 'douyin', 'native', 'dsh'])
 const lifetime = { question: 2 * DAY, promise: 14 * DAY, share: 7 * DAY, followup: 7 * DAY }
-const label = { question: '主人提问', promise: '你曾答应', share: '你发过的分享', followup: '待跟进' }
+const label = { question: '主人提问', promise: '你曾答应', share: '你发过的分享', followup: '待跟进', conversation:'未完对话' }
 const day = (localMs: number) => Math.floor(localMs / DAY)
 const clock = (localMs: number) => new Date(localMs).toISOString().slice(5, 16).replace('T', ' ')
 const valid = (persona: string, scope: string, at: number) =>
   scope === 'owner' && typeof persona === 'string' && !!persona.trim() && !persona.includes('\0') &&
   Number.isSafeInteger(at) && at >= 0 && at < 8.63e15
 
-function cleanTopicText(text: string) {
+export function cleanTopicText(text: string) {
   if (typeof text !== 'string' || !safeForPrivateContext(text)) return ''
   const body = text.replace(/(?:https?:\/\/|www\.)[^\s，。！？；]+/giu, '[链接]').replace(/\[CQ:[^\]]*\]/giu, '')
     .replace(/\r\n?/gu, '\n').replace(/[^\S\n]+/gu, ' ').replace(/(?!\n)\p{C}/gu, '').trim()
@@ -106,7 +106,7 @@ function promised(s: string) {
     && (forOwner || /我.{0,8}(?:查|找|搜|看看|整理|跟进|回复|发|提醒)/u.test(body))
 }
 
-function userKind(s: string): Kind | undefined {
+function userKind(s: string): Exclude<Kind,'conversation'> | undefined {
   if (/^(?:请问|问一下|还有|我想问(?:一下)?|(?:我)?有[几一二两三四五六七八\d]+个问题)[：:，, ]*$/u.test(s)) return
   if (/^(?:没什么|没啥|不用谢|没问题|好的?|嗯+|哈哈+|是的|晚安|早安|谢谢|行了|我知道了)[呀啊呢哦啦！!]*$/u.test(s)) return
   if (!/[?？]/u.test(s)) {
@@ -323,7 +323,7 @@ export function answersQuestion(question: OpenTopic, questions: readonly OpenTop
 }
 
 // 消息去重独立于话题状态。只保留不可读的事件指纹，撤回或解绑后重放也不能复活原文。
-const fingerprint = (persona: string, scope: string, id: string) =>
+export const fingerprint = (persona: string, scope: string, id: string) =>
   createHash('sha256').update(JSON.stringify([persona, scope, id])).digest('hex')
 
 function topic(row: Record<string, unknown>): OpenTopic[] {
@@ -370,14 +370,14 @@ export function createOpenTopics(db: DatabaseSync, offsetMinutes = 480, readRece
   const add = db.prepare(`INSERT INTO companion_open_topic
     (id, persona, scope, origin, kind, text, created_at, due_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)`)
   const close = db.prepare(`UPDATE companion_open_topic SET status=?, closed_by=?
-    WHERE persona=? AND scope=? AND id=? AND status='open' AND kind IN ('question','promise','followup')`)
+    WHERE persona=? AND scope=? AND id=? AND status='open' AND kind IN ('question','promise','followup','conversation')`)
   const remove = db.prepare('DELETE FROM companion_open_topic WHERE persona=? AND scope=? AND origin=?')
   const restore = db.prepare(`UPDATE companion_open_topic SET status='open', closed_by=NULL
     WHERE persona=? AND scope=? AND closed_by=?`)
   const purge = db.prepare('DELETE FROM companion_open_topic WHERE persona=? AND scope=?')
   // Apply the kind predicate before the limit. Old sharing rows may outnumber real items by orders of magnitude.
   const tasks = db.prepare(`SELECT id,kind,text,status,created_at,due_at FROM companion_open_topic
-    WHERE persona=? AND scope=? AND created_at<=? AND expires_at>? AND kind IN ('question','promise','followup')
+    WHERE persona=? AND scope=? AND created_at<=? AND expires_at>? AND kind IN ('question','promise','followup','conversation')
     ORDER BY created_at DESC, rowid DESC LIMIT 128`)
   const active = db.prepare(`SELECT id,kind,text,status,created_at,due_at FROM companion_open_topic
     WHERE persona=? AND scope=? AND created_at<=? AND expires_at>? AND kind=? AND status='open'

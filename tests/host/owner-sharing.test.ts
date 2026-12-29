@@ -59,7 +59,8 @@ function fixture(t: TestContext) {
     if (!String(url).startsWith('http://127.0.0.1:18080/')) throw Error('isolated test')
     const input = String(init?.body)
     prompts.push(input)
-    const text = input.includes('午间饭点之后') ? '今天有睡午觉吗？' : input.includes('中午的饭点') ? '你中午吃了什么呀？' :
+    const text = input.includes('未完对话') && input.includes('旧吉他') ? '旧吉他修得怎么样啦？' :
+      input.includes('午间饭点之后') ? '今天有睡午觉吗？' : input.includes('中午的饭点') ? '你中午吃了什么呀？' :
       input.includes(first) ? '我总觉得流星的轨迹像是夜空里的一笔签名。'
       : input.includes(second) ? '原来修复旧书的时候，纸张也得先慢慢放松呀。' : '深海里没阳光也能长出这样的小花园，真奇妙。'
     const content = JSON.stringify({ action: 'send', text })
@@ -180,13 +181,38 @@ test('longer-term preferences require original evidence and an active verified o
 
 const neutral = { warmth: 0.5, silent: 0, moodDelta: 0, busy: false, interests: [], state: '', reason: '', prompt: '', pending: 0 }
 
-test('饭点提问只在回执后写入，跨平台主人回来撤下关心候选并接回原问题',async t=>{
+test('独立接话须匹配实时计划，未开口的计划可撤销，真实回执后不会重发',async t=>{
+  const f=fixture(t)
+  const h=await f.open()
+  const text='我送去返修的旧吉他今天应该有消息'
+  const now=f.now()
+  const rev='instrument'
+  const item={...candidate('thread:'+rev,text,now),threadRef:rev,purpose:'followup' as const}
+  assert.equal(h.tick([item]).deliveries.length,0)
+  h.db.prepare("insert into companion_open_topic (id,persona,scope,origin,kind,text,created_at,expires_at) values (?,?,'owner',?,'conversation',?,?,?)")
+    .run('id',h.id,'fixture',text,now-HOUR,now+HOUR)
+  h.db.prepare("insert into companion_thread_plan(id,persona,role,offer,revision,changed_by) values (?,?,'user',?,?,?)")
+    .run('id',h.id,now,rev,'fixture')
+  const dry=h.tick([item])
+  assert.equal(dry.deliveries.length,1,dry.skippedReason)
+  assert.equal(f.sent.length,0)
+  h.db.prepare("update companion_open_topic set status='dismissed' where id='id'").run()
+  assert.equal(h.tick([item]).deliveries.length,0)
+  h.db.prepare("update companion_open_topic set status='open' where id='id'").run()
+  assert.equal(h.tick([item],false).deliveries.length,1)
+  await until(()=>h.runtime.outboxEntries()[0]?.state==='acked')
+  assert.equal(h.db.prepare('select asked from companion_thread_plan').get()?.asked,1)
+  assert.equal(h.tick([item],false).deliveries.length,0)
+  assert.equal(f.sent.length,1)
+})
+
+test('只在回执后交给通用模型判断，跨平台主人回来撤下关心候选',async t=>{
   const f=fixture(t)
   f.advance(3)
   const h=await f.open()
   const at=f.now()
   const meal={...candidate('greeting:meal:noon','中午的饭点，想问你吃了什么。',at),greeting:'meal' as const}
-  const count=()=>h.db.prepare('select count(*) as n from companion_meal_thread').get()!.n
+  const count=()=>h.db.prepare('select count(*) as n from companion_thread_input').get()!.n
   assert.equal(h.tick([meal]).deliveries.length,1)
   assert.equal(count(),0)
   assert.equal(h.tick([meal],false).deliveries.length,1)
@@ -200,9 +226,7 @@ test('饭点提问只在回执后写入，跨平台主人回来撤下关心候�
   assert.equal(h.tick([care]).deliveries.length,1)
   f.advance(.5)
   await h.inbound('wxid_fixture','睡醒啦，我回来了')
-  const row=h.db.prepare('select turn from companion_meal_thread').get()
-  assert.ok(row?.turn)
-  assert.match(feedback.returnPrompt(new Set([String(row.turn)]),f.now()),/午饭/)
+  assert.deepEqual(h.db.prepare('select role from companion_thread_input order by seq').all().map(r=>r.role),['share','user'])
   assert.equal(feedback.care(f.now()),undefined)
   assert.equal(feedback.inspect(f.now()).moodDelta,0)
   assert.equal(h.tick([care]).deliveries.length,0)

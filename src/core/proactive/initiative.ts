@@ -58,6 +58,7 @@ export function companyOpportunity(input: {
 }
 
 export function purposeOf(candidate: ProactiveCandidate, relation: string): InitiativePurpose {
+  if (candidate.threadRef) return 'followup'
   if (candidate.greeting || candidate.care) return 'greeting'
   if (candidate.purpose === 'company' || candidate.purpose === 'life') return candidate.purpose
   if (relation === 'continue' || relation === 'revisit') return 'followup'

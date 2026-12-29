@@ -1,4 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite'
+import {createConversationThreads} from './conversation-threads.ts'
 import {createCommitments} from './commitments.ts'
 import type {TaskPort} from './commitment-types.ts'
 import {createDailyReflection} from './daily-reflection.ts'
@@ -14,6 +15,7 @@ type Opt=Parameters<typeof createCharacterRecognition>[1]&{
   day:(time:number)=>string
   generate:(prompt:string)=>Promise<string>
   checkAnswer?:(prompt:string)=>Promise<string>
+  decideThreads?:(prompt:string)=>Promise<string|undefined>
   /** Only the active persona/world's verified private messages and confirmed deliveries. */
   recent?:()=>readonly RecallEvent[]
   archive?:()=>ArchiveOverview
@@ -37,6 +39,11 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
   const work=opt.taskPort?createCommitments(db,{...opt,enabled:()=>!closed&&settings().topics,port:opt.taskPort}):undefined
   let closed=false,epoch=0
   const warn=()=>opt.trace?.('陪伴成长暂不可用，保留原对话')
+  const threads=createConversationThreads(db,{...opt,
+    enabled:()=>!closed&&!!opt.decideThreads&&settings().topics,
+    generate:prompt=>opt.decideThreads?.(prompt)??Promise.resolve(undefined),
+    warn:()=>opt.trace?.('未完对话暂未核对，稍后重试'),
+  })
   function learned(persona:string,at:number,config:Settings){
     if(config.review)try{
       const {adjustments,preferences}=learning.snapshot(persona,scope,at)
@@ -105,6 +112,8 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
           }
         }catch{warn()}
       }
+      if(accepted&&role!=='failure'&&(route||role==='share')&&!id.startsWith('share:share:p-owner:thread:'))
+        threads.capture(role,id,accepted,at)
       if(role==='assistant'&&accepted)void covered(persona,id,accepted,at).catch(warn)
     }catch{warn()}
   }
@@ -112,16 +121,16 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
     epoch++
     try{work?.forget(persona,id)}catch{warn()}
     try{learning.forget(persona,scope,id,opt.now())}catch{warn()}
-    try{topics.forget(persona,scope,id,opt.now())}catch{warn()}
+    try{topics.forget(persona,scope,id,opt.now());threads.forget(persona,id)}catch{warn()}
     try{review.forget(persona,scope,id)}catch{warn()}
   }
-  function context(text:string){
+  function context(text:string,suppressCallback=false){
     if(closed)return ''
     try{
       const persona=opt.identity(),at=opt.now(),cfg=settings()
       const context=cfg.topics?topics.context({persona,scope,at,text}):''
       if(closed||persona!==opt.identity())return ''
-      return [context,work?.context(text),guidance(persona,at,cfg,false)].filter(Boolean).join('\n')
+      return [context,work?.context(text),cfg.topics&&!suppressCallback&&!learned(persona,at,cfg).preferences.busy?threads.hint(text,at):'',guidance(persona,at,cfg,false)].filter(Boolean).join('\n')
     }catch{warn();return ''}
   }
   async function tick(at:number){
@@ -158,7 +167,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
         }
         db.prepare('INSERT OR REPLACE INTO companion_growth_settings VALUES(?,?,?,?,?)').run(persona,...keys.map(k=>Number(config[k])))
         if(recognition&&!config.recognition)vision.reset(persona)
-        if(!config.topics)work?.pause()
+        if(!config.topics){work?.pause();threads.stop(persona)}
         if(wasReviewing&&!config.review)try{learning.pause(persona,scope,at)}catch{warn()}
         epoch++
         break
@@ -182,6 +191,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
         break
       case 'done':case 'dismiss':
         if(typeof q.id!=='string'||!topics.resolve(persona,scope,q.id,q.action))return fail('这个话题已处理或过期')
+        threads.invalidate()
         break
       default:return fail('未知操作')
     }
@@ -213,7 +223,7 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
         return result
       }catch{warn();return}
     },
-    handle,record,context,tick,portrait:vision.portrait,
+    handle,record,context,tick,portrait:vision.portrait,threads,
     taskTick:async(at:number)=>{if(!closed&&db.isOpen)try{await work?.tick(at)}catch{warn()}},
     forget(id:string){
       if(closed)return
@@ -239,13 +249,13 @@ export function createCompanionGrowth(db:DatabaseSync,opt:Opt){
         if(mode==='all'){
           for(const row of db.prepare(`SELECT persona FROM companion_open_topic UNION SELECT persona FROM companion_recent_exchange
             UNION SELECT persona FROM companion_reflection_event UNION SELECT persona FROM companion_daily_reflection
-            UNION SELECT persona FROM companion_reflection_clock UNION SELECT persona FROM companion_appearance_ref`).all()){
+            UNION SELECT persona FROM companion_thread_input UNION SELECT persona FROM companion_reflection_clock UNION SELECT persona FROM companion_appearance_ref`).all()){
             identities.add(String(row.persona))
           }
         }
-        for(const p of identities){topics.clear(p,scope,at);review.clear(p,scope);vision.clearLearned(p)}
+        for(const p of identities){topics.clear(p,scope,at);threads.stop(p);review.clear(p,scope);vision.clearLearned(p)}
       }catch{warn()}
     },
-    close(){closed=true;work?.close();epoch++;vision.reset()},
+    close(){closed=true;threads.invalidate();work?.close();epoch++;vision.reset()},
   }
 }

@@ -22,7 +22,7 @@ const tips = {
   pace: '主动分享留些间隔，等对方回应再续聊，不催回复。',
   brief: '先简短回答当前问题，按对方需要再展开。',
   ask: '一次只问一个必要的问题，给对方留出回应空间。',
-  topic: '当前对话自然涉及未完话题时，先确认进展，不主动追问或假定已经完成。',
+  topic: '先回应当前内容，再判断是否适合接回未完话题。不要催促或假定已经完成。',
 }
 type Focus = keyof typeof tips
 const isFocus = (value: unknown): value is Focus => typeof value === 'string' && Object.hasOwn(tips, value)

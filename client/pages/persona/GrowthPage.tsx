@@ -10,7 +10,9 @@ import { GrowthTasks } from './GrowthTasks.tsx'
 const switches = [
   ['recognition', '形象识别'], ['search', '联网查找'], ['review', '每日复盘'], ['topics', '话题跟进'],
 ] as const
-const kinds = { question: '提问', promise: '承诺', followup: '跟进' }
+const kinds = {
+  question: '提问', promise: '承诺', followup: '跟进', conversation: '未完对话',
+} satisfies Record<Exclude<GrowthTopic['kind'], 'share'>, string>
 const localTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
 type Controls = { busy: boolean; send: (action: GrowthAction) => Promise<boolean> }

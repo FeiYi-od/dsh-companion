@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { safeForPrivateContext } from '../../core/memory/pipeline.ts'
 import { digest } from '../../core/proactive/owner-topics.ts'
 import { isGreetingKey } from '../../core/proactive/initiative.ts'
-import { careWindow, createMealThread, greetingMood, utcMinute } from './routine-care.ts'
+import { careWindow, greetingMood, utcMinute } from './routine-care.ts'
 import { publicVideoLink } from './discovery-share.ts'
 
 const HOUR = 3_600_000
@@ -15,7 +15,7 @@ const HISTORY = 32 * DAY
 type Delivery = {
   key: string; title: string; body: string; at: number; platform: string; messageId?: string; followupOf?: string
 }
-type Incoming = { turn?: string; key: string; text: string; at: number; platform: string; replyTo?: string; quotedText?: string }
+type Incoming = { key: string; text: string; at: number; platform: string; replyTo?: string; quotedText?: string }
 type Match = { kind: 'continue' | 'revisit' | 'blocked' | 'new'; key?: string; reason?: string; explicit?: boolean }
 type Reaction = 'chat' | 'weak' | 'strong' | 'mention' | 'later' | 'done' | 'reject'
 type Event = {
@@ -383,7 +383,6 @@ const validAt = (at: number) => Number.isSafeInteger(at) && at >= 0 && at < 8.64
  */
 export function createShareFeedback(db: DatabaseSync, opts: { identity: () => string; now: () => number; minute?:(at:number)=>number }) {
   const minute=opts.minute??utcMinute
-  const meals=createMealThread(db,minute)
   db.exec('CREATE TABLE IF NOT EXISTS companion_share_feedback_cutoff (id INTEGER PRIMARY KEY CHECK(id=1), at_ms INTEGER NOT NULL);' +
     'CREATE TABLE IF NOT EXISTS companion_share_feedback (' +
     'seq INTEGER PRIMARY KEY, scope TEXT NOT NULL, marker TEXT NOT NULL, at_ms INTEGER NOT NULL, ' +
@@ -455,13 +454,11 @@ export function createShareFeedback(db: DatabaseSync, opts: { identity: () => st
         const part = prior && !prior.reply && at - prior.last.at < BURST
         const revisit = last && !part && !view.active(last.topic) && (input.followupOf || at - last.at >= GRACE)
         const kind = part ? 'part' : revisit ? 'revisit' : 'share'
-        if (/^share:[^:]+:(?:greeting|company|fact-|mat-)/u.test(key)) meals.sent(id,at,text)
         const body = norm(text)
         const fingerprint = (body ? digest(body) : '') + ':' + (linkDigest(input.body) ?? '')
         finish.run(kind, '', last?.topic ?? key, part ? prior.first.round : key, title, fingerprint, claim.lastInsertRowid)
       } else {
         const pause = pauseOf(text)
-        meals.received(id,at,text,pause,input.turn)
         const signal = reaction(view, input, text, pause)
         const item = signal?.item
         if (signal?.kind === 'strong' && view.topics.get(signal.item.topic)?.feedback?.kind === 'reject')
@@ -489,13 +486,6 @@ export function createShareFeedback(db: DatabaseSync, opts: { identity: () => st
       if (view.items.some(e=>isGreetingKey(e.key) && e.key.includes(':care:') && e.at>(view.last?.at??at-DAY) && at-e.at<DAY)) return
       return careWindow(item,at,minute,false)
     },
-    askedMeal(at:number,text:string) {
-      const id=scope()
-      if (id && validAt(at)) meals.sent(id,at,clean(text))
-    },
-    returnPrompt(turns:ReadonlySet<string>,at:number) {
-      return !turns.size || read(at).pause ? '' : meals.hint(scope(),turns,at)
-    },
     match(title: string, at: number): Match { return classify(read(at), clean(title).slice(0, 180)) },
     status(key: string) {
       const { view, round } = roundFor(key)
@@ -508,7 +498,6 @@ export function createShareFeedback(db: DatabaseSync, opts: { identity: () => st
         db.prepare('INSERT INTO companion_share_feedback_cutoff VALUES(1,?) ON CONFLICT(id) DO UPDATE SET at_ms=max(at_ms,excluded.at_ms)')
           .run(opts.now())
         db.exec('DELETE FROM companion_share_feedback')
-        meals.clear()
         cache = undefined
       })
     },

@@ -729,11 +729,39 @@ test('按渠道和发送方去重，重新进页和撤回后不沿用原片段�
   expect(errors).toEqual([])
 })
 
+test('未完对话显示记录时间和全文，无截止日，可完成或忽略', async ({ page }) => {
+  const view = empty()
+  const topic = { kind: 'conversation', status: 'open', createdAt: midnight }
+  view.topics = [
+    { ...topic, id: 'a', text: '聊到小说结局时，灯塔为什么熄灭了？' },
+    { ...topic, id: 'b', text: '周末想看的画展' },
+  ]
+  const { requests, errors } = await open(page, ({ action, id }) => {
+    if (id) view.topics.find(item => item.id === id).status = action === 'done' ? 'done' : 'dismissed'
+    return view
+  }, true)
+  const panel = tasks(page)
+  const rows = panel.getByRole('listitem')
+  await expect(panel).toContainText('2 条')
+  await expect(rows.first()).toContainText(/未完对话.*记录于 .*00:00.*聊到小说结局时，灯塔为什么熄灭了？/)
+  await expect(panel).not.toContainText('到期')
+  await expect(timeline(page).getByRole('listitem')).toHaveCount(0)
+  await checkWidth(page)
+  await button(rows.first(), '完成').click()
+  await expect(rows).toHaveCount(1)
+  await expect(rows).toContainText('周末想看的画展')
+  await button(rows.first(), '忽略').click()
+  await expect(panel).toContainText('0 条')
+  expect(requests).toEqual([{ action: 'view' }, { action: 'done', id: 'a' }, { action: 'dismiss', id: 'b' }])
+  expect(errors).toEqual([])
+})
+
 test('关闭话题跟进后隐藏旧宿主残留，角色切换失败不展示旧快照', async ({ page }) => {
   const view = empty()
   view.topics = [
     { id: 'a', kind: 'question', status: 'open', createdAt: midnight, text: '这本书有几卷？' },
     { id: 'b', kind: 'share', status: 'open', createdAt: midnight, text: '今天的书单' },
+    { id: 'c', kind: 'conversation', status: 'open', createdAt: midnight, text: '上次聊到的书评' },
   ]
   const { errors } = await open(page, body => {
     if (body.action === 'settings') {
@@ -744,6 +772,7 @@ test('关闭话题跟进后隐藏旧宿主残留，角色切换失败不展示�
   })
   const toggle = page.getByRole('switch', { name: '话题跟进' })
   await expect(tasks(page)).toContainText('这本书有几卷')
+  await expect(tasks(page)).toContainText('上次聊到的书评')
   await expect(timeline(page)).toContainText('今天的书单')
   await toggle.click()
   await expect(timeline(page)).toContainText('话题跟进已关闭')
