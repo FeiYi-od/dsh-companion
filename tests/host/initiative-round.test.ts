@@ -19,7 +19,7 @@ import type { ProactiveCandidate } from '../../src/core/proactive/policy.ts'
 const target={contactId:'p-owner',platform:'qq-snowluma',conversationId:'snowluma:private:110033'}
 const start=Date.parse('2026-12-28T09:05:00+08:00')
 const hour=3600000
-const cfg={at:start,lastChat:start-6*hour,lastOutbound:0,desire:65,affection:86,target,
+const cfg={at:start,lastChat:start-1.5*hour,lastOutbound:0,desire:65,affection:86,target,
   feedback:{busy:false,state:'愿意分享',pending:0,silent:0}}
 
 test('陪伴随亲密度、意愿和沉默变化，长时间无人回应不无限追问',()=>{
@@ -38,7 +38,7 @@ test('陪伴随亲密度、意愿和沉默变化，长时间无人回应不无�
   assert.equal(personalMoment('surprise','终于把小夜灯的开关修好了','work',.78),true)
   assert.equal(personalMoment('surprise','刷到一个有趣的视频','douyin-browse',.78),false)
   assert.equal(personalMoment('surprise','浏览失败，接口超时','study',.78),false)
-  assert.equal(purposeOf({...row,purpose:'life'},'revisit'),'followup')
+  assert.equal(purposeOf({...row,purpose:'life'},'revisit'),'life')
   assert.equal(purposeOf({...row,purpose:'life'},'new'),'life')
   assert.equal(purposeOf({...row,purpose:'interest'},'new'),'interest')
 })

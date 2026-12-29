@@ -8,7 +8,7 @@ import { adaptiveSharingDesire, DEFAULT_POLICY, scoreProactiveCandidate, type Pr
 import type { QueueSnapshot } from '../../core/proactive/queue.ts'
 import { extractSharedLinks } from './shared-link-inbox.ts'
 import { discoveryLinkId, publicVideoLink } from './discovery-share.ts'
-import { purposeOf } from '../../core/proactive/initiative.ts'
+import { purposeOf, isGreetingKey, isDiscoveryKey } from '../../core/proactive/initiative.ts'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -21,9 +21,10 @@ type Options = {
   verified(target: Target): boolean
   feedback?(at: number): ShareFeedback
   match?(title: string, at: number): TopicMatch
+  lastChat?(): number
   persona?(): SharePersona
 }
-type LedgerPrint = SharePrint & { turn?: string }
+type LedgerPrint = SharePrint & { turn?: string; purpose?: string }
 type Evaluated = TopicMatch & { print: LedgerPrint; score: number }
 type Check = { reason: string; match?: Evaluated }
 
@@ -162,10 +163,20 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
       .all(id, Math.max(since + 1, at - 7 * DAY), at)
     const used = history.filter(row => row.day === day && (row.kind === 'send' || row.kind === 'legacy')).length
     const fingerprints = history.flatMap(row => row.fingerprint === '{}' ? [] : [{
-      at: Number(row.at_ms), print: JSON.parse(String(row.fingerprint)) as LedgerPrint,
+      at: Number(row.at_ms), key:String(row.intent), print: JSON.parse(String(row.fingerprint)) as LedgerPrint,
     }])
     const feedback = opt.feedback?.(at)
-    const desire = adaptiveSharingDesire(feedback, opt.persona?.())
+    const persona = opt.persona?.()
+    const desire = adaptiveSharingDesire(feedback, persona)
+    const personalDesire = adaptiveSharingDesire(feedback && {...feedback, pending:0,silent:0,
+      warmth:Math.max(.5,feedback.warmth),moodDelta:0,greetingMoodDelta:0}, persona)
+    const lastChat = opt.lastChat?.() ?? 0
+    const personal = fingerprints.filter(row => row.print.purpose==='life' || /^share:[^:]+:company:/u.test(row.key))
+    const lastPersonal = personal[0]?.at ?? 0
+    const personalSilent = personal.filter(row => row.at>lastChat && at-row.at<DAY).length
+    const discoveredToday = history.some(row => row.day===day && isDiscoveryKey(String(row.intent)) &&
+      (row.kind==='send'||row.kind==='legacy'))
+    const lastGreeting = fingerprints.find(row => isGreetingKey(row.key))
     const reason = !transition ? '分享历史尚未核实，暂停分享' : !enabled() ? '主动消息开关已关闭'
       : feedback?.busy || feedback?.state === '暂不打扰' ? '主人正在忙或休息，暂不打扰' : ''
 
@@ -178,12 +189,12 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
 
     // Only post-upgrade reservations have a turn fingerprint. A recent opening makes another
     // less attractive; a fresh follow-up can go straight through. Never infer mood from this log.
-    const recent = fingerprints.find(row => row.print.turn)
+    const recent = fingerprints.find(row => row.print.turn && !isGreetingKey(row.key))
     const recency = recent ? 0.55 * Math.exp(-(at - recent.at) / (HOUR * (1.25 - desire / 100))) : 0
     // One strong reply can stay current across many scheduler ticks. Fade the pressure from
     // a burst of still-pending follow-ups, and clear it immediately when the owner asks again.
     const burst = feedback?.pending ? fingerprints.reduce((sum, row) =>
-      row.print.turn === turn ? sum + 0.08 * Math.exp(-(at - row.at) / HOUR) : sum, 0) : 0
+      !isGreetingKey(row.key) && row.print.turn === turn ? sum + 0.08 * Math.exp(-(at - row.at) / HOUR) : sum, 0) : 0
     const pressure = Math.min(0.4, Math.max(0, feedback?.silent ?? 0) * 0.09 + Math.max(0, feedback?.pending ?? 0) * 0.24)
     let match: ReturnType<typeof ownerTopics> | undefined
     function check(candidate: ProactiveCandidate, body = '', chat = false): Check {
@@ -201,10 +212,22 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
       const social = purpose === 'company' || purpose === 'greeting'
       // A recurring greeting is a new opportunity, not a sequel to yesterday's
       // message. Keep explicit preferences, quiet periods and actual body dedup.
-      const topic:TopicMatch = social && !relation.explicit ? {kind:'new'} : relation
-      if (purpose === 'interest' && !related.rank && !chat && topic.kind === 'new') return { reason: related.reason }
-      const print = sharePrint(candidate.dedupeKey, social ? '' : title, related.hits, body, candidate.shareMeta?.publicLink)
+      const personalContact = social || purpose==='life'
+      const topic:TopicMatch = personalContact && !relation.explicit ? {kind:'new'} : relation
+      const fallback = purpose==='interest' && !related.rank && !chat && topic.kind==='new'
+      if (fallback && !(candidate.dailyDiscovery && isDiscoveryKey(candidate.intentKey) && !discoveredToday &&
+          opt.day(candidate.createdAtMs)===day && at-candidate.createdAtMs>=20*60_000)) return { reason: related.reason }
+      const print = sharePrint(candidate.dedupeKey, social ? '' : title, personalContact ? [] : related.hits, body, candidate.shareMeta?.publicLink)
       if (fingerprints.some(row => duplicateShare(print, row.print))) return { reason: '近期已分享相同素材或相似内容' }
+      if (!chat && candidate.dailyDiscovery && opt.day(candidate.createdAtMs)!==day)
+        return { reason:'昨日见闻不跨日补发' }
+      if (!chat && topic.kind!=='continue' && lastGreeting && at-lastGreeting.at<12*60_000)
+        return { reason:'刚打过招呼，避免连续推送' }
+      if (!chat && purpose==='life' && lastPersonal && at-lastPersonal<(75+85*Math.min(4,personalSilent))*60_000)
+        return {reason:'留些时间再聊下一件生活小事'}
+      // Keep independent messages from arriving back-to-back while the owner is away.
+      if (!chat && topic.kind!=='continue' && recent && at-recent.at<(recent.at>lastChat ? 50 : 25)*60_000)
+        return {reason:'先给上轮分享留些回应空间'}
       if (topic.kind === 'blocked') return { reason: topic.reason || '上次的话题暂时没有新进展' }
 
       const continuing = topic.kind === 'continue'
@@ -214,9 +237,9 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
         purpose==='life' ? Math.max(candidate.importance,candidate.shareValue??0) : candidate.shareValue ?? candidate.importance
       if (!Number.isFinite(value) || value < 0.55 || !Number.isFinite(candidate.relevance))
         return { reason: '内容不够具体，暂不分享' }
-      const sharingDesire = chat ? 1 : continuing ? Math.max(0.65, desire / 100) : desire / 100
+      const sharingDesire = chat ? 1 : personalContact ? personalDesire/100 : fallback ? Math.max(.52,desire/100) : continuing ? Math.max(0.65, desire / 100) : desire / 100
       const scored = scoreProactiveCandidate({ ...candidate, shareValue: value, sharingDesire }, DEFAULT_POLICY.minScore)
-      const cost = chat ? 0 : continuing ? burst : recency + pressure
+      const cost = chat || personalContact ? 0 : continuing ? burst : fallback ? Math.min(.06,pressure) : recency + pressure
       if (!Number.isFinite(scored.score) || !Number.isFinite(cost) || scored.score < scored.threshold + cost)
         return { reason: cost ? '先给上轮分享留些回应空间' : '当前分享意愿较低，暂不另开话题' }
 
@@ -224,16 +247,17 @@ export function createOwnerSharing(db: DatabaseSync, opt: Options) {
       if (body && draft && (draft.revision !== revision || draft.kind !== topic.kind || draft.key !== topic.key))
         return { reason: '来信、话题或分享记录已变化，放下原候选' }
       if (!chat && !body) drafts.set(candidate, { revision, ...topic })
-      const rank = continuing ? 5 : topic.kind === 'revisit' ? Math.max(related.rank, 3) : related.rank
+      const rank = candidate.care ? 2.35 : purpose==='greeting' ? 2.6 : purpose==='company' ? 1.5 :
+        purpose==='life' ? 1.6 - .1*(at-candidate.createdAtMs)/HOUR : fallback ? 1.65 : continuing ? 5 : topic.kind === 'revisit' ? Math.max(related.rank, 3) : related.rank
       return {
-        reason: purpose==='greeting' ? '日程里适合打招呼的时刻' : purpose==='company' ? '有阵子没聊，想陪你说说话' :
+        reason: fallback ? '今天还没有分享见闻，挑一个自己觉得有趣的细节' : candidate.care ? '顺着问候轻轻关心一句' : purpose==='greeting' ? '日程里适合打招呼的时刻' : purpose==='company' ? '有阵子没聊，想陪你说说话' :
           purpose==='life' ? '有件亲历的事想跟你说' :
           continuing ? '顺着主人正在聊的话题' : topic.kind === 'revisit' ? '之前聊过的话题有了新内容' : related.reason,
-        match: { ...topic, print: { ...print, turn }, score: rank + scored.score - cost },
+        match: { ...topic, print: { ...print, turn, purpose }, score: rank + scored.score - cost },
       }
     }
-    const lastOutbound = history.find(row => row.kind === 'send' || row.kind === 'legacy')?.at_ms
-    return { day, used, desire, reason, check, lastOutbound: Number(lastOutbound??0) }
+    const lastOutbound = history.find(row => !isGreetingKey(String(row.intent)) && (row.kind === 'send' || row.kind === 'legacy'))?.at_ms
+    return { day, used, desire, reason, check, lastPersonal, personalSilent, personalDesire, lastOutbound: Number(lastOutbound??0) }
   }
 
   return {

@@ -186,16 +186,19 @@ const greetingCues = [
   { occasion: /晚安|晚上|睡前|睡觉|准备休息|夜里|夜间|入睡|好梦/u,
     speech: /晚安|好梦|做个.{0,4}梦|睡个|睡得|睡好|安眠|明天见/u },
   { occasion: /饭点|饭时|吃饭|用餐|[早午晚][饭餐]|午间|中午/u,
-    speech: /饭点|[早午晚][餐饭]|吃(?:点|个|顿|得|饭|好|饱)|这顿|胃口|开饭|用餐|午安/u },
+    speech: /饭点|[早午晚][餐饭]|吃(?:点|个|顿|得|饭|好|饱)|吃(?:了|的|的是|了点|点)?(?:什么|啥)|这顿|胃口|开饭|用餐|午安/u },
 ]
 
 function matchesGreeting(line: string, material: string): boolean {
+  if (material.includes('早安之后')) return /没(?:睡)?醒|睡懒觉|赖床|多睡|小懒猪|睡个回笼觉/u.test(line)
+  if (material.includes('午间饭点之后')) return /午觉|午睡|眯一?会|歇一?会/u.test(line)
+  if (material.includes('晚安前后') || material.includes('深夜。如果')) return /睡着|睡了|晚安|好梦|早[点些]休息|早点睡|没睡/u.test(line)
   const cues = greetingCues.filter(cue => cue.speech.test(line))
   if (cues.length) return cues.every(cue => cue.occasion.test(material))
   return /你好呀|嗨呀|问声好|打个招呼|(?:祝你|愿你|希望你|今天).{0,10}(?:顺利|顺心|开心|好心情|轻松|愉快|舒服|自在|温柔|好运)/u.test(line)
 }
 
-const companyCue = /我在(?:呢|这|的|呀|啊|哦|身边|[,!。~]|$)|在你身边|陪陪?你|陪一会|想[起到念]?你|惦记你|抱抱|贴贴|冒个?泡|来(?:看看?你|找你|你这|晃一?下|打个招呼)|(?:想|来)(?:跟|和)你|想聊|我听着|你忙你的|慢慢来|辛苦啦/u
+const companyCue = /我在(?:呢|这|的|呀|啊|哦|身边|[,!。~]|$)|在你身边|陪陪?你|陪一会|想[起到念]?你|惦记你|抱抱|贴贴|冒个?泡|来(?:看看?你|找你|你这|晃一?下|打个招呼)|(?:想|来)(?:跟|和)你|想聊|我听着|你忙你的|慢慢来|辛苦啦|二选一|你(?:会|想|要|更喜欢|最想|更想|喜欢|选)|你.{0,8}(?:开心|有趣|好玩)|如果.{1,25}你/u
 
 // 心意和问候不提供出行、消费、见闻或共同记忆的事实依据。
 const personalEvent = /(?:我(?!没想到|还以为|觉得|在想|真想)|刚|今早|今天|昨[天晚]|上次|之前)[^,。!?]{0,8}(?:去[了过]|出门|回来|路过|遇[到见]|见到|碰到|[买吃喝拍做煮泡烤跑逛画写洗][过完了]|[买吃拍]到|梦[到见])|(?:刚|今天|昨天)去|亲眼|亲身|咱(?:俩|们)上次/u
@@ -204,7 +207,9 @@ const recallsConversation = /你(?:上次|之前|昨天|刚才)(?:跟我)?(?:说
 
 function personalMessage(speech: string, material: string, purpose: 'company' | 'greeting'): boolean {
   const line = speech.normalize('NFKC').replace(/[\s\p{Cf}]/gu, '')
-  if (personalEvent.test(line) || assumesOwner.test(line) || recallsConversation.test(line) ||
+  const check = purpose==='greeting' && /饭点|吃饭|午间/u.test(material)
+    ? line.replace(/(?:你)?今天(?:早上|中午|晚上|[早午晚][餐饭])?吃(?:了|的|的是|了点|点)?(?:什么|啥)/gu,'') : line
+  if (personalEvent.test(check) || /你(?:肯定|一定|果然|就是|又在).{0,5}(?:睡|醒|赖床)|怎么(?:还)?不回|都不理|怎么没回/u.test(line) || assumesOwner.test(line) || recallsConversation.test(line) ||
     /你(?:吃饭|睡觉|起床)了?吗|(?:我|刚|昨[天晚])[^,。!?]{0,6}[看听刷读][了完到过]/u.test(line) ||
     /我在[^,。!?]{0,10}(?:楼下|店里?|公园|车站|门口|路上)/u.test(line)) return false
   return purpose === 'company' ? companyCue.test(line) : matchesGreeting(line, material)
@@ -254,8 +259,8 @@ function hasExternalMaterial(ctx: ProactiveShareContext): boolean {
 }
 
 const purposeGuidance: Record<ProactiveSharePurpose, string> = {
-  company: '只表达此刻想起对方、愿意陪一会儿的心意。可以轻轻冒个泡，说完就停。别猜对方孤单、难过或需要安慰，别提多久没联系，也别找个事件当借口。',
-  greeting: '顺着素材对应的起床、饭点或睡前，送一句合时的小祝愿。别假定对方刚醒、没吃饭或在熬夜，不查岗，不督促作息。时段不合就放下。',
+  company: '想找对方聊天就自然开口，可以问个俏皮的小问题、玩个二选一，也可以只说想你。别猜对方孤单、难过或需要安慰，别提多久没联系，也别找个事件当借口。',
+  greeting: '顺着素材对应的起床、饭点或睡前，送一句合时的小祝愿。饭点可以好奇对方吃了什么。问候过了就按当下时段轻轻关心一句，可以猜测但别断定，也不要求回复。别假定对方刚醒、没吃饭或在熬夜，不查岗，不督促作息。时段不合就放下。',
   life: '从确实发生的生活小事里挑一个具体变化，说说自己的感受。计划、日程和人设背景不能证明做过什么，不补写场景、动作或结果。',
   interest: '挑一个有依据、让你觉得有趣的细节，用自己的话说说妙在哪里。别预设对方也喜欢，不写成新闻、推荐语或内容简介。',
   followup: '只顺着对方确实聊过的那个点，接一句新发现或新想法。别复述私聊，别杜撰共同经历，不追问进度。没有新意、对方已转题或拒绝就放下。',
@@ -308,7 +313,7 @@ function sharePrompt(ctx: ProactiveShareContext, decide: boolean): string {
 
   const role = name || identity ? `你是${name || '她'}${identity ? `（${identity}）` : ''}。` : ''
   const lines: string[] = [
-    role + (decide ? `你自己决定此刻是否值得和「${ownerName}」分享。今天一句都不发也可以。`
+    role + (decide ? `你自己决定此刻是否值得和「${ownerName}」分享。日常聊天、问候和分享自己的小事只要时机合适就可以开口，不需要兴趣匹配。`
       : `给「${ownerName}」写一句像平时聊天那样自然的主动消息。`),
     `【这次的心意 · ${initiativeLabels[purpose]}】`,
     purposeGuidance[purpose],
@@ -369,7 +374,8 @@ function sharePrompt(ctx: ProactiveShareContext, decide: boolean): string {
     lines.push(
       '【是否现在开口】',
       ctx.mode === 'chat' ? '正在聊天。先顾对方刚说的话，只有顺着同一话题才适合接下去。'
-        : '这次会单独开启一轮私聊。值得专门打扰对方吗？',
+        : personal || purpose==='life' ? '这次会单独开启一轮私聊，是平常的亲近和交流。对方没接上次问候也没关系，想聊就自然开口。'
+        : '这次分享一条真实见闻。优先对方感兴趣的，也可以分享你自己很喜欢的一处细节。',
       '结合性格、精力、心情、作息、近期交流和本话题反馈判断。明确拒绝优先于旧偏好，除非对方主动重开。转话题就放下旧内容。',
       '引用、追问、回发相关内容可以顺势接话。简短应答、表情、点赞只是弱信号，无关回复不算兴趣。没回不等于不喜欢，别追着问。',
       'send 现在自然想说，有具体依据和合适时机。defer 只适合等聊到相关话题再顺带提起。',
@@ -380,7 +386,7 @@ function sharePrompt(ctx: ProactiveShareContext, decide: boolean): string {
   }
   lines.push(
     '【开口时的说法】',
-    personal ? '一句心意或祝愿就够了，不必凑细节、换话题或要求对方回应。'
+    personal ? '一句闲聊、小问题或祝愿就够了，不必凑细节、换话题或要求对方回应。'
       : '只聊一个有感觉的细节，短评、一句感受或小吐槽都行。有真实关联才说哪里让你想起对方或之前的聊天，别猜对方的经历和态度。',
     '不把他人的见闻当作自己的亲历，不编造去过的地方、见过的人、吃过的东西或过去的对话。',
     '可以留个自然可接话的尾音，也可以说到这里就停。不必提问，不催看、不催回复、不抱怨冷落、不索要安慰。',

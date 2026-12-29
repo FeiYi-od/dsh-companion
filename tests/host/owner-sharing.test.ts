@@ -14,6 +14,8 @@ import { ToolRuntime } from '@deepseek-ai/dsh-tools'
 import { composeCompanion, type CompanionInit } from '../../src/index.ts'
 import { createPlatformSessionMap } from '../../src/core/turn/platform-session-map.ts'
 import { createModelRouteStore, CUSTOM_PROVIDER } from '../../src/host/dsh/model-routing.ts'
+import {createShareFeedback} from '../../src/host/dsh/share-feedback.ts'
+import {careOpportunity} from '../../src/core/proactive/initiative.ts'
 import { createOwnerSharing } from '../../src/host/dsh/owner-sharing.ts'
 import { createDailyReflection } from '../../src/host/dsh/daily-reflection.ts'
 import { createSharedLinkInbox } from '../../src/host/dsh/shared-link-inbox.ts'
@@ -57,7 +59,8 @@ function fixture(t: TestContext) {
     if (!String(url).startsWith('http://127.0.0.1:18080/')) throw Error('isolated test')
     const input = String(init?.body)
     prompts.push(input)
-    const text = input.includes(first) ? '我总觉得流星的轨迹像是夜空里的一笔签名。'
+    const text = input.includes('午间饭点之后') ? '今天有睡午觉吗？' : input.includes('中午的饭点') ? '你中午吃了什么呀？' :
+      input.includes(first) ? '我总觉得流星的轨迹像是夜空里的一笔签名。'
       : input.includes(second) ? '原来修复旧书的时候，纸张也得先慢慢放松呀。' : '深海里没阳光也能长出这样的小花园，真奇妙。'
     const content = JSON.stringify({ action: 'send', text })
     return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] })
@@ -176,6 +179,65 @@ test('longer-term preferences require original evidence and an active verified o
 })
 
 const neutral = { warmth: 0.5, silent: 0, moodDelta: 0, busy: false, interests: [], state: '', reason: '', prompt: '', pending: 0 }
+
+test('饭点提问只在回执后写入，跨平台主人回来撤下关心候选并接回原问题',async t=>{
+  const f=fixture(t)
+  f.advance(3)
+  const h=await f.open()
+  const at=f.now()
+  const meal={...candidate('greeting:meal:noon','中午的饭点，想问你吃了什么。',at),greeting:'meal' as const}
+  const count=()=>h.db.prepare('select count(*) as n from companion_meal_thread').get()!.n
+  assert.equal(h.tick([meal]).deliveries.length,1)
+  assert.equal(count(),0)
+  assert.equal(h.tick([meal],false).deliveries.length,1)
+  await until(()=>h.runtime.outboxEntries()[0]?.state==='acked')
+  assert.equal(count(),1)
+  f.advance(1)
+  const feedback=createShareFeedback(h.db,{identity:()=>h.id,now:f.now,minute:at=>Math.floor((at+8*HOUR)/60000)%1440})
+  const window=feedback.care(f.now())!
+  assert.equal(window?.period,'noon')
+  const care=careOpportunity({...qq,contactId:'p-owner'},f.now(),window)
+  assert.equal(h.tick([care]).deliveries.length,1)
+  f.advance(.5)
+  await h.inbound('wxid_fixture','睡醒啦，我回来了')
+  const row=h.db.prepare('select turn from companion_meal_thread').get()
+  assert.ok(row?.turn)
+  assert.match(feedback.returnPrompt(new Set([String(row.turn)]),f.now()),/午饭/)
+  assert.equal(feedback.care(f.now()),undefined)
+  assert.equal(feedback.inspect(f.now()).moodDelta,0)
+  assert.equal(h.tick([care]).deliveries.length,0)
+  assert.equal(f.sent.length,1)
+})
+
+test('今日见闻先等兴趣匹配，允许一次有内容的探索，和问候、闲聊分开',async t=>{
+  const f=fixture(t)
+  const h=await f.open()
+  const p=h.policy()
+  const firstTime=f.now()
+  const external=(n:number)=>discoveryShareCandidate({
+    title:n===1?first:third,atIso:new Date(firstTime).toISOString(),dateKey:'2026-12-25',
+    url:'https://example.org/stories/'+n,source:'报道',
+    summary:'天文学家将几百张长曝光照片合在一起，还原了整个夜空里清晰的弧线。'
+  },{...qq,contactId:'p-owner'},f.now(),.7,'daily')!
+  assert.ok(external(1).dailyDiscovery)
+  assert.equal(p.inspect(f.now()).check(external(1)).match,undefined)
+  const hello={...candidate('greeting:wake:day','睡醒想说声早安',f.now()),greeting:'wake' as const}
+  assert.ok(p.reserve(hello,'早安呀，今天也要开开心心的。',h.id))
+  f.advance(.5)
+  const inspect=p.inspect(f.now())
+  assert.equal(inspect.lastOutbound,0)
+  assert.equal(inspect.personalSilent,0)
+  assert.match(inspect.check(external(1)).reason,/今天还没有/)
+  assert.ok(p.reserve(external(1),'流星的轨迹像是夜空里的一笔签名。',h.id))
+  f.advance(2)
+  assert.equal(p.inspect(f.now()).check(external(2)).match,undefined)
+  const noisy=h.policy({feedback:()=>({...neutral,silent:3,pending:2,moodDelta:-.18,warmth:.3})}).inspect(f.now())
+  const life={...candidate('day','我把小夜灯的开关修好了',f.now()),purpose:'life' as const}
+  assert.ok(noisy.check(life).match)
+  assert.equal(noisy.personalSilent,0)
+  assert.ok(noisy.personalDesire>noisy.desire)
+  assert.ok(noisy.check({...life,purpose:'company'}).match)
+})
 
 test('QQ and WeChat share dedupe across restarts, including an in-chat mention', async t => {
   const f = fixture(t)

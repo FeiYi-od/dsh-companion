@@ -222,7 +222,7 @@ export function CapabilitiesPage({ api, onNavigate }: { readonly api?: PanelApi;
             {sharing.available && <ShareMonitor preview={sharing.preview} enabled={sharing.enabled} />}
             <div className="dshc-quick__doctor-header">
               <small id="dshc-share-note">{!sharing.available ? '当前部署尚未接入主动消息。'
-                : sharing.enabled ? '她会根据话题和回应选择时机，有候选也可能暂不发送。'
+                : sharing.enabled ? '闲聊和日常不看兴趣匹配，问候没回也不会减少联系。'
                   : '她仍会浏览、学习和正常回复，不会主动发起新对话。'}</small>
               <div className="dshc-quick__actions">
                 <Button size="sm" variant="ghost" onClick={() => onNavigate('sharing-history')}>分享记录</Button>

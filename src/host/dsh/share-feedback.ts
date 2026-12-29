@@ -1,6 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { safeForPrivateContext } from '../../core/memory/pipeline.ts'
 import { digest } from '../../core/proactive/owner-topics.ts'
+import { isGreetingKey } from '../../core/proactive/initiative.ts'
+import { careWindow, createMealThread, greetingMood, utcMinute } from './routine-care.ts'
 import { publicVideoLink } from './discovery-share.ts'
 
 const HOUR = 3_600_000
@@ -13,7 +15,7 @@ const HISTORY = 32 * DAY
 type Delivery = {
   key: string; title: string; body: string; at: number; platform: string; messageId?: string; followupOf?: string
 }
-type Incoming = { key: string; text: string; at: number; platform: string; replyTo?: string; quotedText?: string }
+type Incoming = { turn?: string; key: string; text: string; at: number; platform: string; replyTo?: string; quotedText?: string }
 type Match = { kind: 'continue' | 'revisit' | 'blocked' | 'new'; key?: string; reason?: string; explicit?: boolean }
 type Reaction = 'chat' | 'weak' | 'strong' | 'mention' | 'later' | 'done' | 'reject'
 type Event = {
@@ -149,6 +151,7 @@ const clauses = /[，,。！!；;\s]+/u
 function pauseOf(text: string): Event['pause'] {
   for (const part of text.split(clauses)) {
     if (/[?？]|[吗么]|(?:开会|忙|上课)完|刚忙完|忙好了|开完会|不忙|忙什么/u.test(part)) continue
+    if (/^(?:我)?(?:刚才|之前|那会儿?|刚刚|昨天|中午|下午|上午|昨晚)|睡了(?:个|一会)|午睡[了过]|刚醒/u.test(part) && !/现在|还在/u.test(part)) continue
     if (unavailable.test(part)) return 'busy'
     if (/^(?:我|现在|先|要|去|准备|得|该|想|今晚|请)*(?:睡了|睡觉|休息|晚安|免打扰|别打扰|别吵|不要打扰)/u.test(part)) return 'rest'
   }
@@ -170,6 +173,7 @@ function bareCue(text: string) {
 function project(rows: Event[], at: number) {
   const items: Event[] = [], replies: Event[] = []
   const topics = new Map<string, Topic>(), rounds = new Map<string, Round>()
+  const greetings:Round[]=[]
   for (const e of rows) {
     const topic = topics.get(e.topic)
     const round = rounds.get(e.round)
@@ -179,10 +183,20 @@ function project(rows: Event[], at: number) {
       else topics.set(e.topic, { last: e })
       if (e.kind === 'revisit') topics.get(e.topic)!.revisit = e
       if (round) round.last = e
-      else rounds.set(e.round, { first: e, last: e, quiet: !!paused(replies.at(-1), e.at) })
+      else {
+        const fresh:Round={ first:e, last:e, quiet:!!paused(replies.at(-1),e.at) }
+        rounds.set(e.round,fresh)
+        if (isGreetingKey(e.key)) greetings.push(fresh)
+      }
       continue
     }
     replies.push(e)
+    // A return in any verified owner DM acknowledges a greeting, even when
+    // the subject changed. Do not give unrelated articles credit for this.
+    for (const r of greetings) {
+      if (e.at-r.last.at < 12*HOUR) r.reply=e
+    }
+    greetings.length=0
     if (e.pause) for (const r of rounds.values()) {
       if (!r.reply && e.at - r.last.at < GRACE) r.quiet = true
     }
@@ -217,7 +231,7 @@ function explicitReason(feedback?: Event) {
 
 function classify(view: View, title: string): Match {
   if (!title) return { kind: 'blocked', reason: '分享标题为空或不适合用于私聊' }
-  const item = related(view.items, title)
+  const item = related(view.items.filter(item=>!isGreetingKey(item.key)), title)
   const topic = item && view.topics.get(item.topic)
   const reason = explicitReason(topic?.feedback)
   if (topic && reason) return { kind: 'blocked', key: topic.last.key, reason, explicit: true }
@@ -289,12 +303,13 @@ function statusOf(view: View, round: Round) {
   if (round.feedback?.kind === 'done') return '已聊完'
   if (round.feedback?.kind === 'weak') return '简短回应'
   if (round.feedback) return '已接话'
+  if (isGreetingKey(round.first.key)) return round.reply ? '已接话' : '已送达'
   if (round.quiet || view.at - round.last.at > 14 * DAY || topic.revisit && view.at - topic.revisit.at >= GRACE)
     return '已搁置'
   return view.at - round.last.at >= GRACE ? '未接话' : '已送达'
 }
 
-function inspectView(view: View) {
+function inspectView(view: View, minute:typeof utcMinute) {
   const { at, pause, current, last } = view
   const fade = (age: number, lifetime: number) => Math.max(0, 1 - age / lifetime)
   let silent = 0, pending = 0, sadness = 0, conversation = 0, positive = 0
@@ -306,7 +321,7 @@ function inspectView(view: View) {
   // Only independent confirmed rounds count. A previously answered round never becomes silent again.
   for (const r of view.rounds.values()) {
     const age = at - r.last.at
-    if (r.reply || r.quiet || age >= RECOVERY) continue
+    if (r.reply || r.quiet || isGreetingKey(r.first.key) || age >= RECOVERY) continue
     if (age < GRACE) { pending++; continue }
     // The policy uses silent directly for desire and pressure. Preserve the first day's count, then
     // taper each round to zero instead of dropping all pressure at the three-day boundary.
@@ -316,7 +331,7 @@ function inspectView(view: View) {
   const interests: string[] = []
   const discussed = [...view.topics.values()].sort((a, b) => (b.feedback?.at ?? 0) - (a.feedback?.at ?? 0))
   for (const { last: item, feedback } of discussed) {
-    if (!feedback) continue
+    if (!feedback || isGreetingKey(item.key)) continue
     const age = at - feedback.at
     if (feedback.kind === 'strong') {
       positive += 0.18 * fade(age, 2 * DAY)
@@ -355,7 +370,10 @@ function inspectView(view: View) {
     state = '愿意分享'
     reason = '最近有自然交流，分享意愿有所提升'
   } else if (silent) reason = '上次分享没有接上话，先放一放'
-  return { warmth, silent, moodDelta, busy, interests, state, reason, prompt, pending }
+  const greeting = view.items.findLast(e=>isGreetingKey(e.key) && !e.key.includes(':care:'))
+  const soft = greeting && !view.rounds.get(greeting.round)?.reply && !pause ? greetingMood(greeting,at,minute) : 0
+  if (soft && !current && !pending && !silent) { state='有点惦记';reason='她有点惦记你，问候不计入未回应次数' }
+  return { warmth, silent, moodDelta:moodDelta+soft, ...(soft ? {greetingMoodDelta:soft}:{}), busy, interests, state, reason, prompt, pending }
 }
 
 const validAt = (at: number) => Number.isSafeInteger(at) && at >= 0 && at < 8.64e15
@@ -363,7 +381,9 @@ const validAt = (at: number) => Number.isSafeInteger(at) && at >= 0 && at < 8.64
 /** Host boundary: only verified owner DMs and confirmed deliveries, never drafts, legacy ledger rows or uncertain receipts.
  * After an actual in-chat revisit pass a NEW delivery key and followupOf = match(...).key. Reading a prompt is not delivery.
  */
-export function createShareFeedback(db: DatabaseSync, opts: { identity: () => string; now: () => number }) {
+export function createShareFeedback(db: DatabaseSync, opts: { identity: () => string; now: () => number; minute?:(at:number)=>number }) {
+  const minute=opts.minute??utcMinute
+  const meals=createMealThread(db,minute)
   db.exec('CREATE TABLE IF NOT EXISTS companion_share_feedback_cutoff (id INTEGER PRIMARY KEY CHECK(id=1), at_ms INTEGER NOT NULL);' +
     'CREATE TABLE IF NOT EXISTS companion_share_feedback (' +
     'seq INTEGER PRIMARY KEY, scope TEXT NOT NULL, marker TEXT NOT NULL, at_ms INTEGER NOT NULL, ' +
@@ -422,7 +442,8 @@ export function createShareFeedback(db: DatabaseSync, opts: { identity: () => st
       expire.run(id, at - HISTORY)
       const view = read(at, id)
       if (sending) {
-        const original = input.followupOf ? view.items.find(e => e.key === input.followupOf) : related(view.items, title)
+        const original = input.followupOf ? view.items.find(e => e.key === input.followupOf) :
+          isGreetingKey(key) ? undefined : related(view.items.filter(e=>!isGreetingKey(e.key)),title)
         if (input.followupOf && !original) {
           // A stale reference can arrive after an unlink or persona switch. Never create a fresh topic from it.
           db.prepare('DELETE FROM companion_share_feedback WHERE seq=?').run(claim.lastInsertRowid)
@@ -434,11 +455,13 @@ export function createShareFeedback(db: DatabaseSync, opts: { identity: () => st
         const part = prior && !prior.reply && at - prior.last.at < BURST
         const revisit = last && !part && !view.active(last.topic) && (input.followupOf || at - last.at >= GRACE)
         const kind = part ? 'part' : revisit ? 'revisit' : 'share'
+        if (/^share:[^:]+:(?:greeting|company|fact-|mat-)/u.test(key)) meals.sent(id,at,text)
         const body = norm(text)
         const fingerprint = (body ? digest(body) : '') + ':' + (linkDigest(input.body) ?? '')
         finish.run(kind, '', last?.topic ?? key, part ? prior.first.round : key, title, fingerprint, claim.lastInsertRowid)
       } else {
         const pause = pauseOf(text)
+        meals.received(id,at,text,pause,input.turn)
         const signal = reaction(view, input, text, pause)
         const item = signal?.item
         if (signal?.kind === 'strong' && view.topics.get(signal.item.topic)?.feedback?.kind === 'reject')
@@ -457,7 +480,22 @@ export function createShareFeedback(db: DatabaseSync, opts: { identity: () => st
   return {
     delivered(input: Delivery) { record(input) },
     receive(input: Incoming) { record(input) },
-    inspect(at: number) { return inspectView(read(at)) },
+    inspect(at: number) { return inspectView(read(at),minute) },
+    care(at:number) {
+      const view=read(at)
+      const item=view.items.at(-1)
+      if (!item || view.pause || view.rounds.get(item.round)?.reply) return
+      // No successive check-ins while the owner is away.
+      if (view.items.some(e=>isGreetingKey(e.key) && e.key.includes(':care:') && e.at>(view.last?.at??at-DAY) && at-e.at<DAY)) return
+      return careWindow(item,at,minute,false)
+    },
+    askedMeal(at:number,text:string) {
+      const id=scope()
+      if (id && validAt(at)) meals.sent(id,at,clean(text))
+    },
+    returnPrompt(turns:ReadonlySet<string>,at:number) {
+      return !turns.size || read(at).pause ? '' : meals.hint(scope(),turns,at)
+    },
     match(title: string, at: number): Match { return classify(read(at), clean(title).slice(0, 180)) },
     status(key: string) {
       const { view, round } = roundFor(key)
@@ -470,6 +508,7 @@ export function createShareFeedback(db: DatabaseSync, opts: { identity: () => st
         db.prepare('INSERT INTO companion_share_feedback_cutoff VALUES(1,?) ON CONFLICT(id) DO UPDATE SET at_ms=max(at_ms,excluded.at_ms)')
           .run(opts.now())
         db.exec('DELETE FROM companion_share_feedback')
+        meals.clear()
         cache = undefined
       })
     },

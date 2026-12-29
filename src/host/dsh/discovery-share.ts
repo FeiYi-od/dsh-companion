@@ -52,9 +52,9 @@ export function discoveryLinkId(raw: string): string | undefined {
 }
 
 export function discoveryShareCandidate(discovery: DiscoveryShare, target: Target, nowMs: number,
-  sharingDesire = 0.58, mode: 'standalone' | 'chat' = 'standalone'): ProactiveCandidate | undefined {
+  sharingDesire = 0.58, mode: 'standalone' | 'chat' | 'daily' = 'standalone'): ProactiveCandidate | undefined {
   const createdAtMs = Date.parse(discovery.atIso)
-  const expiresAtMs = createdAtMs + (mode === 'chat' ? 24 * 3_600_000 : FRESH_FOR_MS)
+  const expiresAtMs = createdAtMs + (mode !== 'standalone' ? 24 * 3_600_000 : FRESH_FOR_MS)
   if (!Number.isFinite(createdAtMs) || nowMs < createdAtMs || nowMs >= expiresAtMs) return undefined
 
   const line = (value: string, limit: number) => value.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, limit)
@@ -77,9 +77,13 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
     .slice(0, 4)
 
   const summaryForScore = summary || keyPoints.join('；').slice(0, 280)
+  const dailyDiscovery = mode==='daily' && !discovery.fromOwnerLink &&
+    summaryForScore.replace(title,'').replace(/[\s\p{P}]/gu,'').length>=20 &&
+    !/无法获取|请求失败|未能读取|仅标题|需要登录|访问受限|摘要失败|未能观看|暂不可用/u.test(summaryForScore)
+  if (mode==='daily' && !dailyDiscovery && nowMs-createdAtMs>=FRESH_FOR_MS) return
   const lead = discovery.fromOwnerLink === true
     ? '你之前发来的《' + title + '》' + (source ? '（' + source + '）' : '')
-    : '刚从' + source + '看到《' + title + '》'
+    : (mode==='daily'||nowMs-createdAtMs>=FRESH_FOR_MS?'今天从':'刚从') + source + '看到《' + title + '》'
   const extraParts = [
     lead + (summary ? '。' + summary : ''),
     ownerNote ? '你当时附言：' + ownerNote : '',
@@ -95,6 +99,7 @@ export function discoveryShareCandidate(discovery: DiscoveryShare, target: Targe
 
   return {
     ...target,
+    ...(dailyDiscovery ? {dailyDiscovery:true} : {}),
     intentKey: 'share:' + target.contactId + ':' + materialId,
     materialIds: [materialId],
     dedupeKey: 'share:' + materialId,

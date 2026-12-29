@@ -6,6 +6,7 @@ export interface ShareFeedback {
   warmth: number
   silent: number
   moodDelta: number
+  greetingMoodDelta?: number
   busy: boolean
   interests: string[]
   state: string
@@ -28,7 +29,7 @@ const bounded = (value: number | undefined, low: number, high: number, fallback:
 export function adaptiveSharingDesire(feedback?: ShareFeedback, persona?: SharePersona) {
   const warmth = bounded(feedback?.warmth, 0, 1, 0.5)
   const energy = bounded(persona?.energy, 0, 100, 50)
-  const mood = bounded((persona?.mood ?? 0) + (feedback?.moodDelta ?? 0), -2, 2, 0)
+  const mood = bounded((persona?.mood ?? 0) + ((feedback?.moodDelta ?? 0) - (feedback?.greetingMoodDelta ?? 0)), -2, 2, 0)
   const traits = 16 * (bounded(persona?.extraversion, 0, 1, 0.5) - 0.5)
     + 12 * (bounded(persona?.openness, 0, 1, 0.5) - 0.5)
   const silent = bounded(feedback?.silent, 0, 4, 0)
@@ -64,6 +65,8 @@ export interface ProactiveCandidate {
   readonly sharingDesire?: number
   readonly shareValue?: number
   readonly greeting?: GreetingKind
+  readonly care?: import('./initiative.ts').GreetingCare
+  readonly dailyDiscovery?: boolean
   readonly materialText?: string
   /** 重要度 0–1（来自素材 `importance`）。 */
   readonly importance: number
